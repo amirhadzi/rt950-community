@@ -6,7 +6,7 @@ The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode fo
 
 **Receive surveys:** open **MENU 0 3 9**, then **6** and **MENU** to survey eight adjacent channels. The radio records acquisition times, measured occupancy, peaks and gaps without changing saved channels. The companion captures up to 16 explicitly selected channels to JSONL and CSV. See [survey operation and measurement limits](docs/survey.md), [companion capture](docs/survey-companion.md), and [reception reliability](docs/reception-reliability.md).
 
-**Optional E1M1 easter egg:** an original compact engine can play the first Doom map using privately imported WAD assets. Public builds use an original test room. See [controls, build instructions and reductions](docs/radio-game.md). Enable it with `--game`; from About, hold **9** to enter.
+**Optional E1M1 easter egg:** an original compact engine can play the first Doom map using privately imported WAD assets. Public builds use an original test room. See [controls, build instructions and reductions](docs/radio-game.md). Build with `--kind rx --game` or `--kind tx --game`; from About, hold **9** to enter.
 
 ## Build and verify
 
@@ -21,6 +21,8 @@ python3 tools/build.py
 ```
 
 The default `tx-bench` image includes the receive diagnostics used in field testing. Use `--kind rx` for receive-only firmware, or `--kind tx` for the user transmit build. The build tests the decoders and menu paths, checks flash and stack usage, packages the image, runs a flash dry run and prints its SHA-256. Find the default image and its verification log in `out/community/tx-bench/`. Building requires no connected radio.
+
+The [release verification record](docs/verification.md) lists the tested profiles, image hashes, flash/RAM margins and remaining hardware checks.
 
 ## Personalize a radio
 

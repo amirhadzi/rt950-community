@@ -2,6 +2,10 @@
 
 These records keep ownership and acceptance checks with the source. They have not been posted as new GitHub issues or comments.
 
+Implementation and the selected host, simulator, ARM and packaging checks are
+complete for the three profiles in [release verification](verification.md).
+Independent reception comparisons and the listed handset measurements remain open.
+
 ## Reception integrity — Codex reception agent
 
 Related: existing issues #1 (independently matched live pages) and #3 (companion diagnostics).

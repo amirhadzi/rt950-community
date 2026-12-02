@@ -66,8 +66,9 @@ temporary in the DSP task's polling frame. These changes add no static RAM.
 
 Synthetic store regressions cover required queuing, refusal when the queue is
 full, worker completion, and mounting after attaching a driver to the constant
-empty store. The final image still needs the complete nested interrupt stack
-check; these changes alone do not establish that every feature combination fits.
+empty store. The three release profiles passed the complete nested interrupt
+stack check; their exact margins are recorded in [release verification](verification.md).
+Other feature combinations still require their own checks.
 
 ## Remaining checks
 
@@ -76,5 +77,5 @@ check; these changes alone do not establish that every feature combination fits.
 - The first FIFO batch can release several completed pages together while polarity
   is being established. The bounded queue can still overflow; its drop count must
   be included in field reports. This change does not enlarge the queues.
-- Re-run flash and stack checks for the final combined community image. Other
+- Re-run flash and stack checks when changing the verified profiles. Other
   features can change the resource margins.

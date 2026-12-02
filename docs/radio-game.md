@@ -54,6 +54,9 @@ the exact asset in the packaged image, and runs a flash dry run. Game features
 and asset contents contribute to the unofficial build identity. Omit `--profile`
 to build the original test room without any WAD.
 
+Use the `rx` or `tx` profiles for the game. The larger `tx-bench` profile is the
+separate reception-diagnostics build; CI checks it with the game disabled.
+
 For simulator development, `RT950_DOOM_LEVEL=/absolute/path/private/e1m1.r95
 cargo simw --features hacker,radio-game` runs from the prepared source directory.
 Leave that variable unset for the original test level. Release builds use the

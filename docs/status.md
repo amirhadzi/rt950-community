@@ -1,6 +1,12 @@
 # Project status
 
-Last reviewed on 2 December 2026. The originating handheld build used Ferrite v0.9.9, revision `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. The bench observations below belong to that modified build. A community-profile artifact needs its own build and verification record.
+Last reviewed on 2 December 2026. The originating handheld build used Ferrite v0.9.9, revision `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. The bench observations below belong to that modified build. Current community and game artifacts have a separate [build verification record](verification.md).
+
+## Current implementation
+
+The community branch adds [interruption-safe reception and receive diagnostics](reception-reliability.md), [bounded channel surveys and observation records](survey.md), [JSONL/CSV companion capture](survey-companion.md), and an [optional compact E1M1 player](radio-game.md). It also reduces startup and decoder stack temporaries and makes nested interrupt stack checking a packaging requirement.
+
+The game uses an original engine with privately imported map/art assets. The public source and CI fixture contain original test artwork only. Surveys remain sequential receiver measurements, with explicit acquisition times and gaps; they do not provide wideband I/Q capture. These implementation and build checks do not extend the historical live reception claims below.
 
 ## Verification evidence
 
