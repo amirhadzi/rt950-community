@@ -37,3 +37,6 @@ the starting view and a walkable route to the finish; rebuild the personal image
 with the normal flash, stack and packaging checks; compare actual packaged sizes
 with the installed full-level image. Game assets and personal builds remain
 private. This work item does not install the resulting image on the handset.
+
+Implemented and verified: [opening-area build results](opening-game-verification.md).
+The personal build now has 25 KiB free application flash, up from 2 KiB.

@@ -58,6 +58,10 @@ still preserves the full map unchanged. Point your personal profile's
 are asset bytes; verify the resulting firmware's measured fit with the normal
 build pipeline.
 
+The [measured opening-area build](opening-game-verification.md) recovers 23 KiB
+of padded application flash while retaining the personal boot artwork and
+palette. This is a verified build, not a new handset acceptance result.
+
 If you already have a personal build profile, **keep its existing fields** and
 add `game_level` to that profile (or a copy). Boot artwork, the Hacker palette,
 callsign seed and repeater database are build inputs; a game-only profile does
