@@ -112,6 +112,9 @@ SECTIONS
      * stay fast, short UI strings of those sizes with them (about 4 KB in the tx build, Oct 13, 2026). */
     /* ACARS's sample traffic (ACARS-8): the bench terminal's `acars feed` only. */
     *(.rodata.*5acars6sample6FRAMES*);
+    /* App::sig's empty fallback is UI-only, before Signals' mutable state is attached.
+     * Keep this named static out of the fast per-sample table budget; no interrupt reads it. */
+    *(.rodata.*11ferrite_app7screens7signals*3App3sig4NONE);
     /* The UI's match jump tables (the code that reads them is slow anyway). */
     *(.rodata..Lswitch.table.*11ferrite_app*);
     *(.rodata..Lswitch.table.*10ferrite_ui*);
