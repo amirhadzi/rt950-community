@@ -10,6 +10,9 @@ Turn the knob, use Up/Down, or press **1/3** to change pages. **MENU/OK** starts
 a new local ADC measurement window. **BACK** returns to the previous screen;
 holding BACK returns home.
 
+Ordinary PTT behavior remains available on this passive view. The running survey
+has its own transmit refusal; opening diagnostics does not silently disable PTT.
+
 | Page | Meaning |
 | --- | --- |
 | Global ADC | Capture state, raw ADC rail count, lost ADC halves, last complete capture-window peak, conditioned-stream gain and stream queue drops. Window rows show elapsed seconds and rail/loss changes since opening or resetting the local window. |
@@ -31,3 +34,10 @@ The ADC interval handles ordinary counter/uptime wrap. A reset or ambiguous
 backward jump produces an unknown interval; MENU/OK starts a fresh baseline.
 FIFO totals saturate; audio totals wrap. These screens help diagnose the receive
 chain but do not replace same-transmission comparison with a reference receiver.
+
+From the prepared source, run `cargo test --locked -p ferrite-app --features
+hacker --lib screens::rxquality::` for the focused counter, interval and display
+checks. Set `RT950_RXQUALITY_PREVIEW=/absolute/path/quality` to write three
+synthetic PPM previews (`quality-0.ppm` through `quality-2.ppm`). The integrated
+build also checks navigation, preserved settings and receiver commands. These
+checks do not establish physical reception performance.
