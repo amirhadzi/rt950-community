@@ -542,9 +542,12 @@ impl View for Info {
             }
             return;
         }
-        app.table(lcd, &Table { rows: d.rows, go: &[], y: 22, h: 20, style: w::KV_STATUS }, cx.live, cx.dev, &(), None);
+        // About includes the community identity row. Its ten 18 px rows leave five full lines
+        // for the unchanged licence and update instructions above the hint bar.
+        let row_h = if self.page == Page::About { 18 } else { 20 };
+        let end = app.table(lcd, &Table { rows: d.rows, go: &[], y: 22, h: row_h, style: w::KV_STATUS }, cx.live, cx.dev, &(), None);
         if !matches!(d.note, Note::None) && app.dirty(R_HELP, Mix::new().any(&self.page).get()) {
-            let y = 30 + 20 * d.rows.len() as i32;
+            let y = end + 8;
             let h = (292 - y).min(110);
             let note = note_text(self.page, d.note);
             ferrite_ui::canvas::banded(lcd, 0, y - 6, 240, 300 - y + 6, BG, |lcd| {
@@ -559,5 +562,20 @@ impl View for Info {
             return Hints::new(&[("OK", "Calibration"), (ARROWS_LR, "System"), ("BACK", "Back")]); // CAL-20
         }
         Hints::new(def(self.page).hints)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn about_preserves_community_identity_and_complete_licence_note() {
+        let mut t = super::super::cov::T::ready();
+        t.app.open(super::super::nav::Dest::About);
+        t.draw(); // The coverage harness also rejects text clipped by the rendered layout.
+        t.shows("RT950 Community");
+        t.shows("Unofficial build");
+        t.shows("Copyright 2026 Alex Harvey.");
+        t.shows("PolyForm Noncommercial 1.0.0.");
+        t.shows("PF1 + PF2 while switching on.");
     }
 }
