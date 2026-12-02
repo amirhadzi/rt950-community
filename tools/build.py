@@ -110,7 +110,7 @@ def verify_build(args):
             if args.game:
                 run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_import_doom.py")
                 run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", "doom::")
-            for selector in ("pagerrx::", "decoders::tests::flex_", "psk31::", "rtty::", "survey::", "rxaudio", "rawaudio", "rxlevel"):
+            for selector in ("pagerrx::", "decoders::tests::", "psk31::", "rtty::", "survey::", "rxaudio", "rawaudio", "rxlevel"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
             for selector in ("screens::cov::hf::", "pager", "tests::signals", "tests::ram_is_small", "tests::uistate"):
                 run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", selector)
