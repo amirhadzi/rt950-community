@@ -42,11 +42,44 @@ pub enum Decoder {
     Psk31(crate::psk31::Rx, u16),
 }
 
-/// Primary demodulator on board-compensated audio and a fixed-phase search on raw audio.
+/// The original transition-tracking modem and the board-calibrated 1600/2 modem
+/// see the same ADC input. Both deliver into the normal pager channel.
 pub struct FlexRx {
     primary: uflex::Demodulator<1, PAGE_TEXT, true>,
-    raw: uflex::Fixed1600<PAGE_TEXT>,
-    primary_frame: bool,
+    calibrated: uflex::stream::Receiver,
+    resampler: crate::rawaudio::Resamp,
+    seen: FlexReports,
+}
+
+// A physical address slot occurs only once per frame. Both modems can recover it a few
+// samples apart. Expire the identity after two frame periods even on an idle channel.
+struct FlexReports {
+    id: u16,
+    remaining: u16,
+    slots: [u32; 3],
+}
+
+impl FlexReports {
+    fn frame(&mut self, cycle: u8, number: u8, found: &mut PagerSink<'_>) {
+        let id = u16::from(cycle) * 128 + u16::from(number);
+        if self.remaining == 0 || self.id != id {
+            self.id = id;
+            self.slots = [0; 3];
+            found.send(Found::PagerFrame);
+        }
+        self.remaining = 60_000;
+    }
+
+    fn page(&mut self, m: &uflex::Page<'_>, found: &mut PagerSink<'_>) {
+        let Some(page) = Page::flex(m) else { return };
+        self.frame(m.at.cycle, m.at.frame, found);
+        let index = usize::from(m.word_index);
+        let mask = 1 << (index % 32);
+        if self.slots[index / 32] & mask == 0 {
+            self.slots[index / 32] |= mask;
+            found.send(Found::Page(page));
+        }
+    }
 }
 
 /// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11).
@@ -208,6 +241,16 @@ impl Decoder {
         self.pager_block(block, PagerSink::new(found));
     }
 
+    /// Feed demodulated 16 kHz PCM captured at the board resampler output. This uses
+    /// the same acquisition, protected-word checks and page construction as live FLEX.
+    #[cfg(any(feature = "bench", test))]
+    pub fn push_flex_pcm16<F: FnMut(Found)>(&mut self, pcm: &[i16], found: &mut F) {
+        if let Self::Flex(d, _) = self {
+            let mut sink = PagerSink::new(found);
+            for &x in pcm { d.calibrated_sample(x, &mut sink); }
+        }
+    }
+
     /// Select the input response immediately after arming a new pager decoder. EARO is
     /// AC-coupled. The alternate bench discriminator and flat-audio fixtures bypass the EQ.
     pub fn set_pager_coupled(&mut self, coupled: bool) {
@@ -259,8 +302,21 @@ fn set_sstv(d: &mut Decoder) {
 #[inline(never)]
 fn set_flex(slot: &mut Decoder) {
     const { assert!(RATE_HZ == 24_000) };
-    *slot = Decoder::Flex(FlexRx { primary: uflex::Demodulator::new(RATE_HZ),
-        raw: uflex::Fixed1600::new(), primary_frame: false }, crate::pagerrx::Coupling::normal());
+    // Fixed, payload-independent calibration measured on normal demodulated board audio.
+    // 33 Q7 taps, DC correction in tap-product units, measured symbol period in Q16.
+    const CALIBRATED: uflex::stream::Receiver = match uflex::stream::Receiver::new(uflex::stream::Calibration {
+        taps_q7: [35,-34,31,-15,1,-13,-9,24,10,8,18,33,29,33,56,63,33,24,33,21,37,-4,11,32,13,21,4,-2,19,15,-9,-22,41],
+        bias: -51_547, samples_per_symbol_q16: 655_285,
+    }) {
+        Some(r) => r,
+        None => panic!("invalid FLEX symbol period"),
+    };
+    *slot = Decoder::Flex(FlexRx {
+        primary: uflex::Demodulator::new(RATE_HZ),
+        calibrated: CALIBRATED,
+        resampler: crate::rawaudio::Resamp::new(crate::rawaudio::MODE_16K),
+        seen: FlexReports { id: 0, remaining: 0, slots: [0; 3] },
+    }, crate::pagerrx::Coupling::normal());
 }
 
 #[inline(never)]
@@ -271,31 +327,27 @@ fn set_pocsag(slot: &mut Decoder, baud: u16) {
 #[inline(never)]
 fn push_flex(d: &mut FlexRx, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
     for &x in block {
-        d.primary.push(eq.sample(x), |e| {
-            match e {
-                uflex::Event::Frame(_) => {
-                    d.primary_frame = true;
-                    // The two slicers can find the same header a few samples apart.
-                    let already_reported = d.raw.locked();
-                    d.raw.reset();
-                    if already_reported { return; }
-                }
-                uflex::Event::Phase(_) => d.primary_frame = false,
-                uflex::Event::Page(_) => {}
-            }
-            flex_event(e, &mut found);
+        d.primary.push(eq.sample(x), |e| match e {
+            uflex::Event::Frame(f) => d.seen.frame(f.cycle, f.frame, &mut found),
+            uflex::Event::Page(p) => d.seen.page(p, &mut found),
+            uflex::Event::Phase(_) => {}
         });
-        if !d.primary_frame { d.raw.push(x, |e| flex_event(e, &mut found)); }
+        if let Some(acc) = d.resampler.push(x) {
+            // Exactly the samples written by LINK-13.9 mode 3: round and clip to 12
+            // bits, then align to signed 16-bit PCM as in the host WAV.
+            d.calibrated_sample(crate::rawaudio::to12(acc).0 << 4, &mut found);
+        }
     }
 }
 
-fn flex_event(e: uflex::Event<'_>, found: &mut PagerSink<'_>) {
-    match e {
-        uflex::Event::Frame(_) => found.send(Found::PagerFrame),
-        uflex::Event::Page(p) => {
-            if let Some(page) = Page::flex(p) { found.send(Found::Page(page)); }
+impl FlexRx {
+    #[inline]
+    fn calibrated_sample(&mut self, x: i16, found: &mut PagerSink<'_>) {
+        self.seen.remaining = self.seen.remaining.saturating_sub(1);
+        if let Some(frame) = self.calibrated.push(x) {
+            self.seen.frame(frame.cycle, frame.number, found);
+            frame.pages(&mut [0; PAGE_TEXT], |p| self.seen.page(p, found));
         }
-        uflex::Event::Phase(_) => {}
     }
 }
 
@@ -520,7 +572,7 @@ mod tests {
         for (number, more, display) in [(3, true, false), (0, false, false), (3, false, true)] {
             let message = uflex::Page {
                 at: uflex::At { mode: uflex::Mode::S1600L2, cycle: 5, frame: 17, phase: uflex::Phase::A },
-                address: uflex::Address::from_capcode(12345).unwrap(), priority: false,
+                address: uflex::Address::from_capcode(12345).unwrap(), word_index: 1, priority: false,
                 kind: uflex::Kind::Alpha, vector: 5, text: b"TEST",
                 fragment: Some(uflex::Fragment { number, more, message: 1 }),
                 number: None, checked: Some(true), errors: 0, truncated: false,

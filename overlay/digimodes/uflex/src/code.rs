@@ -20,7 +20,83 @@ pub const fn encode(info: u32) -> u32 {
 /// A received codeword's information bits with up to two bit errors corrected, and how many were; `None` if it
 /// cannot be corrected.
 pub fn correct(cw: u32) -> Option<(u32, u8)> {
-    upocsag::bch::correct(cw.reverse_bits()).map(|(c, n)| (c.reverse_bits() & INFO, n))
+    correct_codeword(cw).map(|(c, n)| (c & INFO, n))
+}
+
+fn correct_codeword(cw: u32) -> Option<(u32, u8)> {
+    upocsag::bch::correct(cw.reverse_bits()).map(|(c, n)| (c.reverse_bits(), n))
+}
+
+/// The unique minimum-cost BCH word among the tested Chase candidates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoftWord {
+    /// Corrected 21 information bits in FLEX order.
+    pub info: u32,
+    /// Sum of the magnitudes of the original samples whose hard bits changed.
+    pub cost: u32,
+    /// Number of changed bits, including parity.
+    pub changed: u8,
+}
+
+/// Decode 32 signed measurements in transmission order. A positive sample represents one.
+/// Tries all assignments to the `WEAK` least reliable positions (0 to 8 inclusive), then
+/// applies the same two-error BCH decoder as [`correct`]. Ties when choosing weak positions
+/// go to the earlier transmitted bit. A common scale factor on all samples preserves the cost ordering.
+///
+/// Returns `None` for a fully erased word, no legal candidate, or equal best costs for
+/// distinct candidates. A caller must check the chosen word's protocol fields and the
+/// complete message checksum. Those checks never influence this word selection.
+pub fn correct_soft<const WEAK: usize>(samples: &[i16; 32]) -> Option<SoftWord> {
+    const { assert!(WEAK <= 8) };
+    if samples.iter().all(|&s| s == 0) {
+        return None;
+    }
+    let mut hard = 0u32;
+    for (i, &sample) in samples.iter().enumerate() {
+        hard |= u32::from(sample > 0) << i;
+    }
+
+    let mut weak_bits = [0u32; WEAK];
+    let mut used = 0u32;
+    for mask in &mut weak_bits {
+        let mut weakest = None;
+        for (i, &sample) in samples.iter().enumerate() {
+            if used & (1 << i) == 0 && weakest.is_none_or(|(_, mag)| sample.unsigned_abs() < mag) {
+                weakest = Some((i, sample.unsigned_abs()));
+            }
+        }
+        *mask = 1 << weakest?.0;
+        used |= *mask;
+    }
+
+    let mut best: Option<SoftWord> = None;
+    let mut tied = false;
+    let mut trial_word = hard;
+    for trial in 0..1usize << WEAK {
+        // Consecutive Gray-code trials differ at the position of the lowest set bit of trial.
+        if trial != 0 {
+            trial_word ^= weak_bits[trial.trailing_zeros() as usize];
+        }
+        let Some((word, _)) = correct_codeword(trial_word) else { continue };
+        let info = word & INFO;
+        if best.is_some_and(|b| b.info == info) {
+            continue;
+        }
+        let difference = word ^ hard;
+        let mut flips = difference;
+        let mut cost = 0;
+        while flips != 0 {
+            cost += u32::from(samples[flips.trailing_zeros() as usize].unsigned_abs());
+            flips &= flips - 1;
+        }
+        if best.is_none_or(|b| cost < b.cost) {
+            best = Some(SoftWord { info, cost, changed: difference.count_ones() as u8 });
+            tied = false;
+        } else if best.is_some_and(|b| cost == b.cost) {
+            tied = true;
+        }
+    }
+    best.filter(|_| !tied)
 }
 
 /// The sum of an information word's 4-bit groups (i0 to i3, i4 to i7 and so on; the last is i20 alone).

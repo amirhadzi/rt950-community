@@ -539,3 +539,6 @@ fn modem_capture() {
         assert!(!modem::capture(&noise).unwrap().is_flex());
     }
 }
+
+#[path = "codec/soft_word.rs"]
+mod soft_word;

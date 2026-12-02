@@ -367,7 +367,9 @@ pub fn meter_report() -> ferrite_core::rxmeter::Report {
 
 /// Decision 316: the decimator for the listening mode: the data path (flat to 8 kHz) under the bench's raw stream
 /// (LINK-13.9), the decoders' own otherwise. The decoders take the same samples.
-fn decim(listen: u8) -> Decim {
+fn decim(listen: u8, running: DecoderKind) -> Decim {
+    // The calibrated FLEX receiver needs the same front-end bandwidth as the 16 kHz cable capture.
+    if running == DecoderKind::Pager(ferrite_core::pagerrx::FLEX) { return Decim::wide(); }
     #[cfg(feature = "bench")]
     if ferrite_core::rawaudio::rate(listen).is_some() {
         return Decim::wide();
@@ -544,7 +546,7 @@ pub async fn task() {
     #[cfg(not(feature = "hacker"))]
     let hf_claim = Claim::None;
     // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
-    // µ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
+    // Ã‚Âµ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
     // coder only (the decoders take the samples as they are).
     let mut listen = 0u8;
     let mut stream = Stream::Off;
@@ -575,6 +577,7 @@ pub async fn task() {
             Either4::First(DspCmd::SstvForce(vis)) => slot.sstv_force(vis, sstv_found),
             Either4::First(DspCmd::Beep { .. }) => {} // beeps are the BK4829's (SND-11)
             Either4::First(cmd) => {
+                let was_flex = running == DecoderKind::Pager(ferrite_core::pagerrx::FLEX);
                 match cmd {
                     DspCmd::Sstv(on) => sstv = on,
                     DspCmd::Acars(on) => acars = on,
@@ -597,7 +600,7 @@ pub async fn task() {
                     DspCmd::Audio(mode) => {
                         if mode != listen {
                             stream.set(mode);
-                            dec = decim(mode); // the raw stream takes the data path (decision 316)
+                            if !was_flex { dec = decim(mode, running); }
                         }
                         listen = mode;
                     }
@@ -634,12 +637,15 @@ pub async fn task() {
                     slot.set(Claim::None, kind);
                     pager_generation = None;
                 }
+                if (running == DecoderKind::Pager(ferrite_core::pagerrx::FLEX)) != was_flex {
+                    dec = decim(listen, running);
+                }
                 // PWR-26.9: AFSK only while the APRS slot's squelch is open, and its tail; the pager decoder always
                 let want = claim != Claim::None || kind != DecoderKind::Off && (kind != DecoderKind::Afsk || sq || tail != 0) || listen != 0 || meter_on;
                 if want && !capturing {
                     clock::for_audio().await; // PWR-26.4: the speed first, never under a running capture
                     adc::init();
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                     if running == DecoderKind::Afsk {
@@ -670,7 +676,7 @@ pub async fn task() {
                         replay = None;
                         slot.set(Claim::None, running);
                         pager_generation = None;
-                        dec = decim(listen);
+                        dec = decim(listen, running);
                     }
                     continue;
                 }
@@ -694,7 +700,7 @@ pub async fn task() {
                 if halves.is_multiple_of(RECHECK_HALVES) && clock::is_low() && clock::AUDIO_RAISES.load(Relaxed) {
                     audio::capture_stop();
                     clock::for_audio().await;
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                     continue;
@@ -789,7 +795,7 @@ pub async fn task() {
                         }
                         Some(r) if pager_generation.replace(continuity) != Some(continuity) => {
                             // The first half may include samples from the old source.
-                            dec = decim(listen); // prime the ADC centre from the new analog source
+                            dec = decim(listen, running); // prime the ADC centre from the new analog source
                             slot.set(Claim::None, running);
                             slot.set_pager_coupled(r.coupled);
                             accept = false;
@@ -814,7 +820,7 @@ pub async fn task() {
                 play_test(g, eq).await;
                 if capturing {
                     clock::for_audio().await;
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                 }
@@ -828,7 +834,7 @@ pub async fn task() {
                 if capturing {
                     clock::for_audio().await;
                     adc::init();
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                 }
@@ -851,7 +857,7 @@ pub async fn task() {
                     if !capturing {
                         adc::init();
                     }
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                 }

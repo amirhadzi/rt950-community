@@ -23,6 +23,7 @@ pub mod encode;
 pub mod frame;
 mod fixed;
 pub mod modem;
+pub mod stream;
 
 pub use demod::Demodulator;
 pub use decode::{Address, At, Class, Fragment, Kind, Page, PhaseState, Summary};

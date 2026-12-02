@@ -152,6 +152,8 @@ impl Fragment {
 pub struct Page<'a> {
     pub at: At,
     pub address: Address,
+    /// Index of the first address word in this phase, in the range 0 to 87.
+    pub word_index: u8,
     /// Sent among the frame's priority addresses.
     pub priority: bool,
     pub kind: Kind,
@@ -299,7 +301,7 @@ fn alpha_check(cw: &[u32; WORDS], m: Words) -> bool {
 
 /// One phase's codewords, as received (bit 0 first), to its pages. The codewords are corrected in place and left
 /// as their 21 information bits. `text` is where a page's characters are put while `found` looks at it.
-pub fn phase<const N: usize>(cw: &mut [u32; WORDS], at: At, text: &mut [u8; N], mut found: impl FnMut(&Page)) -> Summary {
+pub fn phase<const N: usize>(cw: &mut [u32; WORDS], at: At, text: &mut [u8; N], found: impl FnMut(&Page)) -> Summary {
     let (mut bad, mut corrected) = (0u128, 0u16);
     for (i, w) in cw.iter_mut().enumerate() {
         match code::correct(*w) {
@@ -313,7 +315,11 @@ pub fn phase<const N: usize>(cw: &mut [u32; WORDS], at: At, text: &mut [u8; N], 
             }
         }
     }
-    let cw = &*cw;
+    phase_info(cw, bad, corrected, at, text, found)
+}
+
+/// Walk the fields after error correction. A set bit in `bad` marks an unusable information word.
+pub(crate) fn phase_info(cw: &[u32; WORDS], bad: u128, corrected: u16, at: At, text: &mut [u8], mut found: impl FnMut(&Page)) -> Summary {
     let ok = |i: usize| i < WORDS && (bad >> i) & 1 == 0;
     let mut sum = Summary { phase: at.phase, state: PhaseState::Unreadable, pages: 0, lost: 0, bad_words: bad.count_ones() as u8, corrected };
 
@@ -379,6 +385,7 @@ pub fn phase<const N: usize>(cw: &mut [u32; WORDS], at: At, text: &mut [u8; N], 
         let mut page = Page {
             at,
             address,
+            word_index: a as u8,
             priority: a - first < priority,
             kind: Kind::Tone,
             vector,
