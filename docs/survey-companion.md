@@ -34,6 +34,9 @@ On Windows, use the relevant `COM` port. The tool accepts the existing client's 
 `ble:NAME_OR_ADDRESS`, and simulator `tcp:HOST:PORT` destinations too. Bluetooth needs `bleak`. If the radio
 requires a PIN, put it in the `RT950_PIN` environment variable, or select another variable with `--pin-env`.
 The companion authenticates through the existing link and keeps the Bluetooth module's current speed.
+Before authentication or survey commands, it completes a read-only INFO exchange so a previous session's
+compression state has been released. The reference client may safely repeat this probe if its first reply is
+lost. INFO identity fields are discarded and never written to the capture; survey commands are not replayed.
 Only one application should hold the chosen connection. Live transport and physical RF behavior still need
 their own handset validation; passing synthetic tests does not establish that evidence.
 

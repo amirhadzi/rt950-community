@@ -3,7 +3,7 @@
 
 The JSONL archive keeps radio acquisition uptime separate from host receipt UTC. CSV rows are the latest
 cumulative radio counters per run/epoch/channel, never a sum of repeatedly polled cumulative snapshots.
-No decoded message bodies, audio, or radio identity are requested.
+No decoded message bodies or audio are requested; radio identity is not recorded.
 """
 
 import argparse
@@ -219,6 +219,12 @@ class SurveyLink:
             hello = self.request(module.HELLO, bytes([module.PROTOCOL, 0]) + bytes(7) + b"rt950-survey", time.monotonic() + 20)
             if len(hello) < 3:
                 raise ValueError("short HELLO")
+            # A previous compressed session releases its firmware Zip buffer on the next UI poll after HELLO.
+            # That poll can discard a partially received first request. Complete a read-only barrier before
+            # AUTH or any CMD: the reference Link safely resynchronizes/retries INFO, never our mutations.
+            # A PIN-locked link's refusal is also a completed barrier; authenticate only after it arrives.
+            # INFO's identity fields are intentionally discarded, not included in the capture.
+            self.request(module.INFO, b"", time.monotonic() + 20, accepted=(0, 5) if not hello[2] else (0,))
             if not hello[2]:
                 if not pin:
                     raise ValueError("radio authentication requires a PIN in the --pin-env environment variable")
@@ -227,13 +233,13 @@ class SurveyLink:
             self.port.close()
             raise
 
-    def request(self, kind, payload, deadline):
+    def request(self, kind, payload, deadline, accepted=(0,)):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("survey command deadline exceeded")
             status, data = self.link.ask(kind, payload, timeout=min(6, remaining), retry_pending=0)
-            if status == 0:
+            if status in accepted:
                 return data
             if status != 7:
                 raise self.module.RadioError(status, data)

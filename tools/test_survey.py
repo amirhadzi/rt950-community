@@ -2,6 +2,7 @@ import argparse
 import csv
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import types
@@ -228,7 +229,7 @@ class LifecycleTest(unittest.TestCase):
 class LinkTest(unittest.TestCase):
     def test_pagination_and_auth_use_existing_protocol_without_speed_changes(self):
         calls = []
-        chunks = iter([(0, b"\1\xf0\0"), (0, b""), (0, b"\1first\n"), (0, b"\0second\n")])
+        chunks = iter([(0, b"\1\xf0\0"), (5, b""), (0, b""), (0, b"\1first\n"), (0, b"\0second\n")])
         port = types.SimpleNamespace(close=lambda: calls.append("close"))
         class Link:
             def __init__(self, given):
@@ -237,14 +238,109 @@ class LinkTest(unittest.TestCase):
             def ask(self, kind, payload, **options):
                 calls.append((kind, payload))
                 return next(chunks)
-        module = types.SimpleNamespace(Port=lambda spec: port, Link=Link, PROTOCOL=1, HELLO=1, AUTH=4, CMD=49, MORE=50)
+        module = types.SimpleNamespace(Port=lambda spec: port, Link=Link, PROTOCOL=1, HELLO=1, INFO=2, AUTH=4, CMD=49, MORE=50)
         client = survey.SurveyLink(module, "fake", "1234")
         self.assertFalse(client.link.want_lz)
         self.assertEqual(client.cmd("survey"), "first\nsecond\n")
         client.close()
-        self.assertEqual(calls[1], (4, b"1234"))
-        self.assertEqual(calls[2:4], [(49, b"survey"), (50, b"")])
+        self.assertEqual(calls[1:3], [(2, b""), (4, b"1234")])
+        self.assertEqual(calls[3:5], [(49, b"survey"), (50, b"")])
         self.assertEqual(calls[-1], "close")
+
+    def test_failed_probe_closes_without_auth_or_command(self):
+        calls = []
+        port = types.SimpleNamespace(close=lambda: calls.append("close"))
+        class Link:
+            def __init__(self, given):
+                pass
+            def ask(self, kind, payload, **options):
+                calls.append(kind)
+                if kind == 1:
+                    return 0, b"\1\xf0\0"
+                raise TimeoutError("probe unavailable")
+        module = types.SimpleNamespace(Port=lambda spec: port, Link=Link, PROTOCOL=1, HELLO=1, INFO=2, AUTH=4)
+        with self.assertRaises(TimeoutError):
+            survey.SurveyLink(module, "fake", "1234")
+        self.assertEqual(calls, [1, 2, "close"])
+
+    @unittest.skipUnless(os.environ.get("RT950_SURVEY_LINK_TEST_SOURCE"), "set RT950_SURVEY_LINK_TEST_SOURCE to a prepared checkout")
+    def test_reference_transport_handoff_barrier_and_no_command_replay(self):
+        # Use the pinned reference client's real COBS, CRC, sequence handling and safe-read retry logic.
+        # Only the wire is synthetic: after compression is disabled, the firmware's next UI poll can
+        # discard a partial first request while releasing its old Zip buffer (Ports::poll).
+        module = survey.load_link(os.environ["RT950_SURVEY_LINK_TEST_SOURCE"])
+        class Clock:
+            value = 100.0
+            def now(self):
+                return self.value
+            def sleep(self, delay):
+                self.value += delay
+        class Wire:
+            def __init__(self, clock, lose_command_reply):
+                self.clock, self.lose_command_reply = clock, lose_command_reply
+                self.buf, self.input, self.output = bytearray(), bytearray(), bytearray()
+                self.requests, self.executed = [], []
+                self.handoff, self.closed = False, False
+            def write(self, data):
+                self.input.extend(data)
+                while b"\0" in self.input:
+                    raw, _, rest = self.input.partition(b"\0")
+                    self.input = bytearray(rest)
+                    if not raw:
+                        continue
+                    try:
+                        frame = module.cobs_decode(raw)
+                    except ValueError:
+                        continue  # the reference client's initial Ctrl-C, before its sync
+                    if len(frame) < 4 or module.crc16(frame[:-2]) != int.from_bytes(frame[-2:], "little"):
+                        continue
+                    kind, seq, payload = frame[0], frame[1], frame[2:-2]
+                    self.requests.append((kind, payload))
+                    if kind == module.HELLO:
+                        self.handoff = True
+                        body = bytes([module.PROTOCOL, 240, 1, 1]) + b"v" + bytes([1, 0])
+                    elif self.handoff:
+                        self.handoff = False
+                        continue  # first frame was lost, never executed
+                    elif kind == module.INFO:
+                        body = b"synthetic identity: discard this probe payload"
+                    elif kind == module.CMD:
+                        self.executed.append(payload)
+                        if self.lose_command_reply:
+                            continue  # executed, but the reply was lost: retrying would act twice
+                        body = b"\0ready\n"
+                    else:
+                        raise AssertionError(f"unexpected wire request {kind}")
+                    answer = bytes([kind | 0x80, seq, 0]) + body
+                    self.output.extend(module.cobs_encode(answer + module.crc16(answer).to_bytes(2, "little")) + b"\0")
+            def read(self):
+                self.clock.sleep(0.1)
+                data = bytes(self.output)
+                self.output.clear()
+                return data
+            def close(self):
+                self.closed = True
+        command = "survey start 1000 -100 145.5 145.525"
+        for lose_reply in (False, True):
+            with self.subTest(lose_command_reply=lose_reply):
+                clock = Clock()
+                wire = Wire(clock, lose_reply)
+                with patch.object(module, "Port", return_value=wire), \
+                     patch.object(module.time, "time", clock.now), \
+                     patch.object(module.time, "monotonic", clock.now), \
+                     patch.object(module.time, "sleep", clock.sleep):
+                    client = survey.SurveyLink(module, "synthetic")
+                    self.assertIsNone(client.link.lz)
+                    if lose_reply:
+                        with self.assertRaises(TimeoutError):
+                            client.cmd(command)
+                    else:
+                        self.assertEqual(client.cmd(command), "ready\n")
+                    client.close()
+                self.assertEqual([kind for kind, _ in wire.requests],
+                                 [module.HELLO, module.INFO, module.INFO, module.CMD])
+                self.assertEqual(wire.executed, [command.encode("ascii")])
+                self.assertTrue(wire.closed)
 
 
 if __name__ == "__main__":
