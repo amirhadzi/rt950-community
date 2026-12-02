@@ -429,7 +429,7 @@ impl<'a> Rd<'a> {
 
 /// Draw a recording ([`Rec`]) into `p`. Into a band (each primitive clips to its rows) a nested region is its
 /// background and drawing, as [`banded`] draws inside a canvas; onto the panel (`bands`) it goes in bands.
-fn replay(rec: &[u8], p: &mut dyn Panel, bands: bool, at: &mut RleCache) {
+fn replay(rec: &[u8], p: &mut dyn Panel, bands: bool, mut at: Option<&mut RleCache>) {
     // Each band replays the whole recording: anything outside its rows is skipped here, before any work (a text's
     // width, a fill's theming). Most of a SLOT redraw's 35 ms of replay went on that (Oct 23, 2026).
     let (r0, r1) = p.rows();
@@ -462,7 +462,7 @@ fn replay(rec: &[u8], p: &mut dyn Panel, bands: bool, at: &mut RleCache) {
                 }
                 crate::prof::add(crate::prof::FILL, t0);
             }
-            Op::Text(x, baseline, s, f, fg, bg, y0, y1) => match at.get(f, s) {
+            Op::Text(x, baseline, s, f, fg, bg, y0, y1) => match at.as_deref_mut().and_then(|a| a.get(f, s)) {
                 Some(at) => {
                     p.text4_rows_at(x, baseline, s, f, fg, bg, y0, y1, at);
                 }
@@ -474,7 +474,7 @@ fn replay(rec: &[u8], p: &mut dyn Panel, bands: bool, at: &mut RleCache) {
             Op::Band(x, y, w, h, bg, inner) if bands => band_rec(p, x, y, w, h, bg, inner),
             Op::Band(x, y, w, h, bg, inner) => {
                 p.fill(x, y, w, h, bg);
-                replay(inner, p, false, at);
+                replay(inner, p, false, at.as_deref_mut());
             }
         }
     }
@@ -627,7 +627,7 @@ fn bands(lcd: &mut dyn Panel, px: &mut [u16], x: i32, y: i32, w: i32, h: i32, bg
         {
             let mut band = Band { buf: &mut px[..n], x, y: by, w, h: bh, win: (0, 0, 0, 0), cur: (0, 0), fwd: None, thru: false, mask: None };
             match &mut src {
-                Src::Rec(r) => replay(r, &mut band, false, &mut at),
+                Src::Rec(r) => replay(r, &mut band, false, Some(&mut at)),
                 Src::Draw(d) => {
                     ran();
                     d(&mut band)
@@ -646,7 +646,7 @@ fn bands(lcd: &mut dyn Panel, px: &mut [u16], x: i32, y: i32, w: i32, h: i32, bg
         // the text hints: windows and hints to the panel, pixels nowhere
         let mut band = Band { buf: &mut [], x, y, w, h, win: (0, 0, 0, 0), cur: (0, 0), fwd: Some(lcd), thru: false, mask: None };
         match &mut src {
-            Src::Rec(r) => replay(r, &mut band, false, &mut RleCache::default()),
+            Src::Rec(r) => replay(r, &mut band, false, Some(&mut RleCache::default())),
             Src::Draw(d) => d(&mut band),
         }
     }
@@ -681,7 +681,10 @@ pub fn fresh(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, draw:
     let t0 = crate::prof::now();
     cover(lcd, rec, x, y, w, h, bg);
     crate::prof::add(crate::prof::COVER, t0);
-    replay(rec, lcd, true, &mut RleCache::default());
+    // Each outer text record is drawn once, so no cross-band glyph cache is needed
+    // here. Nested band_rec -> bands owns the cache for its repeated passes. Keeping
+    // another cache here retained 400 bytes on the ARM stack throughout those calls.
+    replay(rec, lcd, true, None);
     true
 }
 
@@ -959,16 +962,25 @@ mod tests {
             p.frame_r(20, 60, 100, 40, 6, 0x07E0);
             p.fill_r(130, 60, 100, 40, 6, 0x001F);
             p.text4(10, 130, b"Fresh", &UI_12, 0xFFFF, 0x0841);
+            // More run-length texts than the band cache holds: a one-pass replay
+            // needs no retained cache, while nested bands must keep theirs.
+            for (i, t) in [&b"12"[..], b"34", b"56", b"78", b"90"].iter().enumerate() {
+                p.text4(10 + 45 * i as i32, 145, t, &DIG_28, 0xFFFF, 0x0841);
+            }
             p.mask4(64, 150, &LOGO112_RING, 0xFFFF, None, 0x0841);
+        };
+        let nested = |b: &mut Band| {
+            b.fill(40, 275, 20, 10, 0xFFFF);
+            b.text4(32, 289, b"1234", &DIG_28, 0xFFFF, 0x2104);
         };
         let mut want = noisy();
         Gfx::fill(&mut want as &mut dyn Panel, 0, 20, 240, 280, 0x0841);
         draw(&mut want);
-        banded(&mut want, 30, 270, 100, 20, 0x2104, |b| b.fill(40, 275, 20, 10, 0xFFFF));
+        banded(&mut want, 30, 270, 100, 20, 0x2104, nested);
         let mut fb = noisy();
         assert!(fresh(&mut fb, 0, 20, 240, 280, 0x0841, &mut |b: &mut Band| {
             draw(b);
-            banded(b, 30, 270, 100, 20, 0x2104, |b| b.fill(40, 275, 20, 10, 0xFFFF));
+            banded(b, 30, 270, 100, 20, 0x2104, nested);
         }));
         assert_same(&fb, &want, "fresh");
         let before = fb.px.clone();
