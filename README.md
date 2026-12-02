@@ -4,7 +4,9 @@ RT950 Community is unofficial noncommercial firmware for the Radtel RT-950 Pro, 
 
 The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
 
-**Receive surveys:** open **MENU 0 3 9**, then **6** and **MENU** to survey eight adjacent channels. The radio records acquisition times, measured occupancy, peaks and gaps without changing saved channels. The companion captures up to 16 explicitly selected channels to JSONL and CSV. See [survey operation and measurement limits](docs/survey.md), [companion capture](docs/survey-companion.md), and [reception reliability](docs/reception-reliability.md).
+**Receive surveys:** open **MENU 0 3 9**, then **6** and **MENU** to survey eight adjacent channels. A 32-pass channel waterfall shows accepted readings and missing observations; **#** switches to occupancy and gap statistics. The companion captures up to 16 explicitly selected channels to JSONL and CSV. See [survey operation and measurement limits](docs/survey.md), [companion capture](docs/survey-companion.md), and [reception reliability](docs/reception-reliability.md).
+
+**Reception quality:** open **MENU 0 4 2 7** for passive ADC, pager FIFO and pager-audio diagnostics in normal user builds. Turn the knob for the next page. These counters help locate loss or clipping; sync/header detections and queued candidates do not establish successful message reception. See [the counter definitions and controls](docs/reception-quality.md).
 
 **Optional E1M1 easter egg:** an original compact engine can play the first Doom map using privately imported WAD assets. Public builds use an original test room. See [controls, build instructions and reductions](docs/radio-game.md). Build with `--kind rx --game` or `--kind tx --game`; from About, hold **9** to enter.
 

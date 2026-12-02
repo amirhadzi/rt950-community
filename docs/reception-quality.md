@@ -1,0 +1,33 @@
+# Reception quality
+
+Open **MENU 0 4 2 7** (Pager > RX quality). From the Signals levels view,
+**7** opens the same screen. The direct menu path leaves ordinary reception
+running. The view is available in normal user builds without enabling bench
+commands. It does not retune, change gain, select a decoder or reset hardware
+counters.
+
+Turn the knob, use Up/Down, or press **1/3** to change pages. **MENU/OK** starts
+a new local ADC measurement window. **BACK** returns to the previous screen;
+holding BACK returns home.
+
+| Page | Meaning |
+| --- | --- |
+| Global ADC | Capture state, raw ADC rail count, lost ADC halves, last complete capture-window peak, conditioned-stream gain and stream queue drops. Window rows show elapsed seconds and rail/loss changes since opening or resetting the local window. |
+| Pager FIFO | Hardware FIFO ownership, current slot-C frequency, sync detections, 16-bit words, queued candidates, queue drops and interrupted receives. Totals cover all slot-C tunings since boot. |
+| Pager ADC | Current audio pager route, header detections, queued candidates, queue drops, fed/skipped halves and decoder restarts. Totals cover all pager routes since boot. |
+
+ADC clipping and loss counts cover **all ADC users**, not just the selected
+channel or pager. A rail count is not a clipping percentage or bit error rate.
+The last peak is meaningful only during capture; an inactive route or an
+unimplemented diagnostic is displayed explicitly. Stream gain applies to the
+conditioned audio stream, not raw samples or RF gain.
+
+A sync or header does not mean a complete message was decoded. A queued
+candidate is not an inbox count: later validation and duplicate handling can
+reject it. Totals are not assigned retrospectively to the frequency currently
+on screen. Reading multiple fields is not an atomic receiver measurement.
+
+The ADC interval handles ordinary counter/uptime wrap. A reset or ambiguous
+backward jump produces an unknown interval; MENU/OK starts a fresh baseline.
+FIFO totals saturate; audio totals wrap. These screens help diagnose the receive
+chain but do not replace same-transmission comparison with a reference receiver.

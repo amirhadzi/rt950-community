@@ -548,6 +548,9 @@ impl View for Signals {
         }
         use Press::*;
         match (e.key, e.press) {
+            (Key::Digit(7), Short) if !self.pulses && !self.morse && self.digital == HfDigital::Off => {
+                app.open(super::nav::Dest::RxQuality);
+            }
             (Key::Digit(6), Short) if !self.pulses && !self.morse && self.digital == HfDigital::Off => {
                 app.screen = Screen::Signals(Signals { survey: true, ..Signals::default() });
             }
