@@ -21,11 +21,13 @@ pub mod decode;
 pub mod demod;
 pub mod encode;
 pub mod frame;
+mod fixed;
 pub mod modem;
 
 pub use demod::Demodulator;
 pub use decode::{Address, At, Class, Fragment, Kind, Page, PhaseState, Summary};
 pub use frame::{Event, FrameInfo, Receiver};
+pub use fixed::Fixed1600;
 
 /// Codewords one phase carries in a frame: 11 blocks of 8.
 pub const WORDS: usize = 88;

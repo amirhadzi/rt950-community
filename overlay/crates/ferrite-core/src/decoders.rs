@@ -28,7 +28,7 @@ pub enum Decoder {
     /// Marine DSC, channel 70.
     Dsc(Dsc),
     /// Software paging from the tuned chip's demodulated FM audio.
-    Flex(uflex::Demodulator<1, PAGE_TEXT, true>, crate::pagerrx::Coupling),
+    Flex(FlexRx, crate::pagerrx::Coupling),
     Pocsag(upocsag::Receiver<80>, crate::pagerrx::Coupling),
     /// SSTV pictures (chapter 27a), while the SSTV screen is open.
     Sstv(usstv::Decoder),
@@ -40,6 +40,13 @@ pub enum Decoder {
     Rtty(crate::rtty::Rtty, u16, bool),
     #[cfg(feature = "hf-digital")]
     Psk31(crate::psk31::Rx, u16),
+}
+
+/// Primary demodulator on board-compensated audio and a fixed-phase search on raw audio.
+pub struct FlexRx {
+    primary: uflex::Demodulator<1, PAGE_TEXT, true>,
+    raw: uflex::Fixed1600<PAGE_TEXT>,
+    primary_frame: bool,
 }
 
 /// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11).
@@ -251,7 +258,9 @@ fn set_sstv(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_flex(slot: &mut Decoder) {
-    *slot = Decoder::Flex(uflex::Demodulator::new(RATE_HZ), crate::pagerrx::Coupling::normal());
+    const { assert!(RATE_HZ == 24_000) };
+    *slot = Decoder::Flex(FlexRx { primary: uflex::Demodulator::new(RATE_HZ),
+        raw: uflex::Fixed1600::new(), primary_frame: false }, crate::pagerrx::Coupling::normal());
 }
 
 #[inline(never)]
@@ -260,17 +269,33 @@ fn set_pocsag(slot: &mut Decoder, baud: u16) {
 }
 
 #[inline(never)]
-fn push_flex(d: &mut uflex::Demodulator<1, PAGE_TEXT, true>, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
+fn push_flex(d: &mut FlexRx, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
     for &x in block {
-        d.push(eq.sample(x), |e| match e {
-            uflex::Event::Frame(_) => found.send(Found::PagerFrame),
-            uflex::Event::Page(p) => {
-                if let Some(page) = Page::flex(p) {
-                    found.send(Found::Page(page));
+        d.primary.push(eq.sample(x), |e| {
+            match e {
+                uflex::Event::Frame(_) => {
+                    d.primary_frame = true;
+                    // The two slicers can find the same header a few samples apart.
+                    let already_reported = d.raw.locked();
+                    d.raw.reset();
+                    if already_reported { return; }
                 }
+                uflex::Event::Phase(_) => d.primary_frame = false,
+                uflex::Event::Page(_) => {}
             }
-            _ => {}
+            flex_event(e, &mut found);
         });
+        if !d.primary_frame { d.raw.push(x, |e| flex_event(e, &mut found)); }
+    }
+}
+
+fn flex_event(e: uflex::Event<'_>, found: &mut PagerSink<'_>) {
+    match e {
+        uflex::Event::Frame(_) => found.send(Found::PagerFrame),
+        uflex::Event::Page(p) => {
+            if let Some(page) = Page::flex(p) { found.send(Found::Page(page)); }
+        }
+        uflex::Event::Phase(_) => {}
     }
 }
 
@@ -475,7 +500,7 @@ mod tests {
             let mut got = None;
             let mut frames = 0;
             let mut take = |event: Found<'_>| match event {
-                Found::Page(page) => got = Some(page),
+                Found::Page(page) => assert!(got.replace(page).is_none(), "both paths delivered the same page"),
                 Found::PagerFrame => frames += 1,
                 _ => {}
             };
