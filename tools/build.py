@@ -77,6 +77,7 @@ def verify_build(args):
     tree = (source / ".git" / "rt950-tree").read_text(encoding="ascii").strip()
     features = "hacker,radio-game" if args.game else "hacker"
     env = build_environment(tree, args.kind, settings, features)
+    env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     test_features = "hacker,bench,radio-game" if args.game else "hacker,bench"
     variant = args.kind + ("-game" if args.game else "")
     out = ROOT / "out" / name / variant

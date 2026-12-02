@@ -35,7 +35,14 @@ python3 tools/import_doom.py /path/to/DOOM1.WAD private/e1m1.r95 --texture-size 
 That E1M1 pack is 53,216 bytes. It has the same map and objects; only image
 sampling changes. Existing packs remain readable.
 
-Save this profile as `private/e1m1.local.json`:
+If you already have a personal build profile, **keep its existing fields** and
+add `game_level` to that profile (or a copy). Boot artwork, the Hacker palette,
+callsign seed and repeater database are build inputs; a game-only profile does
+not inherit them from the installed firmware. File paths are relative to the
+profile file, so adjust them if moving a copy. Saved radio settings alone cannot
+restore omitted artwork or palettes.
+
+For a new profile with community appearance, save `private/e1m1.local.json`:
 
 ```json
 {"name": "e1m1", "game_level": "e1m1.r95"}
