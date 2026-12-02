@@ -56,6 +56,14 @@ flash. It adds no static RAM. Startup and terminal command buffers also have
 separate function frames, so unrelated UI work does not retain their temporary
 stack allocations.
 
+SSTV and AFSK decoder startup copies a fully initialized constant into the shared
+decoder storage instead of constructing another decoder on the interrupt stack.
+Their two 6,048-byte initialization tables remain in slow flash, with narrowly
+scoped audit allowances for these startup functions only. Per-sample tables and
+processing retain their fast-flash requirements. PCM stream setters have separate
+frames, and the SSTV transmit picture's constant row initialization avoids a large
+temporary in the DSP task's polling frame. These changes add no static RAM.
+
 Synthetic store regressions cover required queuing, refusal when the queue is
 full, worker completion, and mounting after attaching a driver to the constant
 empty store. The final image still needs the complete nested interrupt stack

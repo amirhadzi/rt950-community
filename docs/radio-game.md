@@ -25,6 +25,16 @@ the geometry and placed objects. The original v1.9 shareware E1M1 converts to
 95,456 bytes at 32 or 38,624 bytes at 16. These are asset sizes, not total firmware
 sizes. The normal build's flash and stack audits still decide whether it fits.
 
+For a balance of detail and flash use, keep weapons, the face and enemy sprites
+at 32 while reducing world textures to 16:
+
+```sh
+python3 tools/import_doom.py /path/to/DOOM1.WAD private/e1m1.r95 --texture-size 16 --sprite-size 32
+```
+
+That E1M1 pack is 53,216 bytes. It has the same map and objects; only image
+sampling changes. Existing packs remain readable.
+
 Save this profile as `private/e1m1.local.json`:
 
 ```json

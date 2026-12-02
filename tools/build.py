@@ -102,22 +102,25 @@ def verify_build(args):
             run("cargo", "test", "--locked", "-p", "upocsag", "-p", "uflex", "--test", "codec")
             run("cargo", "test", "--locked", "--release", "-p", "usstv", "--lib", "initialization_tests")
             run("cargo", "test", "--locked", "--release", "-p", "usstv", "--test", "roundtrip")
+            run("cargo", "test", "--locked", "--release", "-p", "uafsk", "--lib", "--test", "modem")
+            run("cargo", "test", "--locked", "--release", "-p", "udsc", "--test", "units")
             run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_survey.py")
             run(sys.executable, str(ROOT / "tools" / "test_build_identity.py"))
+            run(sys.executable, "tools/test_stackcheck.py")
             if args.game:
                 run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_import_doom.py")
                 run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", "doom::")
-            for selector in ("pagerrx::", "decoders::tests::flex_", "psk31::", "rtty::", "survey::"):
+            for selector in ("pagerrx::", "decoders::tests::flex_", "psk31::", "rtty::", "survey::", "rxaudio", "rawaudio", "rxlevel"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
-            for selector in ("screens::cov::hf::", "pager", "tests::signals", "tests::ram_is_small"):
+            for selector in ("screens::cov::hf::", "pager", "tests::signals", "tests::ram_is_small", "tests::uistate"):
                 run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", selector)
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "survey")
             run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital", "--test", "decoder_blocks", "vhf_")
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "journeys_ui", "vhf_uhf_digital")
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "journeys", "pager")
             run("cargo", "test", "--locked", "-p", "ferrite-store", "--test", "operator_profile")
-            run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std", "--lib", "boot::tests")
-            run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std", "--lib", "logo::tests")
+            run("cargo", "test", "--locked", "-p", "ferrite-store", "--features", "ferrite-app/line-cmds", "--test", "deferred_driver")
+            run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std,clipcheck", "--lib")
             upstream_names = {"rx": "ferrite", "tx": "ferrite-tx", "tx-bench": "ferrite-txbench"}
             run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]))
             built = source / "target" / (upstream_names[args.kind] + ".ffw")
