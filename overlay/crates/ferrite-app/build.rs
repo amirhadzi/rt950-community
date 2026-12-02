@@ -10,6 +10,10 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+#[path = "src/screens/repeater_table.rs"]
+#[allow(dead_code)] // This same decoder also supplies the firmware's table accessor.
+mod repeater_table;
+mod repeaterpack;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/term/pages.vt");
@@ -59,6 +63,8 @@ fn repeaters() {
     use std::{env, fs, path::PathBuf};
 
     println!("cargo:rerun-if-env-changed=FERRITE_REPEATERS");
+    println!("cargo:rerun-if-changed=repeaterpack.rs");
+    println!("cargo:rerun-if-changed=src/screens/repeater_table.rs");
     let table = match env::var_os("FERRITE_REPEATERS").map(PathBuf::from) {
         Some(path) => {
             println!("cargo:rerun-if-changed={}", path.display());
@@ -69,7 +75,7 @@ fn repeaters() {
     let rows = table.strip_prefix(b"RPT1").filter(|rows| rows.len() % 26 == 0 && rows.len() <= 26 * 1024)
         .expect("invalid repeater table (RPT1, up to 1024 rows)");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::write(out.join("repeaters.bin"), rows).unwrap();
+    fs::write(out.join("repeaters.bin"), repeaterpack::pack(rows)).unwrap();
 }
 
 /// The opcodes (`term/tpl.rs` matches on these names).

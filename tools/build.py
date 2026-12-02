@@ -13,6 +13,7 @@ import tempfile
 
 from prepare import REVISION, ROOT, UPSTREAM, prepare
 from boot_asset import verify_boot_asset
+from repeater_asset import verify_repeater_asset
 
 
 def read_profile(path):
@@ -144,8 +145,9 @@ def verify_build(args):
             if "FERRITE_REPEATERS" in settings:
                 record = Path(settings["FERRITE_REPEATERS"]).read_bytes()
                 rows = record[4:]
-                if record[:4] != b"RPT1" or len(rows) % 26 or (rows and image.count(rows) != 1):
+                if record[:4] != b"RPT1":
                     raise ValueError("Repeater data failed the packaged image check")
+                verify_repeater_asset(image, rows)
                 print(f"Verified {len(rows) // 26} repeater records", file=log)
             if "RT950_BOOT_IMAGE" in settings:
                 original = Path(settings["RT950_BOOT_IMAGE"]).read_bytes()

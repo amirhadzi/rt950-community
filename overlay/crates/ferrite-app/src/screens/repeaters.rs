@@ -13,11 +13,19 @@ use ferrite_ui::panel::Panel;
 use ferrite_ui::text::Buf;
 use ufmt::uwrite;
 
-const ROW_SIZE: usize = 26;
+#[path = "repeater_table.rs"]
+mod repeater_table;
+use repeater_table::Table;
+#[cfg(test)]
+#[path = "../../repeaterpack.rs"]
+mod repeaterpack;
+
 const RANGE_M: u32 = 200_000;
 #[cfg_attr(target_os = "none", link_section = ".slow_rodata.repeaters")]
 static TABLE: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/repeaters.bin")).len()] =
     *include_bytes!(concat!(env!("OUT_DIR"), "/repeaters.bin"));
+
+fn table() -> Table<'static> { Table::trusted(&TABLE) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Repeaters {
@@ -72,10 +80,10 @@ struct Hit {
 
 const NO_HIT: Hit = Hit { row: 0, metres: u32::MAX };
 
-fn nearest(table: &[u8], origin: Pos) -> [Hit; ROWS2 as usize] {
+fn nearest(table: Table<'_>, origin: Pos) -> [Hit; ROWS2 as usize] {
     let mut hits = [NO_HIT; ROWS2 as usize];
-    for (i, row) in table.chunks_exact(ROW_SIZE).enumerate() {
-        let p = Repeater::read(row).pos;
+    for i in 0..table.len() {
+        let p = Repeater::read(&table.row(i)).pos;
         if p != p.on_globe() || p.lat.abs_diff(origin.lat) > 20_000_000 {
             continue;
         }
@@ -94,12 +102,11 @@ fn nearest(table: &[u8], origin: Pos) -> [Hit; ROWS2 as usize] {
 }
 
 fn repeater(hit: Hit) -> Repeater {
-    let start = hit.row as usize * ROW_SIZE;
-    Repeater::read(&TABLE[start..start + ROW_SIZE])
+    Repeater::read(&table().row(hit.row as usize))
 }
 
 fn no_results(s: Repeaters) -> (&'static [u8], &'static [u8]) {
-    if TABLE.is_empty() {
+    if table().is_empty() {
         (b"Repeater database empty", b"Load a regional table at build time")
     } else if s.origin == NO_POSITION {
         (b"Waiting for a position", b"Use GPS or set a fixed position")
@@ -127,7 +134,7 @@ impl View for Repeaters {
                 app.redraw_all();
             }
             (Key::Menu, Press::Short) if self.count != 0 => {
-                let r = repeater(nearest(&TABLE, self.origin)[self.selected as usize]);
+                let r = repeater(nearest(table(), self.origin)[self.selected as usize]);
                 match app.apply_repeater(r.rx, r.tx, r.tone) {
                     Ok(()) => {
                         app.go_home();
@@ -149,7 +156,7 @@ impl View for Repeaters {
 
     fn render(mut self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let mut new_position = false;
-        if self.origin == NO_POSITION && !TABLE.is_empty() {
+        if self.origin == NO_POSITION && !table().is_empty() {
             if let Some(fix) = cx.store.data().fix() {
                 self.origin = fix.pos.on_globe();
                 new_position = true;
@@ -161,7 +168,7 @@ impl View for Repeaters {
             return;
         }
         app.list_head(lcd, b"Nearest FM", b"200 km");
-        let hits = if self.origin == NO_POSITION { [NO_HIT; ROWS2 as usize] } else { nearest(&TABLE, self.origin) };
+        let hits = if self.origin == NO_POSITION { [NO_HIT; ROWS2 as usize] } else { nearest(table(), self.origin) };
         self.count = hits.iter().take_while(|hit| **hit != NO_HIT).count() as u8;
         if new_position {
             app.screen = Screen::Repeaters(self);
@@ -208,7 +215,7 @@ pub(crate) fn lines(s: Repeaters, mut line: impl FnMut(&[u8])) {
         line(head);
         return;
     }
-    for (i, &hit) in nearest(&TABLE, s.origin)[..s.count as usize].iter().enumerate() {
+    for (i, &hit) in nearest(table(), s.origin)[..s.count as usize].iter().enumerate() {
         let r = repeater(hit);
         let mut out = Buf::<100>::new();
         let kind = if r.is_gateway() { "gateway" } else { "repeater" };
@@ -221,6 +228,7 @@ pub(crate) fn lines(s: Repeaters, mut line: impl FnMut(&[u8])) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use repeater_table::{checked, ROW_SIZE};
 
     #[test]
     fn nearest_ranks_and_limits_the_search_across_the_date_line() {
@@ -233,8 +241,33 @@ mod tests {
             row[..4].copy_from_slice(&lat.to_le_bytes());
             row[4..8].copy_from_slice(&lon.to_le_bytes());
         }
-        let hits = nearest(&table, origin);
+        let packed = repeaterpack::pack(&table);
+        let hits = nearest(checked(&packed).unwrap(), origin);
         assert_eq!(hits[..3].iter().map(|h| h.row).collect::<std::vec::Vec<_>>(), [2, 1, 0]);
         assert_eq!(hits[3], NO_HIT);
+    }
+
+    #[test]
+    fn packed_and_raw_finders_keep_tie_order_and_the_selected_origin() {
+        let origin = Pos { lat: 510_000_000, lon: -10_000_000 };
+        let mut rows = [0; ROW_SIZE * 16];
+        for (i, row) in rows.chunks_exact_mut(ROW_SIZE).enumerate() {
+            row[..4].copy_from_slice(&(origin.lat + (i % 4) as i32 * 100_000).to_le_bytes());
+            row[4..8].copy_from_slice(&origin.lon.to_le_bytes());
+        }
+        let packed = repeaterpack::pack(&rows);
+        assert_eq!(packed[6], 1);
+        let mut raw = std::vec![0; repeater_table::HEADER];
+        raw[..4].copy_from_slice(b"RPD1");
+        raw[4..6].copy_from_slice(&16u16.to_le_bytes());
+        raw.extend_from_slice(&rows);
+        let snapshot = Repeaters { origin, selected: 1, count: 4 };
+        let before = nearest(checked(&packed).unwrap(), snapshot.origin);
+        assert_eq!(before, nearest(checked(&raw).unwrap(), origin));
+        assert_eq!(before[..4].iter().map(|h| h.row).collect::<std::vec::Vec<_>>(), [0, 4, 8, 12]);
+        let moved = Pos { lat: origin.lat + 300_000, ..origin };
+        assert_eq!(nearest(checked(&packed).unwrap(), moved)[0].row, 3);
+        assert_eq!(nearest(checked(&packed).unwrap(), snapshot.origin), before);
+        assert_eq!(before[snapshot.selected as usize].row, 4);
     }
 }
