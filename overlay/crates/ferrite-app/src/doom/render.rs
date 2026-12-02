@@ -152,7 +152,7 @@ pub fn draw(lcd: &mut impl Panel, l: Level<'_>, game: &Game) -> bool {
             let distance = x * forward_x + y * forward_y;
             if distance <= 5.0 { continue; }
             let side = x * forward_y - y * forward_x;
-            let side_len = l.texture_size();
+            let side_len = l.sprite_size();
             let (w, h, sprite) = l.picture(true, thing.sprite);
             let centre = 120.0 + side * SCALE / distance;
             let width = w as f32 * SCALE / distance;
@@ -197,7 +197,7 @@ pub fn draw(lcd: &mut impl Panel, l: Level<'_>, game: &Game) -> bool {
 /// the background intact. Coordinates are clipped to the screen content region.
 pub fn sprite(lcd: &mut impl Panel, l: Level<'_>, id: u8, x: i32, y: i32, w: i32, h: i32) {
     if lcd.text_only() { return; }
-    let side = l.texture_size() as i32;
+    let side = l.sprite_size() as i32;
     let (_, _, pixels) = l.picture(true, id);
     for sy in 0..h {
         let py = y + sy;

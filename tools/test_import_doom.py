@@ -25,8 +25,10 @@ class ImportTests(unittest.TestCase):
         vertices = [(0, 0), (0, 128), (128, 128), (128, 0)]
         sides = b''.join(struct.pack('<hh8s8s8sH', 0, 0, b'-', b'-', b'-', 0) for _ in range(4))
         lines = b''.join(struct.pack('<7H', i, (i + 1) % 4, 0, 11 if i == 2 else 0, 0, i, 65535) for i in range(4))
+        sprite = struct.pack('<HHhhI', 1, 32, 0, 0, 12) + bytes([0, 32, 0]) + bytes(range(32)) + bytes([0, 255])
         data = wad([('PNAMES', struct.pack('<I', 0)), ('TEXTURE1', struct.pack('<I', 0)),
             ('PLAYPAL', bytes(range(256)) * 3), ('FLOOR', bytes([30]) * 4096), ('CEIL', bytes([90]) * 4096),
+            ('PISGA0', sprite),
             ('E1M1', b''), ('THINGS', struct.pack('<hhHHH', 64, 64, 0, 1, 7)), ('LINEDEFS', lines),
             ('SIDEDEFS', sides), ('VERTEXES', b''.join(struct.pack('<hh', *v) for v in vertices)),
             ('SEGS', b''), ('SSECTORS', b''), ('NODES', b''),
@@ -34,14 +36,29 @@ class ImportTests(unittest.TestCase):
             ('REJECT', b''), ('BLOCKMAP', b'')])
         large, report = convert(data)
         small, _ = convert(data, texture_size=16)
+        balanced, balanced_report = convert(data, texture_size=16, sprite_size=32)
         self.assertEqual((report['vertices'], report['walls'], report['sectors']), (4, 4, 1))
         self.assertEqual(struct.unpack_from('<H', large, 56)[0], 32)
         self.assertEqual(struct.unpack_from('<H', small, 56)[0], 16)
         a, b = struct.unpack_from('<I', large, 44)[0], struct.unpack_from('<I', small, 44)[0]
         self.assertEqual(large[64:a], small[64:b], 'only image sampling changes, never geometry')
         self.assertLess(len(small), len(large))
+        self.assertEqual(struct.unpack_from('<HH', balanced, 56), (16, 32))
+        self.assertEqual(struct.unpack_from('<H', large, 58)[0], 0, 'legacy size marker remains zero')
+        self.assertEqual(struct.unpack_from('<H', small, 58)[0], 0)
+        self.assertEqual(large, convert(data, texture_size=32, sprite_size=32)[0])
+        self.assertEqual(small, convert(data, texture_size=16, sprite_size=16)[0])
+        lo = struct.unpack_from('<3I', large, 44)
+        so = struct.unpack_from('<3I', small, 44)
+        bo = struct.unpack_from('<3I', balanced, 44)
+        self.assertEqual(small[so[0]:so[1]], balanced[bo[0]:bo[1]], 'world textures keep their smaller sampling')
+        self.assertEqual(large[lo[1]:lo[2]], balanced[bo[1]:bo[2]], 'all sprite art retains full detail')
+        self.assertEqual(len(balanced) - len(small), report['sprites'] * (32 * 32 - 16 * 16))
+        self.assertEqual(balanced_report['sprite_size'], 32)
         with self.assertRaises(ValueError):
             convert(data, texture_size=8)
+        with self.assertRaises(ValueError):
+            convert(data, sprite_size=8)
 
     def test_lump_boundaries_and_duplicate_override(self):
         data = wad([("TEST", b"first"), ("TEST", b"second")])

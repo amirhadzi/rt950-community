@@ -74,6 +74,60 @@ fn malformed_pack_never_reaches_renderer() {
     let wall = u32at(&bad, 32);
     bad[wall..wall + 2].copy_from_slice(&65535u16.to_le_bytes());
     assert!(Level::checked(&bad).is_none());
+    bad.copy_from_slice(bytes);
+    bad[58..60].copy_from_slice(&8u16.to_le_bytes());
+    assert!(Level::checked(&bad).is_none(), "unsupported sprite resolution");
+    bad[58..60].copy_from_slice(&16u16.to_le_bytes());
+    assert!(Level::checked(&bad).is_none(), "sprite size must match section boundaries");
+}
+
+#[test]
+fn independent_sprite_size_preserves_hud_and_renders_world() {
+    let original = fixture();
+    let mut bytes = original.data[..original.offset(4)].to_vec();
+    for i in 0..original.textures() {
+        let (width, height, pixels) = original.picture(false, i as u8);
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        for y in 0..16 {
+            for x in 0..16 { bytes.push(pixels[y * 2 * 32 + x * 2]); }
+        }
+    }
+    let sprites = bytes.len();
+    bytes.extend_from_slice(&original.data[original.offset(5)..]);
+    let palette = sprites + original.sprites() * (4 + 32 * 32);
+    bytes[48..52].copy_from_slice(&(sprites as u32).to_le_bytes());
+    bytes[52..56].copy_from_slice(&(palette as u32).to_le_bytes());
+    bytes[56..58].copy_from_slice(&16u16.to_le_bytes());
+    bytes[58..60].copy_from_slice(&32u16.to_le_bytes());
+    let mixed = Level::checked(&bytes).expect("independent sprite stride is valid");
+    assert_eq!(original.sprite_size(), 32, "zero means legacy texture size");
+    assert_eq!((mixed.texture_size(), mixed.sprite_size()), (16, 32));
+    assert_eq!(mixed.picture(false, 0).2.len(), 256);
+    assert_eq!(mixed.picture(true, 0).2.len(), 1024);
+    let mut a = FrameBuffer::new();
+    let mut b = FrameBuffer::new();
+    render::sprite(&mut a, original, 0, 80, 100, 64, 64);
+    render::sprite(&mut b, mixed, 0, 80, 100, 64, 64);
+    assert_eq!(a.px, b.px, "world texture size must not alter weapon/HUD pixels");
+    let mut game = Game::new();
+    game.start(mixed, 0);
+    game.x = 170.0;
+    game.sector = 2;
+    // Give the legacy pack exactly the same world samples at double resolution,
+    // leaving its sprite section untouched. The complete view must then match,
+    // including the nearby enemy billboard and its transparent outline.
+    let mut reference = original.data.to_vec();
+    for i in 0..original.textures() {
+        let at = original.offset(4) + i * (4 + 32 * 32) + 4;
+        let pixels = mixed.picture(false, i as u8).2;
+        for y in 0..32 {
+            for x in 0..32 { reference[at + y * 32 + x] = pixels[y / 2 * 16 + x / 2]; }
+        }
+    }
+    assert!(render::draw(&mut a, Level::checked(&reference).unwrap(), &game));
+    assert!(render::draw(&mut b, mixed, &game), "world billboards use their own stride too");
+    assert_eq!(a.px, b.px, "mixed world detail preserves complete billboard sampling");
 }
 
 #[test]

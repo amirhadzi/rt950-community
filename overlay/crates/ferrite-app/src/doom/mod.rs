@@ -65,9 +65,8 @@ impl<'a> Level<'a> {
         if data.len() < 64 || &data[..4] != b"R95A" || u16at(data, 4) != 1 || data.len() > 180_000 { return None; }
         let l = Self { data };
         let counts = [l.vertices(), l.walls(), l.sectors(), l.things(), l.textures(), l.sprites(), 256];
-        if !matches!(l.texture_size(), 16 | 32) { return None; }
-        let stride = 4 + l.texture_size() * l.texture_size();
-        let strides = [4, 32, 12, 10, stride, stride, 2];
+        if !matches!(l.texture_size(), 16 | 32) || !matches!(l.sprite_size(), 16 | 32) { return None; }
+        let strides = [4, 32, 12, 10, 4 + l.texture_size() * l.texture_size(), 4 + l.sprite_size() * l.sprite_size(), 2];
         if counts[0] == 0 || counts[0] > 2048 || counts[1] == 0 || counts[1] > 2048 ||
            counts[2] == 0 || counts[2] > MAX_SECTORS || counts[3] > MAX_THINGS ||
            counts[4] == 0 || counts[4] > 64 || counts[5] < 4 || counts[5] > 64 { return None; }
@@ -95,7 +94,7 @@ impl<'a> Level<'a> {
         }
         for part in [4, 5] {
             for i in 0..counts[part] {
-                let at = l.offset(part) + i * stride;
+                let at = l.offset(part) + i * strides[part];
                 if u16at(data, at) == 0 || u16at(data, at + 2) == 0 { return None; }
             }
         }
@@ -111,6 +110,10 @@ impl<'a> Level<'a> {
     pub fn sprites(self) -> usize { u16at(self.data, 16) as usize }
     pub fn authentic(self) -> bool { u16at(self.data, 26) == 1 }
     pub fn texture_size(self) -> usize { u16at(self.data, 56) as usize }
+    pub fn sprite_size(self) -> usize {
+        let size = u16at(self.data, 58) as usize;
+        if size == 0 { self.texture_size() } else { size }
+    }
     pub fn vertex(self, i: u16) -> (f32, f32) {
         let at = self.offset(0) + i as usize * 4;
         (i16at(self.data, at) as f32, i16at(self.data, at + 2) as f32)
@@ -137,7 +140,8 @@ impl<'a> Level<'a> {
             kind: u16at(self.data, at + 4), sector: u16at(self.data, at + 6), sprite: self.data[at + 8], hp: self.data[at + 9] }
     }
     pub fn picture(self, sprite: bool, i: u8) -> (u16, u16, &'a [u8]) {
-        let stride = 4 + self.texture_size() * self.texture_size();
+        let size = if sprite { self.sprite_size() } else { self.texture_size() };
+        let stride = 4 + size * size;
         let at = self.offset(if sprite { 5 } else { 4 }) + i as usize * stride;
         (u16at(self.data, at), u16at(self.data, at + 2), &self.data[at + 4..at + stride])
     }

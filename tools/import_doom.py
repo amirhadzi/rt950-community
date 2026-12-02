@@ -148,9 +148,12 @@ SPRITES = {3004: "POSSA1", 9: "SPOSA1", 3001: "TROOA1", 3002: "SARGA1",
 ENEMIES = {3004: 20, 9: 30, 3001: 60, 3002: 100, 58: 100}
 
 
-def convert(data, label="E1M1", texture_size=32):
+def convert(data, label="E1M1", texture_size=32, sprite_size=None):
     if texture_size not in (16, 32):
         raise ValueError("Texture size must be 16 or 32")
+    sprite_size = texture_size if sprite_size is None else sprite_size
+    if sprite_size not in (16, 32):
+        raise ValueError("Sprite size must be 16 or 32")
     wad = Wad(data)
     m = wad.map(label)
     vertices = records(m["VERTEXES"], "<hh")
@@ -231,24 +234,27 @@ def convert(data, label="E1M1", texture_size=32):
     for s in sprite_names:
         if s in wad.by_name:
             w, h, px = patch(wad.get(s))
-            sprite_data.extend(struct.pack("<HH", w, h) + thumbnail(w, h, px, texture_size))
+            sprite_data.extend(struct.pack("<HH", w, h) + thumbnail(w, h, px, sprite_size))
         else:
-            sprite_data.extend(struct.pack("<HH", 32, 48) + bytes([255]) * (texture_size * texture_size))
+            sprite_data.extend(struct.pack("<HH", 32, 48) + bytes([255]) * (sprite_size * sprite_size))
     sections = [vertex_data, walls, sector_data, objects, texture_data, sprite_data, pal]
     offsets, at = [], 64
     for section in sections:
         offsets.append(at)
         at += len(section)
-    head = struct.pack("<4s7HhhHHH7IH6x", MAGIC, 1, len(vertices), len(lines), len(sectors),
+    # Zero retains the original format's sprite size following the textures.
+    sprite_field = 0 if sprite_size == texture_size else sprite_size
+    head = struct.pack("<4s7HhhHHH7IHH4x", MAGIC, 1, len(vertices), len(lines), len(sectors),
                        len(objects) // 10, len(tex_names), len(sprite_names),
-                       start[0], start[1], start[2], sector_at(start[0], start[1]), 1, *offsets, texture_size)
+                       start[0], start[1], start[2], sector_at(start[0], start[1]), 1, *offsets, texture_size, sprite_field)
     assert len(head) == 64 and len(walls) == len(lines) * 32
     result = head + b"".join(sections)
     if len(result) > MAX_BYTES:
         raise ValueError(f"Pack {len(result)} bytes exceeds {MAX_BYTES}-byte limit")
     return result, {"level": label, "vertices": len(vertices), "walls": len(lines), "sectors": len(sectors),
                     "objects": len(objects) // 10, "textures": len(tex_names), "sprites": len(sprite_names),
-                    "bytes": len(result), "texture_size": texture_size, "source_sha256": hashlib.sha256(data).hexdigest(),
+                    "bytes": len(result), "texture_size": texture_size, "sprite_size": sprite_size,
+                    "source_sha256": hashlib.sha256(data).hexdigest(),
                     "pack_sha256": hashlib.sha256(result).hexdigest()}
 
 
@@ -257,8 +263,9 @@ if __name__ == "__main__":
     parser.add_argument("wad", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--texture-size", type=int, choices=(16, 32), default=32)
+    parser.add_argument("--sprite-size", type=int, choices=(16, 32), help="Sprite detail; defaults to texture size")
     args = parser.parse_args()
-    pack, report = convert(args.wad.read_bytes(), texture_size=args.texture_size)
+    pack, report = convert(args.wad.read_bytes(), texture_size=args.texture_size, sprite_size=args.sprite_size)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(pack)
     print("Private asset pack; do not commit or redistribute converted game assets.")
