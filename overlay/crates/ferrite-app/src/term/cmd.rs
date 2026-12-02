@@ -880,6 +880,7 @@ fn save_pos<S: ChannelStore>(app: &mut App, st: &S, c: Channel, pos: Option<Pos>
     Ok(m)
 }
 
+#[inline(never)] // A command's parsing buffers must not inflate other commands' nested UI calls.
 fn ch<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No> {
     let num = index(t.word_t(txt!("ch: which channel, e.g. ch 12"))?, MAX_CHANNELS as u32, "ch", t)? as u16;
     let old = st.get(num);
@@ -1035,6 +1036,7 @@ fn put<S: ChannelStore>(st: &S, cap: &str, what: &str, n: u16, same_as_stored: b
 
 const ZONE_KEYS: [&str; 7] = ["scan", "shown", "distance", "resume", "dwell", "pri1", "pri2"];
 
+#[inline(never)]
 fn zone<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
     let z = index(t.word_t(txt!("zone: which zone, e.g. zone 2 \"Repeaters\""))?, crate::chan::MAX_ZONES as u32, "zone", t)? as ZoneId;
     let have = st.zones();
@@ -1075,6 +1077,7 @@ fn preset_line(i: u8, p: &RangePreset, out: &mut Line) {
     }
 }
 
+#[inline(never)]
 fn preset<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
     let d = st.data();
     let i = index(t.word_t(txt!("preset: which one, e.g. preset 1 \"2 m\" 144 148"))?, 16, "preset", t)? as u8;
@@ -1113,6 +1116,7 @@ fn preset<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
 
 /// TEXT-7: `quick N` shows quick message N (1-9, "factory" after the factory text), `quick N "text"` sets it (up
 /// to 67 characters, as compose takes them; "" leaves it empty), `quick N factory` puts the factory text back.
+#[inline(never)]
 fn quick<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
     let usage = txt!("quick 3 \"On my way\", quick 3 factory, or quick 3 to show it");
     let i = index(t.word_t(usage)?, crate::words::QUICK as u32, "quick", t)? as u8;
@@ -1215,6 +1219,7 @@ fn value(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> bool {
     }
 }
 
+#[inline(never)]
 fn set(app: &mut App, dev: &Device, t: &mut Toks, loading: bool) -> Result<Done, No> {
     let (p, n) = path(t)?;
     let p = &p[..n];
@@ -1404,6 +1409,7 @@ fn walk(app: &mut App, dev: &Device, p: &[u8], name: &str, want: &[u8]) -> Walk 
     fail(all, hits, hit)
 }
 
+#[inline(never)]
 fn get(app: &App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
     if t.peek()?.is_none() {
         return Ok(Done::List(List::Changed));
@@ -1448,6 +1454,7 @@ fn set_line(app: &App, dev: &Device, p: &[u8], out: &mut Line) {
 // ---- Satellites (SAT-3) ----
 
 /// `sat`: the satellites held; `sat add`: paste a TLE or OMM CSV next; `sat del N`: the satellite in place N goes.
+#[inline(never)]
 fn sat<S: ChannelStore>(st: &S, t: &mut Toks, loading: bool) -> Result<Done, No> {
     const USE: Txt = txt!("sat lists them; sat add pastes a TLE or OMM CSV; sat del N deletes one");
     match t.next()? {
@@ -1907,6 +1914,7 @@ pub const BENCH_ONLY: [&str; 18] = ["dac", "pin", "mem", "mem32", "gpio", "bk", 
 /// has the ACARS screen listen there instead of its frequency (RAM only; the bench's bladeRF on 446.475, never on
 /// airband), `acars tune off` ends it.
 #[cfg(feature = "bench")]
+#[inline(never)] // Synthetic ACARS buffers are needed only by this bench command.
 fn acars<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("acars, acars feed [N] (the first N sample frames), acars clear, acars tune FREQ|off");
     let Some(live) = st.data().acars() else { return Err(t.say_t(txt!("acars: no ACARS list here"))) };
@@ -2943,6 +2951,7 @@ fn survey(app: &mut App, t: &mut Toks) -> Result<Done, No> {
 /// `slot`, `slot X`, `slot X [vfo] [FREQ] [fm|nfm|am|wfm] [low|mid|high] [tone T] [rxtone T] [txtone T] [active]`: the
 /// slots' working fields, read or changed as the keypad would ([`crate::slotctl`]); a refusal changes nothing. T is
 /// one word (off, 100.0, D023N) or a mode and a value (ctcss 100.0, dcs-n 023, dcs-i 023; TONE-2.1).
+#[inline(never)]
 fn slot<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("slot A|B|C [vfo] [FREQ] [MODE] [POWER] [tone|rxtone|txtone T] [offset N] [split TX] [active]");
     let s = match t.next()? {

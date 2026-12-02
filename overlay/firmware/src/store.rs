@@ -135,6 +135,8 @@ impl Chip {
 }
 
 impl Nor for Chip {
+    const DEFERRED_WRITES: bool = true;
+
     fn read(&mut self, addr: u32, buf: &mut [u8]) -> ferrite_store::Result {
         if addr.checked_add(buf.len() as u32).is_none_or(|e| e > self.size) {
             return Err(NorError);
@@ -256,7 +258,12 @@ pub fn make() -> (Option<(u32, u32)>, &'static Store) {
     };
     let size = id.map_or(0, |i| i.1);
     let sus = id.and_then(|i| sus_of((i.0 >> 16) as u8)); // SAFE-1.3
-    let store: &'static Store = cortex_m::singleton!(: Store = FlashStore::new(Chip { spi, size, active: false, sus }, RadioData::new())).unwrap();
+    // Construct the empty store as a constant: runtime construction reserved a 16 KB
+    // temporary plus the log constructor on the shared main/interrupt stack.
+    let store: &'static Store = cortex_m::singleton!(: Store = const {
+        FlashStore::new(Chip { spi: None, size: 0, active: false, sus: None }, RadioData::new())
+    }).unwrap();
+    *store.nor() = Chip { spi, size, active: false, sus };
     store.set_deferred(true);
     let _ = STORE.init(Shared(store));
     (id, store)

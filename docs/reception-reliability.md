@@ -41,6 +41,26 @@ between adjacent halves, missed halves and counter rollover. A header count is
 still separate from queued pages; queued pages are still separate from UI filtering
 and stored records.
 
+## Stack use while receiving
+
+The hardware flash driver now declares at compile time that writes must be
+queued. Shared callers cannot disable that requirement. This removes the
+simulator's synchronous write future from the hardware UI stack and prevents a
+future caller from blocking that task on flash timers. The simulator keeps its
+existing synchronous and explicitly queued modes.
+
+The empty store is constructed as a constant before its runtime flash driver is
+attached and before it is published or mounted. This avoids nested full-store
+and log-constructor temporaries during boot, at the cost of a constant in slow
+flash. It adds no static RAM. Startup and terminal command buffers also have
+separate function frames, so unrelated UI work does not retain their temporary
+stack allocations.
+
+Synthetic store regressions cover required queuing, refusal when the queue is
+full, worker completion, and mounting after attaching a driver to the constant
+empty store. The final image still needs the complete nested interrupt stack
+check; these changes alone do not establish that every feature combination fits.
+
 ## Remaining checks
 
 - Compare complete live pages with an independent receiver before claiming field

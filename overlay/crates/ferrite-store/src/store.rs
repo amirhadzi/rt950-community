@@ -270,7 +270,7 @@ pub struct FlashStore<N: Nor, D: Data> {
 
 impl<N: Nor, D: Data> FlashStore<N, D> {
     /// The store on `nor`, not mounted yet ([`FlashStore::mount_async`]).
-    pub fn new(nor: N, extra: D) -> Self {
+    pub const fn new(nor: N, extra: D) -> Self {
         FlashStore {
             f: Flash::new(nor),
             extra,
@@ -321,7 +321,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             contacts: Contacts::new(CONTACTS.start),
             aprs: Cell::new(AprsCfg::DEFAULT),
             aprs_changed: Cell::new(None),
-            draft: Cell::new(Draft::default()),
+            draft: Cell::new(Draft { to: Buf::new(), text: Buf::new() }),
             time0: Cell::new(TIME0),
             now_ms: Cell::new(0),
             utc: Cell::new(false),
@@ -839,9 +839,10 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     // ---- the queue (the radio) ----
 
-    /// Writes go to the queue for the Storage task from now on.
+    /// Writes go to the queue for the Storage task from now on. A driver that requires
+    /// deferred writes cannot disable them; the simulator can still switch modes.
     pub fn set_deferred(&self, on: bool) {
-        self.deferred.set(on);
+        self.deferred.set(on || N::DEFERRED_WRITES);
     }
 
     fn push(&self, j: Job) -> bool {
@@ -1001,7 +1002,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
     }
 
     fn submit(&self, j: Job) -> bool {
-        if self.deferred.get() {
+        if N::DEFERRED_WRITES || self.deferred.get() {
             self.push(j)
         } else {
             block(self.run(j))
@@ -1918,7 +1919,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         if !self.ok() {
             return false;
         }
-        if self.deferred.get() {
+        if N::DEFERRED_WRITES || self.deferred.get() {
             return self.submit(Job::Log(j));
         }
         let mut r = logs::event_rec(&j, self.now_s().saturating_sub(e.ago_s), self.utc.get());

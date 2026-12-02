@@ -525,6 +525,7 @@ impl App {
     /// Three slots: A on 146.520, B on 443.475, C on 118.950 (the look review's sample), all VFO. The settings
     /// (stored, or [`Settings::DEFAULT`] on a first boot) and the last alert record ([`AlertInfo::NONE`]) are
     /// the caller's, borrowed for the App's lifetime: the App holds only UI state.
+    #[inline(never)] // Boot construction must not reserve its temporaries on every UI poll.
     pub fn new(set: &'static mut Settings, alert: &'static mut AlertInfo) -> Self {
         let mut app = App {
             screen: Screen::Home,
