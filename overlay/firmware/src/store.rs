@@ -290,6 +290,9 @@ pub fn settings() -> &'static mut ferrite_app::settings::Settings {
 
 /// A personal build's Signals screen's memory (`hacker`): the App's too, kept outside it. Once only.
 #[cfg(feature = "hacker")]
+// Construct the screen's large state in its own startup frame, so that temporary
+// does not remain in the UI task's frame while it renders or handles commands.
+#[inline(never)]
 pub fn signals() -> &'static mut ferrite_app::screens::signals::State {
     cortex_m::singleton!(: ferrite_app::screens::signals::State = ferrite_app::screens::signals::State::new()).unwrap()
 }
