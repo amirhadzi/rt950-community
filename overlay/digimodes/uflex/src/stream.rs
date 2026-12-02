@@ -1,7 +1,7 @@
 //! 16 kHz FLEX 1600/2 receiver for calibrated discriminator PCM.
 //! Searches continuous samples using the first synchronization word. The second
-//! synchronization sequence refines timing within the current frame. Each error-
-//! corrected word is selected by sample reliability alone, before checksums.
+//! synchronization sequence refines timing and checks polarity within the current
+//! frame. Each error-corrected word is selected by sample reliability alone, before checksums.
 //! It is independent of the existing radio demodulator.
 
 use crate::{code, decode, WORDS};
@@ -51,7 +51,8 @@ impl Frame<'_> {
     /// Deliver whole alpha and numeric messages whose message words and checksum are valid.
     /// The checksum covers the entire message, including characters beyond the display buffer.
     /// The soft receiver does not deliver tone and short numeric vectors without a payload checksum.
-    pub fn pages(&self, text: &mut [u8], mut emit: impl FnMut(&decode::Page<'_>)) {
+    /// The returned parser summary counts pages before these whole-message filters.
+    pub fn pages(&self, text: &mut [u8], mut emit: impl FnMut(&decode::Page<'_>)) -> decode::Summary {
         let at = decode::At { mode: crate::Mode::S1600L2, cycle: self.cycle, frame: self.number, phase: crate::Phase::A };
         let mut bad = 0u128;
         for (i, &word) in self.words.iter().enumerate() {
@@ -63,7 +64,7 @@ impl Frame<'_> {
             if page.checked == Some(true) && page.errors == 0 && page.fragment.is_none_or(|f| f.first() && !f.more) {
                 emit(page);
             }
-        });
+        })
     }
 
     /// Emit complete, single-fragment alpha pages. Invalid words, incomplete
@@ -108,6 +109,7 @@ struct Locked {
     start: u64,
     symbol: usize,
     fiw: u32,
+    inverted: bool,
 }
 
 /// Fixed-size state. No sample block or future frame needs to be supplied.
@@ -118,7 +120,9 @@ pub struct Receiver {
     sample: u64,
     history: [i8; HISTORY],
     sync: [[u32; 3]; 5],
-    candidate: Option<Candidate>,
+    // A partial sync prefix can resemble the opposite polarity before the true
+    // sync arrives. Keep independent candidates so it cannot hide the real one.
+    candidate: [Option<Candidate>; 2],
     lock: Option<Locked>,
     block: [[i16; 32]; 8],
     words: [u32; WORDS],
@@ -134,7 +138,7 @@ impl Receiver {
             sample: 0,
             history: [0; HISTORY],
             sync: [[0; 3]; 5],
-            candidate: None,
+            candidate: [None; 2],
             lock: None,
             block: [[0; 32]; 8],
             // Every lane is overwritten (including BAD for failed words) before a frame is returned.
@@ -165,7 +169,7 @@ impl Receiver {
         self.sample = 0;
         self.history.fill(0);
         self.sync = [[0; 3]; 5];
-        self.candidate = None;
+        self.candidate = [None; 2];
         self.lock = None;
     }
 
@@ -185,12 +189,15 @@ impl Receiver {
         (symbol as u32 * self.cal.samples_per_symbol_q16 + 128) >> 8
     }
 
-    fn interpolate(&self, start: u64, symbol: usize) -> i16 {
+    fn interpolate(&self, start: u64, symbol: usize, inverted: bool) -> i16 {
         let q = self.offset_q8(symbol);
         let i = (start + u64::from(q >> 8)) as usize & (HISTORY - 1);
         let a = self.history[i] as i32;
         let b = self.history[(i + 1) & (HISTORY - 1)] as i32;
-        (a * 256 + (b - a) * (q & 255) as i32) as i16
+        let soft = (a * 256 + (b - a) * (q & 255) as i32) as i16;
+        // Filtering bounds the samples to +/-127, so the interpolated value can
+        // always be negated. Normalize before pilot scoring and BCH decoding.
+        if inverted { -soft } else { soft }
     }
 
     fn search(&mut self, now: u64, value: i8) {
@@ -205,18 +212,20 @@ impl Receiver {
             + (reg[1] ^ 0x5939_5555).count_ones()
             + (reg[2] ^ 0x870c_a6c6).count_ones();
         // Last bit of the 80-bit word is 79 nominal symbol periods after the first.
-        if now < 795 || errors > 12 {
+        let inverted = errors > 40;
+        if now < 795 || errors.min(80 - errors) > 12 {
             return;
         }
         let start = now - 790;
-        match &mut self.candidate {
-            None => self.candidate = Some(Candidate { first: start, last: start }),
+        let candidate = &mut self.candidate[usize::from(inverted)];
+        match candidate {
+            None => *candidate = Some(Candidate { first: start, last: start }),
             Some(c) if start <= c.first + 20 => c.last = start,
             _ => {}
         }
     }
 
-    fn refine(&self, c: Candidate) -> Option<Locked> {
+    fn refine(&self, c: Candidate, inverted: bool) -> Option<Locked> {
         let mut best_score = 0;
         let mut best = None;
         for start in c.first - 4..=c.last + 4 {
@@ -227,7 +236,7 @@ impl Receiver {
             let mut errors = 0;
             for k in 0..120 {
                 // The 32 data-dependent frame information bits sit between the two pilots.
-                let s = self.interpolate(start, if k < 80 { k } else { k + 32 });
+                let s = self.interpolate(start, if k < 80 { k } else { k + 32 }, inverted);
                 let v = i64::from(s >> 4);
                 let one = (PILOT[k / 8] >> (7 - k % 8)) & 1 != 0;
                 let sign = if one { 1 } else { -1 };
@@ -255,13 +264,13 @@ impl Receiver {
         let start = best?;
         let mut soft = [0; 32];
         for (i, s) in soft.iter_mut().enumerate() {
-            *s = self.interpolate(start, 80 + i);
+            *s = self.interpolate(start, 80 + i, inverted);
         }
         let fiw = code::correct_soft::<3>(&soft)?.info;
         if !code::checked(fiw) || ((fiw >> 4) & 15) == 15 {
             return None;
         }
-        Some(Locked { start, symbol: 152, fiw })
+        Some(Locked { start, symbol: 152, fiw, inverted })
     }
 
     /// Supply one consecutive signed sample. A frame is returned after its last
@@ -273,20 +282,26 @@ impl Receiver {
         self.history[now as usize & (HISTORY - 1)] = filtered;
         if self.lock.is_none() {
             self.search(now, filtered);
-            if let Some(c) = self.candidate {
+            for inverted in [false, true] {
+                let index = usize::from(inverted);
+                let Some(c) = self.candidate[index] else { continue };
                 if now >= c.last + 5 + u64::from(self.offset_q8(151) >> 8) {
-                    self.lock = self.refine(c);
-                    self.candidate = None;
+                    self.candidate[index] = None;
+                    if let Some(lock) = self.refine(c, inverted) {
+                        self.lock = Some(lock);
+                        self.candidate = [None; 2];
+                        break;
+                    }
                 }
             }
         }
         let lock = self.lock.as_ref()?;
-        let (start, symbol, fiw) = (lock.start, lock.symbol, lock.fiw);
+        let (start, symbol, fiw, inverted) = (lock.start, lock.symbol, lock.fiw, lock.inverted);
         if now <= start + u64::from(self.offset_q8(symbol) >> 8) {
             return None;
         }
         let data = symbol - 152;
-        self.block[data % 8][(data / 8) % 32] = self.interpolate(start, symbol);
+        self.block[data % 8][(data / 8) % 32] = self.interpolate(start, symbol, inverted);
         // The eight lanes finish on eight different symbols. Spread correction
         // of those eight words over their arrival times.
         if data % 256 >= 248 {
