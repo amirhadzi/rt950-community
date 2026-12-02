@@ -23,3 +23,17 @@ Build an original reduced engine and a local WAD-to-asset converter. Acceptance:
 ## Release preparation — Codex root
 
 Related: existing issue #2 (clean build and private profile boundary). Keep neutral community defaults, pinned upstream inputs, asset/profile separation, synthetic reproductions and precise evidence claims. Produce local reviewable commits and verified update images. Publishing and hardware installation are separate steps.
+
+## Opening-area game asset reduction — Codex root
+
+Related: Optional E1M1 game and Release preparation above. Import only the original
+starting area up to the first progression door, which becomes the demo finish.
+Remove later geometry and unreferenced artwork while retaining the existing
+16-pixel artwork quality. Keep full-level import available and preserve the
+operator's boot artwork, palette and other profile inputs.
+
+Acceptance: synthetic crop/remapping and closed-boundary tests; privately verify
+the starting view and a walkable route to the finish; rebuild the personal image
+with the normal flash, stack and packaging checks; compare actual packaged sizes
+with the installed full-level image. Game assets and personal builds remain
+private. This work item does not install the resulting image on the handset.
