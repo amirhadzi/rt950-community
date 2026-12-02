@@ -6,6 +6,14 @@ running. The view is available in normal user builds without enabling bench
 commands. It does not retune, change gain, select a decoder or reset hardware
 counters.
 
+While Pager owns slot C, ordinary navigation key tones stay quiet, including
+when the pager speaker is muted or a signal has not yet been acquired. The saved
+key-beep preference is unchanged and takes effect again when Pager is off.
+This avoids the tone path's temporary ADC mute and delay in servicing the pager
+FIFO. Requested alerts, refusal/timeout tones, message chimes and transmit
+functions retain their existing behavior; those sounds can still interrupt
+reception.
+
 Turn the knob, use Up/Down, or press **1/3** to change pages. **MENU/OK** starts
 a new local ADC measurement window. **BACK** returns to the previous screen;
 holding BACK returns home.

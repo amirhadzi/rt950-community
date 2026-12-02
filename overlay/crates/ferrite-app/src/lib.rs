@@ -1356,7 +1356,10 @@ impl App {
         self.pressed = now;
         self.out.push(RadioCmd::Activity);
         self.sweep_hold();
-        if self.set.key_beep && !matches!(key, Key::Ptt(_)) {
+        // Ordinary navigation tones mute the ADC route and delay the Radio task's FIFO service.
+        // Keep Pager's acquisition continuous even between bursts or with its speaker muted.
+        // Only this automatic key tone is skipped; the preference and requested alerts stay intact.
+        if self.set.key_beep && !self.pager_on() && !matches!(key, Key::Ptt(_)) {
             self.out.push(RadioCmd::Beep { hz: KEY_BEEP_HZ, ms: KEY_BEEP_MS }); // SND-3
         }
         if self.tx_pause && !matches!(key, Key::Ptt(_)) {

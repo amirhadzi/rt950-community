@@ -120,8 +120,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::App;
+    use ferrite_core::keys::Key;
     use ferrite_core::decoders::{Page, PAGE_TEXT};
-    use ferrite_core::msg::LiveAll;
+    use ferrite_core::msg::{LiveAll, RadioCmd};
 
     struct Harness {
         app: App,
@@ -152,6 +153,78 @@ mod tests {
         t.app.set_pager(false);
         assert_eq!(t.app.aprs_holder(), Some(crate::aprs::Holder::Mode), "APRS mode back");
         assert!(!t.app.pager_wanted(&live));
+    }
+
+    #[test]
+    fn pager_navigation_keeps_key_tones_out_of_the_radio_queue_and_preserves_preference() {
+        let store = crate::chan::Table { zones: &[], channels: &[] };
+        let key_tone = RadioCmd::Beep { hz: crate::KEY_BEEP_HZ, ms: crate::KEY_BEEP_MS };
+        for protocol in [0, 1, 2] { // Both POCSAG rates and FLEX, independent of speaker monitoring.
+            for muted in [false, true] {
+                for remote in [false, true] {
+                    let mut app = App::new(crate::tests::set(), crate::tests::alert());
+                    app.set.pocsag_fast = protocol;
+                    app.set.key_beep = true;
+                    app.set_pager(true);
+                    app.mute = if muted { 4 } else { 0 };
+                    app.screen = crate::screens::rxquality::open();
+                    while app.pop_cmd().is_some() {}
+                    let saved = *app.set;
+                    let slots = app.slots.each_ref().map(|s| s.cfg);
+                    let mut now = 1000;
+                    for key in [Key::Down, Key::Digit(3), Key::Menu, Key::Up, Key::Digit(1)] {
+                        if remote {
+                            app.remote_press(crate::remote::code_of(key).unwrap(), crate::remote::Press::Short,
+                                crate::remote::BY_CABLE, now, &store).unwrap();
+                        } else {
+                            app.key_down(key, now, &store);
+                            app.key_up(key, now + 10, &store);
+                        }
+                        let commands: std::vec::Vec<_> = core::iter::from_fn(|| app.pop_cmd()).collect();
+                        assert!(commands.contains(&RadioCmd::Activity), "navigation still reaches the app");
+                        assert!(!commands.iter().any(|c| matches!(c, RadioCmd::Beep { .. } | RadioCmd::Pager(_) | RadioCmd::TuneSlot { .. })),
+                            "passive page navigation must not request a tone, decoder change or retune");
+                        assert!(app.pager_on());
+                        now += 100;
+                    }
+                    assert_eq!(*app.set, saved, "including the saved beep preference");
+                    assert_eq!(app.slots.each_ref().map(|s| s.cfg), slots);
+                    app.set_pager(false);
+                    while app.pop_cmd().is_some() {}
+                    app.key_down(Key::Down, now, &store);
+                    app.key_up(Key::Down, now + 10, &store);
+                    let commands: std::vec::Vec<_> = core::iter::from_fn(|| app.pop_cmd()).collect();
+                    assert_eq!(commands.iter().filter(|c| **c == key_tone).count(), 1, "ordinary key tones resume when Pager releases C");
+                    assert!(app.set.key_beep);
+                    app.set.key_beep = false;
+                    app.key_down(Key::Up, now + 100, &store);
+                    app.key_up(Key::Up, now + 110, &store);
+                    assert!(!core::iter::from_fn(|| app.pop_cmd()).any(|c| c == key_tone), "an explicitly disabled preference stays disabled");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pager_does_not_suppress_alert_refusal_or_transmit_timeout_tones() {
+        let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        let store = crate::chan::Table { zones: &[], channels: &[] };
+        app.set_pager(true);
+        app.set.key_beep = true;
+        app.set.alert_tones = true;
+        while app.pop_cmd().is_some() {}
+        app.now = 1000;
+        app.screen = crate::Screen::Alert(crate::screens::alert::Alert { silenced: false });
+        app.alert_tone();
+        assert_eq!(app.pop_cmd(), Some(RadioCmd::Beep { hz: crate::ALERT_HZ, ms: crate::ALERT_MS }));
+        app.beep_refused();
+        assert_eq!(app.pop_cmd(), Some(RadioCmd::Beep { hz: crate::REFUSED_HZ, ms: crate::REFUSED_MS }));
+        app.screen = crate::Screen::Home;
+        app.timeout_beep = 1500;
+        app.tick(1600, &LiveAll::default(), &store);
+        assert!(core::iter::from_fn(|| app.pop_cmd()).any(|c| c == RadioCmd::Beep { hz: crate::ALERT_HZ, ms: crate::ALERT_MS }),
+            "the existing post-transmit timeout notification still plays");
+        assert!(app.set.key_beep && app.set.alert_tones);
     }
 
     #[test]
