@@ -189,10 +189,34 @@ fn survey_terminal_parses_atomically_and_read_is_read_only() {
     assert!(!a.app.survey_running());
     assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"survey start 1000 -100 146.52 146.5325", false), Ok(Done::List(List::Survey))));
     assert_eq!(survey_number(&a.survey_record(0), "channels"), 2);
+    assert!(a.app.slot_tune(0, crate::slotctl::Tune::Scan(true), &a.s).is_err());
+    assert!(a.app.slot_apply(0, &crate::slotctl::SlotChange { freq: Some(mhz(147)), ..Default::default() }, &a.s).is_err());
+    assert!(a.app.survey_running(), "refused competing commands leave the survey intact");
     assert!(cmd::run(&mut a.app, &a.s, &dev, b"survey stop trailing", false).is_err());
     assert!(a.app.survey_running());
     assert!(cmd::run(&mut a.app, &a.s, &dev, b"survey stop", false).is_ok());
     assert!(!a.app.survey_running());
+}
+
+#[test]
+fn survey_cancellation_preserves_a_new_reverse_setting_and_clarifier() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    a.app.survey_start(&[f, f + 1250], 1000, -100).unwrap();
+    a.survey_step(-80, true);
+    let mut cfg = a.app.tuned_cfg(0);
+    cfg.reverse = true;
+    cfg.offset = 60_000;
+    a.app.set_vfo_cfg(0, cfg);
+    while a.app.pop_cmd().is_some() {} // the changed setting's sync already reached the RF task
+    a.app.slots[0].clar = 2;
+    a.t += 50;
+    a.app.tick(a.t, &a.live, &a.s);
+    assert!(!a.app.survey_running());
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::TuneSlot { slot: 0, freq: f + 60_000 }));
+    assert!(cmds.contains(&RadioCmd::SlotParam { slot: 0, param: Param::Clarifier, value: 200 }));
+    assert!(!cmds.contains(&RadioCmd::TuneSlot { slot: 0, freq: f }));
 }
 
 #[test]

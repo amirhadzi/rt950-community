@@ -4,6 +4,8 @@ Survey mode measures sampled channel occupancy using the existing receiver. It d
 
 ## On the handset
 
+Turn off Low Power Mode before starting a survey. Enabling it during a session stops the survey.
+
 Select an FM, NFM, AM or narrow-AM slot in one VHF/UHF receiver band. Stop other scans and APRS/pager reception, and clear reverse/clarifier. Open **MENU 0 3 9** (Signals), press **6** for Survey, then **MENU** to start. The handset samples eight frequencies from the current frequency upwards at the selected tuning step. It settles for 150 ms, then dwells for one second per frequency. Readings at or above -100 dBm count as busy.
 
 Use the knob or Up/Down to inspect each channel. MENU stops; BACK stops and returns to Levels; holding BACK returns home. Leaving the tool restores the configured slot frequency. Survey tuning never rewrites saved VFO or channel records. PTT is refused during a running survey; stop the survey first. A running session prevents receiver sleep through activity renewals, so battery use is higher than idle watch.

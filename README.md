@@ -4,6 +4,10 @@ RT950 Community is unofficial noncommercial firmware for the Radtel RT-950 Pro, 
 
 The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
 
+**Receive surveys:** open **MENU 0 3 9**, then **6** and **MENU** to survey eight adjacent channels. The radio records acquisition times, measured occupancy, peaks and gaps without changing saved channels. The companion captures up to 16 explicitly selected channels to JSONL and CSV. See [survey operation and measurement limits](docs/survey.md), [companion capture](docs/survey-companion.md), and [reception reliability](docs/reception-reliability.md).
+
+**Optional E1M1 easter egg:** an original compact engine can play the first Doom map using privately imported WAD assets. Public builds use an original test room. See [controls, build instructions and reductions](docs/radio-game.md). Enable it with `--game`; from About, hold **9** to enter.
+
 ## Build and verify
 
 Use Ubuntu, Git, Python 3.10 or newer and Rustup. The pinned upstream checkout supplies its Rust toolchain file. Install the ARM inspection tools and the simulator's native dependencies with the following command.
@@ -36,8 +40,9 @@ Edit the copied JSON to use your callsign. Its `name` selects a separate output 
 | `palette` | `default` or `hacker` |
 | `repeaters` | A local RPT1 table. The build checks the supplied records against the packaged MCU image. |
 | `backup` | A local backup from the intended radio, for the matching flash dry run. |
+| `game_level` | A private `.r95` asset pack made by `tools/import_doom.py`; requires `--game`. |
 
-Keep personal profiles, artwork, backups and radio captures outside version control. A personal build stays in its operator's output directory. CI verifies only the neutral profile.
+Keep personal profiles, artwork, backups, WADs, converted game assets and radio captures outside version control. A personal build stays in its operator's output directory. Game builds use a separate `-game` output directory. Build identity includes the source, feature selection and private asset contents. CI uses only neutral profiles and the original synthetic game fixture.
 
 ## Development
 

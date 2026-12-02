@@ -8,6 +8,10 @@
 *.wav
 *.cu8
 *.iq
+*.wad
+*.WAD
+*.r95
+!overlay/crates/ferrite-app/src/doom/demo.r95
 *.idx
 *.bin
 __pycache__/

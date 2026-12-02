@@ -31,7 +31,7 @@ impl App {
         let cfg = self.tuned_cfg(slot);
         if self.survey_running() { return Err("Stop the current survey first"); }
         if self.radio.keyed.is_some() || self.radio.data_keyed || self.radio.mode != super::super::activity::Mode::Off
-            || self.aprs_c() || self.slot_off(slot) || self.scan_mask != 0
+            || self.aprs_c() || self.slot_off(slot) || self.scan_mask != 0 || self.low_power()
         { return Err("Stop other receive tools first"); }
         if !matches!(cfg.mode, 0 | 1 | 2 | 7) || cfg.reverse || self.slot(slot).clar != 0 {
             return Err("Use FM/NFM/AM with no clarifier");
@@ -71,7 +71,8 @@ impl App {
         }
         // Restore the *current* configured slot, including an intentional remote
         // edit made while surveying. No channel/VFO data was changed by the scan.
-        self.out.push(RadioCmd::TuneSlot { slot, freq: self.tuned_freq(slot) });
+        self.out.push(RadioCmd::TuneSlot { slot, freq: self.tuned_cfg(slot).rx_of(self.tuned_freq(slot)) });
+        self.out.push(RadioCmd::SlotParam { slot, param: ferrite_core::msg::Param::Clarifier, value: self.slot(slot).clar as i32 * 100 });
         self.out.push(RadioCmd::Watch(self.watch_mask()));
     }
 
@@ -80,6 +81,7 @@ impl App {
         let s = &self.sig().survey;
         if !matches!(self.screen, Screen::Signals(Signals { survey: true, .. }))
             || self.active != s.slot || self.tuned_freq(s.slot) != s.origin || self.tuned_cfg(s.slot) != s.cfg
+            || self.slot(s.slot).clar != 0 || self.scan_mask != 0 || self.low_power()
             || self.aprs_c() || self.slot_off(s.slot) || self.radio.keyed.is_some() || self.radio.data_keyed
             || self.radio.mode != super::super::activity::Mode::Off
         {
