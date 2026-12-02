@@ -13,8 +13,75 @@
 use crate::freq::Freq10;
 
 pub const MAX_CHANNELS: usize = 16;
+pub const HISTORY_ROWS: usize = 32;
 pub const TUNE_TIMEOUT_MS: u32 = 2_000;
 const MAX_INTERVAL_MS: u32 = 86_400_000;
+
+/// One row per sequential pass, newest first, including the unfinished pass. A cell is the strongest
+/// accepted sample in that visit, not occupancy or simultaneous coverage of the whole channel plan.
+/// Four bits distinguish unobserved (0), quiet (1), and fourteen busy peak-strength bins (2..=15).
+/// Quiet means at least one valid sample was below the configured threshold and none was above it;
+/// it does not prove that a burst was absent between samples. Row timestamps mark pass starts, not
+/// per-channel acquisition times. Exact latest acquisition times remain in ChannelStats::last_ms.
+pub struct History {
+    cells: [[u8; MAX_CHANNELS / 2]; HISTORY_ROWS],
+    started: [u32; HISTORY_ROWS],
+    version: u32,
+    head: u8,
+    len: u8,
+}
+
+impl History {
+    const fn new() -> Self {
+        Self { cells: [[0; MAX_CHANNELS / 2]; HISTORY_ROWS], started: [0; HISTORY_ROWS], version: 0, head: 0, len: 0 }
+    }
+
+    fn clear(&mut self) {
+        // Old cells are inaccessible and each new row is cleared before reuse. No large temporary.
+        self.len = 0;
+        self.version = self.version.wrapping_add(1);
+    }
+
+    fn begin(&mut self, now: u32) {
+        self.head = (self.head + 1) % HISTORY_ROWS as u8;
+        self.len = (self.len + 1).min(HISTORY_ROWS as u8);
+        self.cells[self.head as usize].fill(0);
+        self.started[self.head as usize] = now;
+        self.version = self.version.wrapping_add(1);
+    }
+
+    fn sample(&mut self, channel: usize, now: u32, dbm: i16, busy: bool) {
+        if self.len == 0 { self.begin(now); }
+        let level = if busy { 2 + ((dbm + 120).clamp(0, 78) / 6) as u8 } else { 1 };
+        let shift = (channel % 2) * 4;
+        let cell = &mut self.cells[self.head as usize][channel / 2];
+        if (*cell >> shift) & 15 < level {
+            *cell = (*cell & !(15 << shift)) | (level << shift);
+            self.version = self.version.wrapping_add(1);
+        }
+    }
+
+    pub fn len(&self) -> usize { self.len as usize }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    /// Changes only when visible history changes; suitable for bounded incremental rendering.
+    pub fn version(&self) -> u32 { self.version }
+
+    fn index(&self, age: usize) -> Option<usize> {
+        (age < self.len()).then(|| (self.head as usize + HISTORY_ROWS - age) % HISTORY_ROWS)
+    }
+
+    pub fn started_ms(&self, age: usize) -> Option<u32> { self.index(age).map(|i| self.started[i]) }
+
+    /// None is unobserved (or outside the retained history); Some(0) is quiet. Busy levels 1..=14
+    /// quantize peak RSSI in 6 dB bins anchored at -120 dBm, saturating outside -120..=-42 dBm.
+    /// Thresholding is independent: these levels never represent an occupancy percentage.
+    pub fn level(&self, age: usize, channel: usize) -> Option<u8> {
+        if channel >= MAX_CHANNELS { return None; }
+        let i = self.index(age)?;
+        let value = self.cells[i][channel / 2] >> ((channel % 2) * 4) & 15;
+        (value != 0).then(|| value - 1)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Threshold {
@@ -137,6 +204,7 @@ pub struct Snapshot {
 
 pub struct Survey {
     channels: [ChannelStats; MAX_CHANNELS],
+    history: History,
     config: Config,
     phase: Phase,
     len: u8,
@@ -164,6 +232,7 @@ impl Survey {
     pub const fn new() -> Self {
         Self {
             channels: [ChannelStats::EMPTY; MAX_CHANNELS],
+            history: History::new(),
             config: Config { settle_ms: 150, dwell_ms: 1000, sample_ms: 50, max_gap_ms: 250, revisit_ms: 0, threshold: Threshold::Absolute(-100) },
             phase: Phase::Stopped, len: 0, index: 0, start_ms: 0, now_ms: 0, elapsed_ms: 0,
             cycle_at: 0, phase_at: 0, sample_at: 0, sample_due: false, previous: None, capture_at: None, gap_at: None,
@@ -183,6 +252,7 @@ impl Survey {
         }
         // Reset in place: constructing another Survey here can cost nearly 1 KiB of task stack.
         self.channels.fill(ChannelStats::EMPTY);
+        self.history.clear();
         self.index = 0;
         self.elapsed_ms = 0;
         self.phase_at = 0;
@@ -217,6 +287,7 @@ impl Survey {
     pub fn len(&self) -> usize { self.len as usize }
     pub fn is_empty(&self) -> bool { self.len == 0 }
     pub fn stats(&self, index: usize) -> Option<&ChannelStats> { self.channels[..self.len()].get(index) }
+    pub fn history(&self) -> &History { &self.history }
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             running: self.running(), start_ms: self.start_ms, now_ms: self.now_ms, elapsed_ms: self.elapsed_ms,
@@ -228,6 +299,9 @@ impl Survey {
     fn clock(&mut self, now: u32) -> bool {
         let delta = now.wrapping_sub(self.now_ms);
         self.now_ms = now;
+        // Keep a long scheduler outage from merging distant observations into the same pass.
+        // Ordinary missing RF readings leave their cells unseen; no catch-up rows are invented.
+        if delta > self.config.max_gap_ms.max(TUNE_TIMEOUT_MS) { self.history.clear(); }
         if delta >= 1 << 31 {
             self.clock_discontinuities = self.clock_discontinuities.saturating_add(1);
             self.previous = None;
@@ -302,6 +376,7 @@ impl Survey {
         let freq = self.channels[self.index as usize].freq;
         if self.phase == Phase::NeedTune {
             if self.index == 0 { self.cycle_at = now; }
+            if self.index == 0 || self.history.is_empty() { self.history.begin(now); }
             self.phase = Phase::Tuning;
             self.phase_at = now;
             return Action::Tune { index: self.index, freq };
@@ -389,6 +464,7 @@ impl Survey {
         row.busy_samples = row.busy_samples.saturating_add(busy as u32);
         row.last_ms = now;
         row.last_dbm = dbm;
+        self.history.sample(self.index as usize, now, dbm, busy);
         self.previous = Some(Previous { at: now, busy });
         true
     }
@@ -564,8 +640,9 @@ mod tests {
     }
 
     #[test]
-    fn state_fits_one_kibibyte_and_empty_state_is_safe() {
-        assert!(core::mem::size_of::<Survey>() <= 1024);
+    fn history_adds_at_most_400_bytes_and_empty_state_is_safe() {
+        assert!(core::mem::size_of::<History>() <= 400);
+        assert!(core::mem::size_of::<Survey>() <= 788 + 400);
         let mut s = Survey::new();
         assert_eq!(s.tick(0), Action::Wait);
         assert!(!s.tuned(0, A));
@@ -649,5 +726,92 @@ mod tests {
         assert_eq!(s.stats(0).unwrap().samples, 0);
         assert!(s.stats(1).is_none());
         assert_eq!(s.snapshot().cycles, 0);
+    }
+
+    #[test]
+    fn history_distinguishes_partial_unobserved_quiet_and_busy_without_inventing_time() {
+        let mut s = started(&[A, B], 0);
+        assert_eq!(s.history().len(), 1);
+        assert_eq!(s.history().started_ms(0), Some(0));
+        assert_eq!(s.history().level(0, 0), None);
+        feed(&mut s, 10, A, None);
+        assert_eq!(s.history().level(0, 0), None);
+        feed(&mut s, 20, A, Some(-110));
+        assert_eq!(s.stats(0).unwrap().observed_ms, 0);
+        assert_eq!(s.history().level(0, 0), Some(0), "a valid sample is evidence, even before time can be measured");
+        let version = s.history().version();
+        assert!(!s.sample(20, A, Some(20)), "replayed UI delivery is not another acquisition");
+        assert_eq!(s.history().version(), version);
+        feed(&mut s, 30, A, Some(-80));
+        let peak = s.history().level(0, 0).unwrap();
+        assert!(peak > 0);
+        feed(&mut s, 40, A, Some(-110));
+        assert_eq!(s.history().level(0, 0), Some(peak), "retain the visit's peak");
+        assert_eq!(s.history().level(0, 1), None, "second channel has not been visited");
+        assert_eq!(s.tick(110), Action::Wait);
+        assert_eq!(s.tick(111), Action::Tune { index: 1, freq: B });
+        assert!(s.tuned(111, B));
+        assert!(matches!(s.tick(121), Action::Sample { .. }));
+        assert!(!s.sample(121, A, Some(-40)), "wrong-frequency evidence cannot color B");
+        assert_eq!(s.history().level(0, 1), None);
+        feed(&mut s, 131, B, Some(-110));
+        assert_eq!(s.history().level(0, 1), Some(0));
+        assert_eq!(s.history().len(), 1, "channel advances share one sequential-pass row");
+    }
+
+    #[test]
+    fn history_wraps_32_passes_and_clears_every_packed_channel_on_reuse() {
+        let freqs = core::array::from_fn::<_, MAX_CHANNELS, _>(|i| A + i as u32 * 1_000);
+        let mut s = Survey::new();
+        s.start(&freqs, config(), 0).unwrap();
+        let mut now = 0;
+        for pass in 0..40 {
+            for (index, &freq) in freqs.iter().enumerate() {
+                assert_eq!(s.tick(now), Action::Tune { index: index as u8, freq });
+                assert!(s.tuned(now, freq));
+                let dbm = if (pass + index) % 3 == 0 { None }
+                    else if (pass + index) % 3 == 1 { Some(-160) } else { Some(20) };
+                feed(&mut s, now + 10, freq, dbm);
+                assert_eq!(s.tick(now + 110), Action::Wait);
+                now += 111;
+            }
+        }
+        assert_eq!(s.history().len(), HISTORY_ROWS);
+        for age in 0..HISTORY_ROWS {
+            let pass = 39 - age;
+            assert_eq!(s.history().started_ms(age), Some((pass * MAX_CHANNELS * 111) as u32));
+            for channel in 0..MAX_CHANNELS {
+                let expected = match (pass + channel) % 3 { 0 => None, 1 => Some(0), _ => Some(14) };
+                assert_eq!(s.history().level(age, channel), expected, "pass {pass}, channel {channel}");
+            }
+        }
+        assert_eq!(s.history().started_ms(HISTORY_ROWS), None);
+        assert_eq!(s.history().level(0, MAX_CHANNELS), None);
+        s.stop();
+        s.tick(now + 10_000);
+        assert_eq!(s.history().len(), HISTORY_ROWS, "stop preserves final evidence");
+        s.start(&[B], config(), now + 10_000).unwrap();
+        assert!(s.history().is_empty(), "a new run never inherits old frequencies or cells");
+    }
+
+    #[test]
+    fn history_clock_wrap_is_safe_and_discontinuities_never_create_catchup_rows() {
+        let start = u32::MAX - 15;
+        let mut s = started(&[A, B], start);
+        feed(&mut s, start.wrapping_add(10), A, Some(-110));
+        feed(&mut s, start.wrapping_add(20), A, Some(-80));
+        assert_eq!(s.history().started_ms(0), Some(start));
+        assert!(s.history().level(0, 0).unwrap() > 0);
+        assert_eq!(s.tick(3), Action::Wait, "backward clock");
+        assert!(s.history().is_empty());
+        assert!(matches!(s.tick(4), Action::Tune { .. }));
+        assert!(s.tuned(4, A));
+        feed(&mut s, 14, A, Some(-80));
+        assert_eq!(s.tick(10_000), Action::Wait, "a long scheduler outage expires the dwell");
+        assert!(s.history().is_empty());
+        assert_eq!(s.tick(10_001), Action::Tune { index: 1, freq: B });
+        assert_eq!(s.history().len(), 1, "only the actual resumed partial pass exists");
+        assert_eq!(s.history().level(0, 0), None, "previous channel's old sample cannot leak into this partial pass");
+        assert_eq!(s.history().started_ms(0), Some(10_001));
     }
 }

@@ -14,7 +14,13 @@ fn handset_survey_observes_and_restores_without_saving_channel_changes() {
     assert!(r.has("Survey"));
     r.press(Key::Menu).wait(1600);
     assert!(r.sim.app().survey_running(), "{}", r.text());
+    assert!(r.has("Sequential passes"));
+    assert!(r.has("Last sample"));
+    r.press(Key::Hash);
     assert!(r.has("Observed"));
+    assert!(r.sim.app().survey_running(), "changing view must not stop reception");
+    r.press(Key::Hash);
+    assert!(r.has("Sequential passes"));
     let mut line = ferrite_app::term::cmd::Line::new();
     assert!(r.sim.app().survey_line(1, &mut line));
     let row = core::str::from_utf8(line.as_bytes()).unwrap();

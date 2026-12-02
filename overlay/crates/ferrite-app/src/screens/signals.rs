@@ -51,6 +51,8 @@ const NOT_READ: i16 = -121;
 pub struct Signals {
     /// Bounded channel survey, entered with 6 from Levels.
     pub survey: bool,
+    /// Full survey counters instead of the channel waterfall; # switches without stopping acquisition.
+    pub survey_details: bool,
     /// The Morse reader's page.
     pub morse: bool,
     /// The pulse analyser page.
@@ -621,8 +623,11 @@ impl View for Signals {
 
     fn hints(self, app: &App) -> Hints {
         Hints::new(if self.survey {
-            if app.survey_running() { &[("MENU", "Stop"), ("BACK", "Levels")] }
-            else { &[("MENU", "Start"), ("BACK", "Levels")] }
+            if app.survey_running() {
+                if self.survey_details { &[("MENU", "Stop"), ("#", "Waterfall"), ("BACK", "Levels")] }
+                else { &[("MENU", "Stop"), ("#", "Stats"), ("BACK", "Levels")] }
+            } else if self.survey_details { &[("MENU", "Start"), ("#", "Waterfall"), ("BACK", "Levels")] }
+            else { &[("MENU", "Start"), ("#", "Stats"), ("BACK", "Levels")] }
         } else if self.digital == HfDigital::Rtty {
             &[("5", "PSK31"), ("*", "Reverse"), ("#", "Clear")]
         } else if self.digital == HfDigital::Psk31 {

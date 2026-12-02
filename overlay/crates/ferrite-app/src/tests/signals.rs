@@ -6,6 +6,7 @@ use crate::screens::nav::Dest;
 use crate::screens::signals::Signals;
 use ferrite_core::morse::Over;
 use ferrite_core::pulse::{Pattern, Summary};
+use ferrite_ui::gfx::DIM;
 use std::string::String;
 use std::vec::Vec;
 
@@ -146,11 +147,82 @@ fn survey_stale_meter_and_wrong_frequency_do_not_create_observations() {
     a.app.survey_start(&[original], 2000, -100).unwrap();
     for _ in 0..12 { a.survey_step(-80, true); }
     let before = survey_number(&a.survey_record(1), "observed_ms");
+    let history = a.app.survey_history().version();
     for _ in 0..12 { a.survey_step(-80, false); }
     assert_eq!(survey_number(&a.survey_record(1), "observed_ms"), before);
+    assert_eq!(a.app.survey_history().version(), history, "stale UI polls cannot paint the waterfall");
     a.live.slots[0].rssi_freq = original + 1250;
     for _ in 0..8 { a.survey_step(-80, true); }
     assert_eq!(survey_number(&a.survey_record(1), "observed_ms"), before);
+    assert_eq!(a.app.survey_history().version(), history, "wrong-frequency readings cannot paint the waterfall");
+}
+
+#[test]
+fn survey_waterfall_partial_pass_has_distinct_unseen_quiet_and_busy_pixels() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    a.app.survey_start(&[f, f + 1250, f + 2500], 1000, -100).unwrap();
+    for _ in 0..29 { a.survey_step(-110, true); }
+    for _ in 0..5 { a.survey_step(-70, true); }
+    assert_eq!(a.app.survey_history().len(), 1);
+    assert_eq!(a.app.survey_history().level(0, 0), Some(0));
+    assert!(a.app.survey_history().level(0, 1).unwrap() > 0);
+    assert_eq!(a.app.survey_history().level(0, 2), None);
+    let fb = a.render();
+    let width = 224usize / 3;
+    let at = |channel: usize| fb.px[111 * 240 + 8 + channel * width + width / 2];
+    assert_eq!(at(0), ferrite_ui::gfx::rgb565(35, 69, 99));
+    assert_ne!(at(1), at(0));
+    assert_eq!(at(2), DIM, "unseen is a dash, distinct from a quiet sample");
+    assert_ne!(at(1), DIM);
+}
+
+#[test]
+fn survey_waterfall_incremental_render_selection_stats_and_stopped_age() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    let plan: [Freq10; 16] = core::array::from_fn(|i| f + i as u32 * 1250);
+    a.app.survey_start(&plan, 250, -100).unwrap();
+    let mut fb = a.render();
+    for step in 0..7000 {
+        let channel = a.live.slots[0].rssi_freq.saturating_sub(f) / 1250;
+        let level = match (channel + step / 160) % 7 { 0 => -180, 1 => -115, n => -112 + n as i16 * 11 };
+        a.survey_step(level, true);
+        if step % 233 == 0 {
+            a.draw(&mut fb);
+            a.app.redraw_all();
+            assert!(fb.px == a.render().px, "history redraw at step {step}");
+        }
+    }
+    assert_eq!(a.app.survey_history().len(), ferrite_core::survey::HISTORY_ROWS);
+    a.app.knob(15, a.t, &a.s);
+    assert_eq!(a.up().top, 15);
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "selected channel 16 and two-digit headings fit");
+    a.tap(Key::Hash);
+    assert!(a.up().survey_details && a.app.survey_running());
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "full counters are still available while surveying");
+    a.tap(Key::Hash);
+    assert!(!a.up().survey_details && a.app.survey_running());
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "returning to waterfall keeps its history");
+    a.app.survey_stop();
+    a.draw(&mut fb);
+    let version = a.app.survey_history().version();
+    let age_row = fb.px[41 * 240..64 * 240].to_vec();
+    a.level(5000, -80);
+    a.draw(&mut fb);
+    assert_eq!(a.app.survey_history().version(), version, "stop retains history without adding samples");
+    assert_ne!(age_row, fb.px[41 * 240..64 * 240], "sample age continues to advance when stopped");
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px);
+    // Optional private/local review artifact: synthetic samples only, using the real screen renderer.
+    if let Ok(path) = std::env::var("RT950_SURVEY_PREVIEW") { fb.write_ppm(std::path::Path::new(&path)).unwrap(); }
+    assert_eq!(core::mem::size_of::<ferrite_core::survey::History>(), 392);
 }
 
 #[test]
