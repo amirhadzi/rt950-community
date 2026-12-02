@@ -860,6 +860,9 @@ pub async fn task() {
             // Decision 290: the DSP task frames and sends the audio itself; here only its counters, for the readback.
             {
                 use crate::tasks::dsp::{AUDIO_CLIPS, AUDIO_DROPS, AUDIO_GAIN, AUDIO_MADE, AUDIO_PEAK, AUDIO_WAITS};
+                dev.pager_audio = crate::tasks::dsp::pager_quality(listen == 1);
+                // Global ADC loss is meaningful in normal builds too; it is not channel BER.
+                dev.decode[9] = crate::hal::audio::ADC_LATE.load(Relaxed);
                 dev.audio = [AUDIO_MADE.load(Relaxed), AUDIO_DROPS.load(Relaxed), AUDIO_WAITS.load(Relaxed), AUDIO_CLIPS.load(Relaxed), AUDIO_PEAK.load(Relaxed), AUDIO_GAIN.load(Relaxed)];
                 use crate::tasks::dsp::{DROPPED, FRAMES, FX25_FAILED, MISSED, NOISE};
                 // APRS-56.1's counts in every build; APRS-56.4's stages and timings in bench builds (decision 363)

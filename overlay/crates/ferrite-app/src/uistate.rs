@@ -675,6 +675,13 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             }
         }
         Screen::Status(s) => table(app, cx, &status::PAGE, Some(s.row), d),
+        Screen::RxQuality(s) => {
+            let mut b = Buf::<32>::new();
+            for i in 0..11 {
+                let name = s.row(i, app.now, cx.live, cx.dev, &mut b);
+                row(d, i as u8 + 1, name, b.as_bytes(), false, false, false);
+            }
+        }
         Screen::Link(l) if l.page == link::LinkPage::Status => table(app, cx, &link::STATUS, None, d),
         Screen::Info(i) => {
             let mut b = Buf::<40>::new();
@@ -1557,6 +1564,7 @@ pub fn id(s: Screen) -> &'static str {
         Screen::Quick(_) => "Quick",
         Screen::Advanced(_) => "More",
         Screen::Status(_) => "Status",
+        Screen::RxQuality(_) => "RxQuality",
         Screen::Entry(_) => "Entry",
         Screen::ChEdit(_) => "ChEdit",
         Screen::Value(_) => "Value",

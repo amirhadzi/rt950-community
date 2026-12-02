@@ -882,6 +882,7 @@ pub fn device_at(secs: u64) -> Device {
         cpu_pct: Some(6),
         cpu_speeds: [None; 3],
         audio: [0; 6],
+        pager_audio: Default::default(), // no physical ADC: quality reads unavailable
         decode: [0; 18],
         restart: [0; 2],
         spkmic: false,

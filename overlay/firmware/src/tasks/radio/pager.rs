@@ -5,7 +5,6 @@ use ferrite_core::decoders::Page;
 use ferrite_core::pagerrx::PagerRx;
 
 /// Since boot, from the RF receiver only. The bench fixture uses its own decoder.
-#[cfg(feature = "bench")]
 struct PagerCounts {
     syncs: u32,
     words: u32,
@@ -29,7 +28,6 @@ pub(super) struct PagerState {
     at_sync: u32,
     read: u16,
     rx: PagerRx,
-    #[cfg(feature = "bench")]
     counts: PagerCounts,
 }
 
@@ -37,25 +35,20 @@ impl PagerState {
     pub(super) const fn new() -> Self {
         PagerState {
             baud: 0, chip: None, at: None, left: 0, last: 0, at_sync: 0, read: 0, rx: PagerRx::new(1200),
-            #[cfg(feature = "bench")]
             counts: PagerCounts { syncs: 0, words: 0, queued: 0, dropped: 0, interrupted: 0 },
         }
     }
 
     /// All three RF decoder boundaries can emit pages: sync, word and end.
     fn output(&mut self) -> (&mut PagerRx, impl FnMut(Page) + '_) {
-        #[cfg(feature = "bench")]
         let counts = &mut self.counts;
         let freq = self.at.map_or(0, |(_, f)| f);
         (&mut self.rx, move |page| {
             let sent = crate::tasks::dsp::PAGES.try_send((freq, page));
-            #[cfg(feature = "bench")]
             {
                 let counter = if sent.is_ok() { &mut counts.queued } else { &mut counts.dropped };
                 *counter = counter.saturating_add(1);
             }
-            #[cfg(not(feature = "bench"))]
-            let _ = sent;
         })
     }
 }
@@ -64,6 +57,22 @@ impl PagerState {
 const GAP_MS: u32 = 1200;
 
 impl Radio {
+    /// Only the FIFO's current ownership is reported as armed; totals include earlier tunings.
+    pub(super) fn pager_quality(&self) -> ferrite_core::msg::PagerFifoLive {
+        let chip = self.pager.chip.filter(|&n| self.tuned[n as usize].is_some_and(|(s, f)| s == 2 && f != 0
+            && self.path.rx_now() == Rx::Bk(Sel::rx(f))));
+        let armed = ferrite_core::pagerrx::BAUDS.contains(&self.pager.baud)
+            && self.aprs_slots & 4 != 0 && self.user_off & 4 == 0
+            && chip.is_some_and(|n| self.own.owner(n) == Use::Pager && self.own.ready(n));
+        #[cfg(feature = "bench")]
+        let armed = armed && self.fsk.is_none();
+        let c = &self.pager.counts;
+        ferrite_core::msg::PagerFifoLive {
+            syncs: c.syncs, words: c.words, queued: c.queued, dropped: c.dropped, interrupted: c.interrupted,
+            freq: chip.and_then(|n| self.tuned[n as usize]).map_or(self.slots[2].rx_freq(), |(_, f)| f),
+            baud: self.pager.baud, armed, available: true,
+        }
+    }
     /// A passive snapshot. Reading it neither touches modem registers nor resets the totals.
     #[cfg(feature = "bench")]
     pub(super) fn pager_stats(&self) -> DebugAns {
@@ -127,7 +136,6 @@ impl Radio {
         }
         let flags = self.chip(n).interrupts();
         if flags & int::FSK_SYNC != 0 {
-            #[cfg(feature = "bench")]
             { self.pager.counts.syncs = self.pager.counts.syncs.saturating_add(1); }
             // polarity: from the batch's idle codewords (PagerRx), not REG_0B (bench, Nov 24, 2026)
             let (rx, send) = self.pager.output();
@@ -141,7 +149,6 @@ impl Radio {
             self.pager.left -= 1;
             self.pager.last = now;
             let w = self.chip(n).fsk_read();
-            #[cfg(feature = "bench")]
             { self.pager.counts.words = self.pager.counts.words.saturating_add(1); }
             let (rx, send) = self.pager.output();
             rx.word(w, send);
@@ -197,7 +204,6 @@ impl Radio {
 
     /// A retune, ownership change or exclusive mode is not the end of a transmitted page.
     fn pager_interrupt(&mut self) {
-        #[cfg(feature = "bench")]
         if self.pager.left != 0 {
             self.pager.counts.interrupted = self.pager.counts.interrupted.saturating_add(1);
         }

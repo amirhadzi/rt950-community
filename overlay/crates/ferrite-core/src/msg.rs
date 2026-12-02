@@ -444,6 +444,43 @@ pub struct SlotLive {
     pub dtmf: crate::dtmfrx::Heard,
 }
 
+/// Passive hardware FIFO pager totals since boot, across every slot-C tuning.
+/// Saturating counters; queued candidates are not a count of validated inbox messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagerFifoLive {
+    pub syncs: u32,
+    pub words: u32,
+    pub queued: u32,
+    pub dropped: u32,
+    pub interrupted: u32,
+    pub freq: Freq10,
+    pub baud: u16,
+    /// The hardware FIFO currently owns a settled pager receiver, not proof of signal lock.
+    pub armed: bool,
+    /// False for sources that do not implement these hardware diagnostics.
+    pub available: bool,
+}
+
+/// Passive ADC pager totals since boot, across routes; wrapping u32 counters.
+/// Live RF only: bench replay does not enter these counters. Snapshot fields are not atomic together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagerAudioLive {
+    pub headers: u32,
+    pub queued: u32,
+    pub dropped: u32,
+    pub blocks: u32,
+    pub skipped: u32,
+    pub restarts: u32,
+    /// Present physical ADC pager route, 0 when no route; does not assert successful decoding.
+    pub freq: Freq10,
+    pub baud: u16,
+    /// Global ADC capture and conditioned-listen demand, independent of the selected UI slot.
+    /// Raw streams do not apply the listening AGC, so stream_on is false for those.
+    pub capture_on: bool,
+    pub stream_on: bool,
+    pub available: bool,
+}
+
 /// All three slots, published by the Radio task as one snapshot; [`Live`] stays the single-receiver view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiveAll {
@@ -456,6 +493,7 @@ pub struct LiveAll {
     pub dropped: u8,
     /// SQL-19.4: the APRS slot's squelch counts since power-on (both chips).
     pub aprs_sq: crate::aprssq::Counts,
+    pub pager: PagerFifoLive,
     /// The one exclusive mode running, if any: scope, tone search, counter, FM broadcast, HF, crossband.
     pub mode: ModeLive,
     /// MODE-3: counts the exclusive modes the Radio task stopped itself because the UI's lease ran out; the UI
@@ -1113,8 +1151,9 @@ pub struct Device {
     pub cpu_speeds: [Option<u8>; 3],
     /// LINK-13.4: receive audio's blocks since power-on: made by the DSP task, dropped there (the queue full), and
     /// the times one waited for room at the cable; then PA2's counts at a rail since power-on, the last second's
-    /// peak (0-32767) and the stream's gain (Q8) (TERM-32.1, LINK-13.8): the readback's `audio` line, for the bench.
+    /// peak over the last complete second of captured samples (held while stopped; 0-32767), and the stream's gain (Q8) (TERM-32.1, LINK-13.8): the readback's `audio` line, for the bench.
     pub audio: [u32; 6],
+    pub pager_audio: PagerAudioLive,
     /// APRS-56: the packet decoder's counts since power-on: frames decoded, packets missed (an AX.25 address field
     /// but a bad FCS on every slicer), noise (a bad FCS with no address field), FX.25 blocks not corrected, and
     /// frames dropped (the queue to the APRS task full); then the last and the longest time from the APRS slot's
@@ -1322,7 +1361,11 @@ mod tests {
         // channel numbers (SCAN-19.1, HOME-4.1: 5 bytes a slot, 4 more with the padding, 22 in 24) to 340; the
         // DTMF heard (DEC-6.1: 7 bytes a slot, 12 digits a nibble each) to 364; the slots the watch leaves out
         // (WATCH-16.2) and the APRS squelch's counts (SQL-19.4) to 372.
-        assert!(core::mem::size_of::<LiveAll>() <= 372, "{}", core::mem::size_of::<LiveAll>());
+        // Acquisition time/frequency/validity for survey RSSI adds 36 across three slots (408).
+        // Passive FIFO quality adds one 28-byte snapshot (436), about 84 B across its three copies.
+        assert!(core::mem::size_of::<PagerFifoLive>() <= 28);
+        assert!(core::mem::size_of::<PagerAudioLive>() <= 36);
+        assert!(core::mem::size_of::<LiveAll>() <= 436, "{}", core::mem::size_of::<LiveAll>());
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
         assert!(core::mem::size_of::<GpsSky>() <= 81);

@@ -102,6 +102,7 @@ pub(crate) mod shared;
 pub mod shortcut;
 pub mod squelch;
 pub mod status;
+pub mod rxquality;
 pub(crate) mod table;
 pub mod text;
 pub mod sstv;
@@ -138,6 +139,7 @@ pub enum Screen {
     QGrid(qgrid::QGrid),
     Advanced(advanced::Advanced),
     Status(status::Status),
+    RxQuality(rxquality::RxQuality),
     Entry(entry::Entry),
     ChEdit(chedit::ChEdit),
     Value(value::Value),
@@ -214,6 +216,7 @@ macro_rules! each {
             Screen::QGrid($s) => $e,
             Screen::Advanced($s) => $e,
             Screen::Status($s) => $e,
+            Screen::RxQuality($s) => $e,
             Screen::Entry($s) => $e,
             Screen::ChEdit($s) => $e,
             Screen::Value($s) => $e,

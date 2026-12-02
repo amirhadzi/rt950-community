@@ -1135,6 +1135,7 @@ pub async fn task() {
                 continue;
             }
         }
+        r.live.pager = r.pager_quality();
         let snap = r.live;
         // The GPS task's view (GPS-4, GPS-22): keyed, and any slot receiving.
         let rx = snap.slots.iter().any(|s| s.squelch_open);

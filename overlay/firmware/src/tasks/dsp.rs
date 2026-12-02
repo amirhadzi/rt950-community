@@ -109,17 +109,11 @@ pub static MORSE_TONE: AtomicU32 = AtomicU32::new(0);
 pub static PAGES: Channel<M, (ferrite_core::freq::Freq10, Page), 2> = Channel::new();
 /// Audio pages carry the frequency of the ADC route that actually delivered them.
 pub static AUDIO_PAGES: Channel<M, (ferrite_core::freq::Freq10, Page), 4> = Channel::new();
-#[cfg(feature = "bench")]
 pub static PAGER_FRAMES: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 pub static PAGER_PAGES: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 pub static PAGER_DROPS: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 static PAGER_BLOCKS: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 static PAGER_SKIPPED: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 static PAGER_RESTARTS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,6 +152,18 @@ pub(crate) fn current_pager_route() -> Option<PagerRoute> {
 pub(crate) fn pager_audio_source(baud: u16) -> Option<ferrite_core::freq::Freq10> {
     current_pager_route().filter(|r| r.baud == baud).map(|r| r.freq)
 }
+/// Read-only user-build health; no decoder, routing, gain or counter changes.
+pub(crate) fn pager_quality(stream_on: bool) -> ferrite_core::msg::PagerAudioLive {
+    let route = current_pager_route();
+    ferrite_core::msg::PagerAudioLive {
+        headers: PAGER_FRAMES.load(Relaxed), queued: PAGER_PAGES.load(Relaxed),
+        dropped: PAGER_DROPS.load(Relaxed), blocks: PAGER_BLOCKS.load(Relaxed),
+        skipped: PAGER_SKIPPED.load(Relaxed), restarts: PAGER_RESTARTS.load(Relaxed),
+        freq: route.map_or(0, |r| r.freq), baud: route.map_or(0, |r| r.baud),
+        capture_on: audio::CAPTURING.load(Relaxed), stream_on, available: true,
+    }
+}
+
 /// LINK-13.4: blocks made; dropped (the queue below full: the cable's ring had no room for 128 ms); and the times
 /// a block waited (the ring full, or a thread-mode writer mid-frame). The readback's `audio` line.
 pub static AUDIO_MADE: AtomicU32 = AtomicU32::new(0);
@@ -427,13 +433,11 @@ pub static FIRST_DATA_MS: AtomicU32 = AtomicU32::new(0);
 fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: &mut Option<u32>) {
     slot.push_split_sstv(x, |f| match f {
         Found::PagerFrame => {
-            #[cfg(feature = "bench")]
             PAGER_FRAMES.fetch_add(1, Relaxed);
         }
         Found::Page(p) => {
             if let Some(route) = current_pager_route() {
                 let sent = AUDIO_PAGES.try_send((route.freq, p));
-                #[cfg(feature = "bench")]
                 {
                     let count = if sent.is_ok() { &PAGER_PAGES } else { &PAGER_DROPS };
                     count.fetch_add(1, Relaxed);
@@ -813,12 +817,10 @@ pub async fn task() {
                             slot.set(Claim::None, running);
                             slot.set_pager_coupled(route.is_some_and(|r| r.coupled));
                             accept = false;
-                            #[cfg(feature = "bench")]
                             PAGER_RESTARTS.fetch_add(1, Relaxed);
                         }
                         AudioBlock::Feed => {}
                     }
-                    #[cfg(feature = "bench")]
                     {
                         let counter = if accept { &PAGER_BLOCKS } else { &PAGER_SKIPPED };
                         counter.fetch_add(1, Relaxed);
