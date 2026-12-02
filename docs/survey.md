@@ -30,6 +30,9 @@ The start arguments are dwell milliseconds, absolute busy threshold in dBm and 1
 
 `survey` is read-only and returns JSON lines. `survey start` and `survey stop` require the link's normal write authentication. See [companion capture](survey-companion.md) for storage and CSV export.
 
+The existing JSONL schema exports cumulative channel measurements, not the
+waterfall cells.
+
 ## Observation schema v1
 
 The first line has `schema: "rt950.survey.v1"`, a boot-local `run` counter, numeric `running` (0/1), `elapsed_ms`, `timebase: "uptime_ms"`, channel count, dwell/settle durations, threshold, mode and `clock_gaps`. Mode IDs are 0 FM, 1 NFM, 2 AM and 7 narrow AM. There is no implied UTC or GPS position. A host must give captures a session identifier and keep receipt time separate from RF acquisition time.

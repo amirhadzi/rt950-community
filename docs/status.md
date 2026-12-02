@@ -10,6 +10,12 @@ limited live observations do not replace the independent decoder comparisons bel
 
 The community branch adds [interruption-safe reception and receive diagnostics](reception-reliability.md), [bounded channel surveys and observation records](survey.md), [JSONL/CSV companion capture](survey-companion.md), and an [optional compact E1M1 player](radio-game.md). It also reduces startup and decoder stack temporaries and makes nested interrupt stack checking a packaging requirement.
 
+Normal user builds now expose [passive reception-quality screens](reception-quality.md).
+Surveys retain 32 sequential passes in a bounded channel waterfall, and private
+repeater tables use lossless field dictionaries where beneficial. These changes
+provide diagnostics and display history; they do not establish improved live
+pager decoding.
+
 The game uses an original engine with privately imported map/art assets. The public source and CI fixture contain original test artwork only. Surveys remain sequential receiver measurements, with explicit acquisition times and gaps; they do not provide wideband I/Q capture. These implementation and build checks do not extend the historical live reception claims below.
 
 ## Verification evidence

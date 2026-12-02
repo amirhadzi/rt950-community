@@ -48,6 +48,11 @@ Edit the copied JSON to use your callsign. Its `name` selects a separate output 
 
 Keep personal profiles, artwork, backups, WADs, converted game assets and radio captures outside version control. A personal build stays in its operator's output directory. Game builds use a separate `-game` output directory. Build identity includes the source, feature selection and private asset contents. CI uses only neutral profiles and the original synthetic game fixture.
 
+Repeater tables are packed losslessly at build time when repeated field values
+make that smaller. Every original row and its order are verified after
+packaging. Tables that do not benefit retain raw rows; firmware reconstructs
+only the selected row rather than holding the whole table in RAM.
+
 ## Development
 
 `overlay/` holds the editable source changes relative to upstream commit `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. To change another upstream file, copy it into `overlay/` at its original path and edit it there. The build combines the two trees in `.work/`. To inspect the complete source without building it, run `python3 tools/prepare.py`. To use an existing Git checkout as the upstream source, pass `--upstream /path/to/ferrite` to either tool. Only the pinned Git revision is read from it.
