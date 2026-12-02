@@ -194,7 +194,8 @@ struct AudioOut {
 
 impl AudioOut {
     fn new() -> Self {
-        AudioOut { q: [([0; ferrite_core::rxaudio::BLOCK], 0); AUDIO_QUEUE], head: 0, n: 0, seq: 0, quiet: 0 }
+        // A compile-time zero queue is cleared directly in its destination, without a queue-sized local.
+        AudioOut { q: const { [([0; ferrite_core::rxaudio::BLOCK], 0); AUDIO_QUEUE] }, head: 0, n: 0, seq: 0, quiet: 0 }
     }
 
     /// One whole frame into `TERM_OUT`, or nothing (`false`).
