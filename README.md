@@ -26,6 +26,10 @@ The default `tx-bench` image includes the receive diagnostics used in field test
 
 The [release verification record](docs/verification.md) lists the tested profiles, image hashes, flash/RAM margins and remaining hardware checks.
 
+The latest [quality/waterfall verification](docs/signals-verification.md) records
+the integrated user build, exact asset preservation and 29 KiB of spare
+application flash with the private opening-area game.
+
 ## Personalize a radio
 
 An operator can set their callsign on the handset at **MENU 0 8 6 1**. For a personal build, copy [the example profile](profiles/example.json) into your own `private/` directory or outside this repository. An optional profile callsign seeds a blank configuration. Existing radio settings take precedence.

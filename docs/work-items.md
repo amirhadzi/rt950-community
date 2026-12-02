@@ -76,3 +76,8 @@ personalisation. Run the required host, simulator and packaging checks, inspect
 the new views, report measured flash/RAM/stack margins, and prepare a public
 source archive containing only original code and synthetic test data. Hardware
 installation and live reception claims remain separate from these checks.
+
+Implemented and build-verified: [integrated signals results](signals-verification.md).
+The new image has 29 KiB free application flash, retains the personal assets,
+and passes the unchanged hardware resource limits. Physical installation and
+the explicitly listed handset measurements remain open.
