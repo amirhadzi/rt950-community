@@ -1,5 +1,11 @@
 # Reception-quality and waterfall build — 2 December 2026
 
+This is a historical record for build `4973a9f4df76e77b`. The newer installed
+reception update has [separate build verification](reception-update-verification.md)
+and [handset evidence](reception-update-handset.md). Its private normal TX game
+image has 26 KiB free application flash; the 29 KiB measurements below apply only
+to this earlier Signals image.
+
 The normal transmit build now includes passive reception-quality screens,
 a 16-channel by 32-pass survey waterfall, and lossless repeater-table packing.
 The private profile retains the opening-area game, original boot artwork,

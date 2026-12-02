@@ -1,12 +1,17 @@
 # Project status
 
-Last reviewed on 2 December 2026. The originating handheld build used Ferrite v0.9.9, revision `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. The bench observations below belong to that modified build. Current community and game artifacts have a separate [build verification record](verification.md).
+Last reviewed on 2 December 2026. The current verified implementation is
+`8a0c2b86fd3b414684ced682f99d7192c10af2d4`, based on Ferrite v0.9.9 revision
+`6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. Its three-profile matrix and matching
+neutral CI artifacts are recorded in [build verification](reception-update-verification.md).
+Historical bench observations below retain their original scope.
 
 ## Current implementation
 
-The [handset verification record](handset-verification.md) covers installation,
-personal artwork/palette restoration, game controls and survey capture. Its
-limited live observations do not replace the independent decoder comparisons below.
+The current [handset verification record](reception-update-handset.md) covers
+installation, settings preservation and bounded reception checks. Earlier
+[installation and game evidence](handset-verification.md) remains historical.
+Neither replaces the independent decoder comparisons below.
 
 The community branch adds [interruption-safe reception and receive diagnostics](reception-reliability.md), [bounded channel surveys and observation records](survey.md), [JSONL/CSV companion capture](survey-companion.md), and an [optional compact E1M1 player](radio-game.md). It also reduces startup and decoder stack temporaries and makes nested interrupt stack checking a packaging requirement.
 
@@ -16,11 +21,18 @@ repeater tables use lossless field dictionaries where beneficial. These changes
 provide diagnostics and display history; they do not establish improved live
 pager decoding.
 
-The recorded Signals build passed its selected host/simulator suites, ARM resource
-audits and flash dry run. It is now installed, with settings and Hacker theme
-retained. See the [build verification](signals-verification.md) and subsequent
-[handset acceptance](signals-handset-verification.md). The latter still records
-ADC rail events and leaves independent pager accuracy open.
+The installed normal TX game image is now build `b0097b0b553cbf64`, with all 424
+settings bytes and the selected Hacker theme retained. Its verified assets
+include the original boot picture, all 704 repeaters and the opening-area game.
+It has 26 KiB free application flash. The earlier
+[Signals build](signals-verification.md) and its 29 KiB margin are historical.
+
+The current update reduces pager interruptions from navigation tones, exposes
+[bounded raw ADC measurements](adc-diagnostics.md) and
+[FLEX decode-stage attempts](flex-stage-diagnostics.md), and supports both
+polarities in the calibrated FLEX fallback. Synthetic tests and resource gates
+pass; independently matched live pager accuracy and the cause of raw rail
+events remain open.
 
 The game uses an original engine with privately imported map/art assets. The public source and CI fixture contain original test artwork only. Surveys remain sequential receiver measurements, with explicit acquisition times and gaps; they do not provide wideband I/Q capture. These implementation and build checks do not extend the historical live reception claims below.
 
@@ -39,33 +51,34 @@ The game uses an original engine with privately imported map/art assets. The pub
 | FLEX 1600/2 | A known synthetic ADC waveform reached the handset Pages screen. In two separate live runs with a directional antenna, the handset validated 7 frame information words in 180 seconds and 10 in 300 seconds. It queued zero live pages in either run. In the first run, an independent SDR recovered two complete pages with valid message checksums, both missed by the handset. | Establish where page recovery fails after the header, then verify a complete live page on the handset against the same transmission on the SDR. |
 | POCSAG 1200 | Known FIFO and ADC fixtures reached the physical screen. In a 130-second live run, the handset recorded one FIFO sync and 238 words. A fresh ten-character event rendered on the LCD, and the queue dropped 66 candidate events. A separate handset event coincided with independently observed POCSAG framing. Neither event has an independently matched full body. | Obtain an exact same-transmission comparison for a displayed page and investigate the queue drops. |
 | BPSK31 and RTTY | Receive-only decoder, menu and VHF/UHF routing tests passed on the host. | Record separate over-the-air evidence per mode and band before extending the claim. |
-| Build and profiles | Three profiles at `206cfcb` passed the recorded host, ARM and packaging checks. The later private Signals user build has separate build and bounded handset evidence, including preservation of its operator assets. | Revalidate neutral and selected optional profiles on the exact final merged source; earlier hashes and private-profile margins do not validate the new release matrix. |
+| Build and profiles | Three profiles at `8a0c2b8` passed the full selected pipeline. The neutral `tx-bench` and `rx-game` firmware hashes match successful GitHub CI; the private normal TX game package preserves its selected assets. | Complete publication and remaining issue acceptance separately. Other profile/feature combinations need their own exact-source resource and packaging checks. |
 
 ## Release and CI status
 
-At the 2 December 2026 release audit, the GitHub repository was private, with no
-pull requests or releases. Remote `main` was `b1f739a337b672bf28ff2fdef979a3c36751b610`.
-The [reviewed successful CI run](https://github.com/amirhadzi/rt950-community/actions/runs/46897586321)
-tested that revision's original neutral job. It predates the reception-integrity,
-survey, game, quality and packing changes described above. The expanded workflow
-is configured in the local source but has not yet supplied current-candidate
-GitHub CI evidence.
+The repository remains private, with
+[draft PR #4](https://github.com/amirhadzi/rt950-community/pull/4).
+[CI run 46992597397](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397)
+passed at `8a0c2b86fd3b414684ced682f99d7192c10af2d4`; both neutral `.ffw` hashes
+match the independently completed local builds. The exact IDs, test-execution
+counts and budgets are in [current verification](reception-update-verification.md).
+The older CI run at `b1f739a` no longer represents current-candidate evidence.
 
-The final release gate remains open while the key-tone continuity and normal-build
-ADC diagnostic work is integrated. Freeze that source, run the selected host and
-simulator suites, ARM flash and nested-stack audits, packaging checks and flash
-dry runs for each release profile, then record its commit, build ID, image hash
-and limits. Neutral defaults and original game fixtures need their own results;
-the private operator image remains a separate local check. A release may include
-only the variants that have completed this matrix. See the accountable local
+The local matrix also passed for the private normal TX game profile. Its assets
+and image remain local. Host golden fixtures use neutral inputs; selected-profile
+storage tests, ARM packaging, asset checks and dry runs use the exact operator
+inputs. The neutral bench image has zero spare application flash blocks and
+84 bytes of additional stack margin beyond the unchanged 1,088-byte reserve.
+Publication, visibility changes and issue closure have not been performed by
+this documentation update. Remaining release work is tracked in
 [work items](work-items.md#final-release-matrix-and-publication--codex-root).
 
 ## Measurement limits still open
 
-The recorded 20-second audio, 30.2-second steady reception and roughly 65-second
-survey checks establish only their stated intervals and configurations. They do
-not establish sustained throughput, display rate, battery runtime or independently
-matched decoding. Navigation tones and intentional route changes must be separated
+Earlier short audio, steady-reception and survey checks establish only their
+stated intervals and configurations. New bounded tests are recorded separately
+in [current handset evidence](reception-update-handset.md). Physical pixels,
+display rate, battery runtime and independently matched decoding remain
+unverified. Navigation tones and intentional route changes must be separated
 from steady-state losses when comparing receiver runs. Surveying visits channels
 sequentially and does not preserve uninterrupted dedicated-pager coverage.
 
@@ -96,5 +109,5 @@ audit. Local implementation owners and acceptance checks are in
 | Issue | Remaining acceptance |
 | --- | --- |
 | [#1 — Independently matched live pager pages](https://github.com/amirhadzi/rt950-community/issues/1) | Compare complete same-transmission handset and reference-receiver pages per protocol, report aggregate matches and losses, and keep traffic contents private. Header counts alone do not close this issue. |
-| [#2 — Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Reproduce the final source with neutral defaults and a synthetic override, verify source/asset isolation, audits and dry run, and record exact artifact identities. Historical/private build results do not close the current-source gate. |
+| [#2 — Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Current neutral local/CI artifacts and the local private profile are verified. Reconcile this evidence with the issue's synthetic-override, source/privacy review and publication acceptance before closure. |
 | [#3 — Companion pager status with synthetic traffic](https://github.com/amirhadzi/rt950-community/issues/3) | Reproduce pager transport/status and complete-page distinctions with synthetic POCSAG/FLEX replies, including a header without a page. Survey JSONL/CSV capture is a separate feature. |

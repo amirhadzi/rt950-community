@@ -5,9 +5,11 @@ These records keep ownership and acceptance checks with the source. They have no
 The three profiles in [historical verification](verification.md) were checked at
 implementation commit `206cfcb`. The later private Signals build has separate
 [build](signals-verification.md) and [handset](signals-handset-verification.md)
-records. Those results remain tied to their exact inputs. The final merged
-release matrix below is pending; independent reception comparisons and the
-listed sustained-performance and battery measurements remain open.
+records. Those results remain tied to their exact inputs. The final reception
+update now has a [completed three-profile matrix](reception-update-verification.md)
+at `8a0c2b8`, with matching neutral local/CI firmware hashes. Publication,
+independent reception comparisons, physical pixels and battery measurements
+remain separate open work.
 
 ## Reception integrity — Codex reception agent
 
@@ -90,10 +92,12 @@ source archive containing only original code and synthetic test data. Hardware
 installation and live reception claims remain separate from these checks.
 
 Implemented and build-verified: [integrated signals results](signals-verification.md).
-The recorded Signals image has 29 KiB free application flash, retains the personal assets,
+The historical Signals image has 29 KiB free application flash, retains the personal assets,
 and passes the unchanged hardware resource limits. Installation and bounded
 [handset acceptance](signals-handset-verification.md) are now recorded; the
 remaining display and reception evidence is listed there explicitly.
+The current reception update supersedes it with a verified 26 KiB margin in the
+normal private TX game image; see [current results](reception-update-verification.md).
 
 ## Key-tone reception continuity — Codex root
 
@@ -103,7 +107,9 @@ the intended user feedback and receive ownership. Acceptance: focused tone/route
 regressions, unchanged receiver configuration outside the intended path, normal
 user-build and bench-build audits, and separate steady-state versus navigation
 counter evidence. A reduction in deliberate skips is not an independently
-verified decoding improvement. Pending integration and final-source verification.
+verified decoding improvement. Integrated and build-verified at `8a0c2b8`;
+the separate [handset record](reception-update-handset.md) owns the navigation
+comparison and its limits.
 
 ## Normal-build ADC diagnostic telemetry — Codex reception agent
 
@@ -114,8 +120,20 @@ each measurement; distinguish raw capture from conditioned audio and RF gain.
 Acceptance: synthetic bounds/rollover/inactive-state checks, no content retention
 or receiver changes from reading telemetry, bounded RAM and task/interrupt cost,
 and normal-build resource audits. The analog cause and independently matched
-pager performance remain separate field checks. Pending integration and final-source
-verification.
+pager performance remain separate field checks. Integrated and build-verified
+at `8a0c2b8`; see [counter definitions](adc-diagnostics.md) and
+[current verification](reception-update-verification.md).
+
+## Calibrated FLEX polarity and stage evidence — Codex reception agents
+
+Related: Reception integrity and existing issues #1/#3. The calibrated fallback
+now supports both polarities with independent bounded synchronization candidates.
+Synthetic tests cover inversion, modest clock drift, resets, message integrity
+and unchanged format filtering. Eight passive stage counters distinguish primary
+FIW acceptance, calibrated completed frames and phase/parser outcomes; totals
+are attempts across both demodulators, not unique traffic or a success rate.
+Integrated in the final matrix. Neither change establishes the historical
+missed-page cause or independently matched live decoding.
 
 ## Final release matrix and publication — Codex root
 
@@ -146,5 +164,11 @@ Acceptance before publication:
    unresolved independent-decode, ADC, sustained-performance and battery limits.
    Keep private builds, WAD-derived assets and field records local.
 
-Status: pending final merged source and matrix. The reviewed remote CI run is
-historical, as recorded in [project status](status.md#release-and-ci-status).
+Status: implementation frozen at `8a0c2b86fd3b414684ced682f99d7192c10af2d4`;
+neutral `tx-bench`, neutral `rx-game` and the private normal `tx-game` completed
+their local pipeline. The neutral artifacts match
+[successful CI run 46992597397](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397).
+The repository remains private and [PR #4](https://github.com/amirhadzi/rt950-community/pull/4)
+is a draft. Source/privacy review, issue reconciliation and reviewed publication
+remain separate steps; no public release or visibility change is claimed here.
+Only the two verified neutral variants are current public-artifact candidates.

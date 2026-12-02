@@ -29,18 +29,18 @@ python3 tools/build.py
 
 The default `tx-bench` image includes the receive diagnostics used in field testing. Use `--kind rx` for receive-only firmware, or `--kind tx` for the user transmit build. The build tests the decoders and menu paths, checks flash and stack usage, packages the image, runs a flash dry run and prints its SHA-256. Find the default image and its verification log in `out/community/tx-bench/`. Building requires no connected radio.
 
-The [historical three-profile verification](docs/verification.md) lists results
-for implementation commit `206cfcb`, including its image hashes and resource
-margins. Those results do not validate later source revisions.
-
-The later [quality/waterfall verification](docs/signals-verification.md) records
-the integrated user build, exact asset preservation and 29 KiB of spare
-application flash with the private opening-area game.
-Its [handset acceptance](docs/signals-handset-verification.md) records bounded
-receive-only checks and their limits. A new release matrix for the final merged
-reception changes is pending; each published binary must have its own exact-source
-build, resource audits and flash dry run. The [release work item](docs/work-items.md#final-release-matrix-and-publication--codex-root)
-tracks that gate.
+The [current reception-update verification](docs/reception-update-verification.md)
+records three completed profiles at `8a0c2b8`; both neutral firmware hashes match
+the successful GitHub CI run. The normal private TX game image has 26 KiB of
+spare application flash. The neutral bench image fills all application flash
+blocks and has 84 bytes of additional stack margin beyond the unchanged
+1,088-byte reserve. See the exact resource table before adding features or assets.
+The [handset record](docs/reception-update-handset.md) separates installation and
+bounded receive checks from unverified independent decoding, physical pixels
+and battery life. The repository remains private with a draft PR; publication
+is tracked in the [release work item](docs/work-items.md#final-release-matrix-and-publication--codex-root).
+Earlier [three-profile](docs/verification.md) and
+[quality/waterfall](docs/signals-verification.md) results remain historical.
 
 ## Personalize a radio
 
@@ -49,10 +49,15 @@ An operator can set their callsign on the handset at **MENU 0 8 6 1**. For a per
 ```sh
 mkdir -p private
 cp profiles/example.json private/portable.local.json
-python3 tools/build.py --profile private/portable.local.json
+python3 tools/build.py --kind tx --profile private/portable.local.json
 ```
 
 Edit the copied JSON to use your callsign. Its `name` selects a separate output directory. Optional fields are listed below. Relative file paths are resolved from the profile file's directory.
+
+Use the normal `tx` build for personal assets: the verified neutral `tx-bench`
+image already occupies every MCU application flash block. Add `--game` when the
+profile supplies a game pack; every selected profile must pass its own resource
+and packaging checks.
 
 | Field | Value |
 |---|---|

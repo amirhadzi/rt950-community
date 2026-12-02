@@ -4,10 +4,12 @@ This record describes implementation commit `206cfcb` and the exact profiles
 listed below. It is retained as a reproducible historical baseline, not as
 validation of the current branch or its later reception changes.
 
-The later private user build has separate [Signals build results](signals-verification.md)
-and [handset acceptance](signals-handset-verification.md). A fresh neutral and
-optional-profile release matrix for the final merged source is pending; see
-[release preparation](work-items.md#final-release-matrix-and-publication--codex-root).
+The final reception-update matrix is now recorded in
+[current build verification](reception-update-verification.md), with separate
+[handset evidence](reception-update-handset.md). The intervening private user
+build has its own [Signals results](signals-verification.md) and
+[handset acceptance](signals-handset-verification.md). None of these later
+records changes the historical inputs and measurements below.
 
 All three profiles below completed their host/simulator checks, ARM build,
 fast-flash audit, nested interrupt stack audit, update packaging and flash dry run.
