@@ -174,4 +174,4 @@ clock 150 parts in a million off, frames of different speeds back to back, and n
 
 ## Licence
 
-[PolyForm Noncommercial 1.0.0](../../LICENSE.md).
+[PolyForm Noncommercial 1.0.0](https://github.com/FerriteFW/ferrite/blob/6dfee849f9b43fed4978e9ded2ab74854a9b57b1/LICENSE.md).

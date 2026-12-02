@@ -1,4 +1,13 @@
-# Release verification — 2 December 2026
+# Historical three-profile verification — 2 December 2026
+
+This record describes implementation commit `206cfcb` and the exact profiles
+listed below. It is retained as a reproducible historical baseline, not as
+validation of the current branch or its later reception changes.
+
+The later private user build has separate [Signals build results](signals-verification.md)
+and [handset acceptance](signals-handset-verification.md). A fresh neutral and
+optional-profile release matrix for the final merged source is pending; see
+[release preparation](work-items.md#final-release-matrix-and-publication--codex-root).
 
 All three profiles below completed their host/simulator checks, ARM build,
 fast-flash audit, nested interrupt stack audit, update packaging and flash dry run.
@@ -11,7 +20,9 @@ Implementation commit: `206cfcb19e990b348d198ac88ce104551bcb2379`.
 Generated source tree: `6fb060e54d2aedd9c41e2bbe1e5d112686601712`.
 Upstream: `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`.
 Toolchain: `nightly-2026-10-01`, target `thumbv7em-none-eabihf`, Ubuntu/WSL.
-Later documentation-only commits do not change these firmware inputs.
+The image identities and margins below apply only to these recorded inputs.
+Changes under `overlay/`, including its documentation, participate in the
+generated source identity; later builds must record their own identity.
 
 ## Verified profiles
 
@@ -86,12 +97,18 @@ python3 tools/build.py --kind tx --game --profile private/e1m1-balanced.local.js
 The last command needs a private profile and an operator-supplied WAD converted
 as described in [the game guide](radio-game.md). Each output directory contains
 its `verification.log`; private logs should stay local because compiler output
-contains workstation paths. CI runs the first two public commands.
+contains workstation paths. The current CI workflow is configured for the first
+two public commands. That configuration is not evidence of a successful run on
+the final candidate; the [status record](status.md#release-and-ci-status) tracks
+the reviewed remote run and the remaining gate.
 
 ## Evidence still needed on the handset
 
 The existing live pager evidence and outstanding independent comparisons remain
-in [project status](status.md). Survey RF settling, RSSI accuracy, short-burst
-detection, battery use, physical stack high-water, and game display rate/receiver
-coexistence need hardware measurement. The host tests and dry runs establish no
-new over-the-air decoding claim.
+in [project status](status.md). Subsequent [handset acceptance](signals-handset-verification.md)
+records bounded survey/audio checks and an observed stack high-water reading for
+the later Signals image. That reading covers only the exercised paths; it does
+not replace the compiled nested-interrupt audit for other paths or profiles.
+Calibrated RSSI, short-burst detection probability, sustained game/display and
+receiver performance, and battery runtime remain unmeasured. The host tests and
+dry runs establish no new over-the-air decoding claim.

@@ -4,6 +4,11 @@ RT950 Community is unofficial noncommercial firmware for the Radtel RT-950 Pro, 
 
 The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
 
+This is experimental community firmware. Synthetic decoder tests and the recorded
+handset checks do not establish independently matched live pager decoding.
+Persistent ADC rail events, sustained performance and battery use remain under
+investigation. See the [evidence and current release gates](docs/status.md).
+
 **Receive surveys:** open **MENU 0 3 9**, then **6** and **MENU** to survey eight adjacent channels. A 32-pass channel waterfall shows accepted readings and missing observations; **#** switches to occupancy and gap statistics. The companion captures up to 16 explicitly selected channels to JSONL and CSV. See [survey operation and measurement limits](docs/survey.md), [companion capture](docs/survey-companion.md), and [reception reliability](docs/reception-reliability.md).
 
 **Reception quality:** open **MENU 0 4 2 7** for passive ADC, pager FIFO and pager-audio diagnostics in normal user builds. Turn the knob for the next page. These counters help locate loss or clipping; sync/header detections and queued candidates do not establish successful message reception. See [the counter definitions and controls](docs/reception-quality.md).
@@ -24,11 +29,18 @@ python3 tools/build.py
 
 The default `tx-bench` image includes the receive diagnostics used in field testing. Use `--kind rx` for receive-only firmware, or `--kind tx` for the user transmit build. The build tests the decoders and menu paths, checks flash and stack usage, packages the image, runs a flash dry run and prints its SHA-256. Find the default image and its verification log in `out/community/tx-bench/`. Building requires no connected radio.
 
-The [release verification record](docs/verification.md) lists the tested profiles, image hashes, flash/RAM margins and remaining hardware checks.
+The [historical three-profile verification](docs/verification.md) lists results
+for implementation commit `206cfcb`, including its image hashes and resource
+margins. Those results do not validate later source revisions.
 
-The latest [quality/waterfall verification](docs/signals-verification.md) records
+The later [quality/waterfall verification](docs/signals-verification.md) records
 the integrated user build, exact asset preservation and 29 KiB of spare
 application flash with the private opening-area game.
+Its [handset acceptance](docs/signals-handset-verification.md) records bounded
+receive-only checks and their limits. A new release matrix for the final merged
+reception changes is pending; each published binary must have its own exact-source
+build, resource audits and flash dry run. The [release work item](docs/work-items.md#final-release-matrix-and-publication--codex-root)
+tracks that gate.
 
 ## Personalize a radio
 

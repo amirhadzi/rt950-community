@@ -1,8 +1,9 @@
 # Pager reception integrity
 
 Work item: reception integrity and diagnostics, supporting the field-validation and
-companion-status workstreams. These are host-tested changes; they establish no new
-over-the-air reception claim.
+companion-status workstreams. The changes below have synthetic regression coverage.
+Later bounded [handset checks](signals-handset-verification.md) exercise their
+diagnostics; neither establishes independently matched live-page reliability.
 
 ## Interrupted FIFO reception
 
@@ -33,8 +34,9 @@ and adds the following since-boot counters:
 Reading the counters does not reset them, retune the receiver or touch modem
 registers. Synthetic audio replay does not increment the pager audio counters.
 Audio counters are 32-bit wrapping totals; compare them with wrapping deltas.
-The FIFO interruption counter saturates. Diagnostic counters are bench-only and
-retain no page content or addresses.
+The FIFO interruption counter saturates. The `fsk pager stats` command is
+bench-only. Normal user builds expose the relevant passive counters through
+[Reception quality](reception-quality.md); they retain no page content or addresses.
 
 The shared audio continuity decision is tested for absent routes, route changes
 between adjacent halves, missed halves and counter rollover. A header count is
@@ -66,9 +68,11 @@ temporary in the DSP task's polling frame. These changes add no static RAM.
 
 Synthetic store regressions cover required queuing, refusal when the queue is
 full, worker completion, and mounting after attaching a driver to the constant
-empty store. The three release profiles passed the complete nested interrupt
-stack check; their exact margins are recorded in [release verification](verification.md).
-Other feature combinations still require their own checks.
+empty store. The three profiles built from `206cfcb` passed the complete nested
+interrupt stack check; their exact historical margins are recorded in
+[three-profile verification](verification.md). The later private Signals build
+has its own [resource audit](signals-verification.md). The final merged release
+and other feature combinations require their own checks.
 
 ## Remaining checks
 

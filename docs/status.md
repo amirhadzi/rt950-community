@@ -16,7 +16,7 @@ repeater tables use lossless field dictionaries where beneficial. These changes
 provide diagnostics and display history; they do not establish improved live
 pager decoding.
 
-The integrated build passed its selected host/simulator suites, ARM resource
+The recorded Signals build passed its selected host/simulator suites, ARM resource
 audits and flash dry run. It is now installed, with settings and Hacker theme
 retained. See the [build verification](signals-verification.md) and subsequent
 [handset acceptance](signals-handset-verification.md). The latter still records
@@ -39,7 +39,44 @@ The game uses an original engine with privately imported map/art assets. The pub
 | FLEX 1600/2 | A known synthetic ADC waveform reached the handset Pages screen. In two separate live runs with a directional antenna, the handset validated 7 frame information words in 180 seconds and 10 in 300 seconds. It queued zero live pages in either run. In the first run, an independent SDR recovered two complete pages with valid message checksums, both missed by the handset. | Establish where page recovery fails after the header, then verify a complete live page on the handset against the same transmission on the SDR. |
 | POCSAG 1200 | Known FIFO and ADC fixtures reached the physical screen. In a 130-second live run, the handset recorded one FIFO sync and 238 words. A fresh ten-character event rendered on the LCD, and the queue dropped 66 candidate events. A separate handset event coincided with independently observed POCSAG framing. Neither event has an independently matched full body. | Obtain an exact same-transmission comparison for a displayed page and investigate the queue drops. |
 | BPSK31 and RTTY | Receive-only decoder, menu and VHF/UHF routing tests passed on the host. | Record separate over-the-air evidence per mode and band before extending the claim. |
-| Build and profiles | The originating configuration passed slowcheck, stackcheck and a flash dry run. Its image embedded all 704 records from its local repeater table. | Verify the clean community checkout and its default synthetic or empty data configuration. |
+| Build and profiles | Three profiles at `206cfcb` passed the recorded host, ARM and packaging checks. The later private Signals user build has separate build and bounded handset evidence, including preservation of its operator assets. | Revalidate neutral and selected optional profiles on the exact final merged source; earlier hashes and private-profile margins do not validate the new release matrix. |
+
+## Release and CI status
+
+At the 2 December 2026 release audit, the GitHub repository was private, with no
+pull requests or releases. Remote `main` was `b1f739a337b672bf28ff2fdef979a3c36751b610`.
+The [reviewed successful CI run](https://github.com/amirhadzi/rt950-community/actions/runs/46897586321)
+tested that revision's original neutral job. It predates the reception-integrity,
+survey, game, quality and packing changes described above. The expanded workflow
+is configured in the local source but has not yet supplied current-candidate
+GitHub CI evidence.
+
+The final release gate remains open while the key-tone continuity and normal-build
+ADC diagnostic work is integrated. Freeze that source, run the selected host and
+simulator suites, ARM flash and nested-stack audits, packaging checks and flash
+dry runs for each release profile, then record its commit, build ID, image hash
+and limits. Neutral defaults and original game fixtures need their own results;
+the private operator image remains a separate local check. A release may include
+only the variants that have completed this matrix. See the accountable local
+[work items](work-items.md#final-release-matrix-and-publication--codex-root).
+
+## Measurement limits still open
+
+The recorded 20-second audio, 30.2-second steady reception and roughly 65-second
+survey checks establish only their stated intervals and configurations. They do
+not establish sustained throughput, display rate, battery runtime or independently
+matched decoding. Navigation tones and intentional route changes must be separated
+from steady-state losses when comparing receiver runs. Surveying visits channels
+sequentially and does not preserve uninterrupted dedicated-pager coverage.
+
+A longer comparison must record elapsed time, receiver configuration, counter
+deltas, resets and queue loss, with a reference receiver for decode accuracy.
+Use successive counter windows across long runs; wrapping totals and a reboot
+must not become a single apparent rate. Battery measurements also need controlled
+backlight, audio, receiver load and power/charging conditions. A short percentage
+change is not a battery-life result. The cause of persistent raw ADC rail events
+remains open; those totals alone are neither a channel clipping percentage nor
+a bit error rate.
 
 ## Workstreams
 
@@ -50,24 +87,14 @@ The game uses an original engine with privately imported map/art assets. The pub
 | Companion tools | Host-side controls, serial protocol, synthetic status displays and privacy-preserving result export. |
 | Field validation | Reference-receiver timing, independent comparisons, handset display checks and the hardware lease. |
 
-## Initial GitHub issues
+## Existing GitHub issues
 
-These are issue drafts. Assign one owner when each issue is claimed. Use issue numbers after creation.
+These issues already exist and were open and unassigned at the 2 December 2026
+audit. Local implementation owners and acceptance checks are in
+[work items](work-items.md); they are not GitHub assignments or closure claims.
 
-### Verify independently matched live pager pages
-
-**Workstream** — Field validation with pager decoder support.
-
-**Body** - For FLEX, locate the first failure between a validated frame information word and a queued page. During one paired watch the SDR decoded two complete checksum-verified pages and the handset missed both. For POCSAG, compare a fresh event rendered on the handset with a complete body independently decoded from the same transmission. Reserve the bench under the hardware lease before starting. Record start/end time, mode, hardware counters, new LCD event count, queue drops and independently matched page counts. Keep content and fingerprints private. Close when a full live page for each protocol matches across receivers, or split the outstanding protocol into a linked issue with its evidence.
-
-### Verify the clean community build and private profile boundary
-
-**Workstream** — Profiles and builds.
-
-**Body** — From a fresh checkout, apply the overlay to the pinned upstream revision, build the default profile, run decoder and routing tests, and verify the ARM slowcheck, stackcheck and flash dry run. Repeat with a synthetic override. Check that the default image contains no personal artwork, radio identity, real repeater database or recorded traffic. Record the commands, toolchain, profile names, and image digest. Close when another contributor can reproduce these checks without private inputs or physical hardware.
-
-### Verify companion pager status with synthetic traffic
-
-**Workstream** — Companion tools.
-
-**Body** — Exercise the companion's pager status and event handling against deterministic synthetic POCSAG and FLEX replies. Distinguish transport loss, FIFO or audio activity, and a complete displayed page. Add a regression check for reporting a header without a page and for displaying a known synthetic page. Close when the tests and reproduction steps run without a handset or private recordings.
+| Issue | Remaining acceptance |
+| --- | --- |
+| [#1 — Independently matched live pager pages](https://github.com/amirhadzi/rt950-community/issues/1) | Compare complete same-transmission handset and reference-receiver pages per protocol, report aggregate matches and losses, and keep traffic contents private. Header counts alone do not close this issue. |
+| [#2 — Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Reproduce the final source with neutral defaults and a synthetic override, verify source/asset isolation, audits and dry run, and record exact artifact identities. Historical/private build results do not close the current-source gate. |
+| [#3 — Companion pager status with synthetic traffic](https://github.com/amirhadzi/rt950-community/issues/3) | Reproduce pager transport/status and complete-page distinctions with synthetic POCSAG/FLEX replies, including a header without a page. Survey JSONL/CSV capture is a separate feature. |

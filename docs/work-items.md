@@ -2,13 +2,18 @@
 
 These records keep ownership and acceptance checks with the source. They have not been posted as new GitHub issues or comments.
 
-Implementation and the selected host, simulator, ARM and packaging checks are
-complete for the three profiles in [release verification](verification.md).
-Independent reception comparisons and the listed handset measurements remain open.
+The three profiles in [historical verification](verification.md) were checked at
+implementation commit `206cfcb`. The later private Signals build has separate
+[build](signals-verification.md) and [handset](signals-handset-verification.md)
+records. Those results remain tied to their exact inputs. The final merged
+release matrix below is pending; independent reception comparisons and the
+listed sustained-performance and battery measurements remain open.
 
 ## Reception integrity — Codex reception agent
 
-Related: existing issues #1 (independently matched live pages) and #3 (companion diagnostics).
+Related: existing issues [#1](https://github.com/amirhadzi/rt950-community/issues/1)
+(independently matched live pages) and [#3](https://github.com/amirhadzi/rt950-community/issues/3)
+(companion diagnostics).
 
 Discard interrupted FIFO pages rather than presenting truncated text as complete. Preserve already completed pages, prevent cross-frequency duplicate suppression, and expose receive discontinuity diagnostics. Acceptance: synthetic baud/polarity/batch interruptions, new synchronisation, queue and diagnostic tests; ARM fast-flash/stack checks. Independent live-page validation remains open and needs the shared hardware lease.
 
@@ -22,7 +27,12 @@ Build an original reduced engine and a local WAD-to-asset converter. Acceptance:
 
 ## Release preparation — Codex root
 
-Related: existing issue #2 (clean build and private profile boundary). Keep neutral community defaults, pinned upstream inputs, asset/profile separation, synthetic reproductions and precise evidence claims. Produce local reviewable commits and verified update images. Publishing and hardware installation are separate steps.
+Related: existing issue [#2](https://github.com/amirhadzi/rt950-community/issues/2)
+(clean build and private profile boundary). Keep neutral community defaults,
+pinned upstream inputs, asset/profile separation, synthetic reproductions and
+precise evidence claims. Publication follows the final source, artifact and CI
+gates below. Hardware installation and independent reception claims have their
+own evidence boundaries.
 
 ## Opening-area game asset reduction — Codex root
 
@@ -36,10 +46,12 @@ Acceptance: synthetic crop/remapping and closed-boundary tests; privately verify
 the starting view and a walkable route to the finish; rebuild the personal image
 with the normal flash, stack and packaging checks; compare actual packaged sizes
 with the installed full-level image. Game assets and personal builds remain
-private. This work item does not install the resulting image on the handset.
+private. Build verification alone does not establish a handset installation;
+the later [acceptance record](signals-handset-verification.md) documents its
+separate installation and the remaining physical-display confirmation.
 
 Implemented and verified: [opening-area build results](opening-game-verification.md).
-The personal build now has 25 KiB free application flash, up from 2 KiB.
+That opening-only image had 25 KiB free application flash, up from 2 KiB.
 
 ## Reception quality in user builds — Codex reception agent
 
@@ -78,7 +90,61 @@ source archive containing only original code and synthetic test data. Hardware
 installation and live reception claims remain separate from these checks.
 
 Implemented and build-verified: [integrated signals results](signals-verification.md).
-The new image has 29 KiB free application flash, retains the personal assets,
+The recorded Signals image has 29 KiB free application flash, retains the personal assets,
 and passes the unchanged hardware resource limits. Installation and bounded
 [handset acceptance](signals-handset-verification.md) are now recorded; the
 remaining display and reception evidence is listed there explicitly.
+
+## Key-tone reception continuity — Codex root
+
+Related: Reception integrity and existing issue #1. Investigate and reduce
+avoidable pager receive interruptions caused by navigation tones while preserving
+the intended user feedback and receive ownership. Acceptance: focused tone/route
+regressions, unchanged receiver configuration outside the intended path, normal
+user-build and bench-build audits, and separate steady-state versus navigation
+counter evidence. A reduction in deliberate skips is not an independently
+verified decoding improvement. Pending integration and final-source verification.
+
+## Normal-build ADC diagnostic telemetry — Codex reception agent
+
+Related: Reception quality and existing issues #1/#3; Codex root owns integration.
+Expose the bounded evidence needed to investigate persistent ADC rail events in
+normal user builds. Define the sample path, acquisition interval and scope of
+each measurement; distinguish raw capture from conditioned audio and RF gain.
+Acceptance: synthetic bounds/rollover/inactive-state checks, no content retention
+or receiver changes from reading telemetry, bounded RAM and task/interrupt cost,
+and normal-build resource audits. The analog cause and independently matched
+pager performance remain separate field checks. Pending integration and final-source
+verification.
+
+## Final release matrix and publication — Codex root
+
+Related: Release preparation and existing issue #2. Codex release agent owns the
+documentation audit; implementation owners supply focused results. GitHub issues
+and publication have not been changed by this local documentation work.
+
+Acceptance before publication:
+
+1. Freeze the merged reception changes and record the exact community commit,
+   generated source tree and pinned upstream revision. Inventory the neutral
+   `rx`, `tx`, `tx-bench` and supported `rx-game`/`tx-game` variants intended for
+   release; do not carry older-profile results forward as current evidence.
+2. Complete the selected host/simulator checks, ARM flash and nested-stack audits,
+   packaging verification and unsigned flash dry run for every published variant.
+   Recheck the private operator/game profile locally, including exact preservation
+   of its assets, without adding those inputs or outputs to public artifacts.
+3. Run the neutral CI matrix on the final candidate and link its actual results.
+   Meet issue #2's synthetic-override and clean-checkout acceptance as well as the
+   neutral build. Record hashes, build IDs, resource margins and remaining limits
+   in the release evidence; update the historical CI snapshot in project status.
+4. Review the source/archive and reachable history for private operator inputs,
+   radio traffic, personal paths and credentials. Package only the selected
+   neutral firmware, original fixtures, checksums, source and required notices.
+   Provide the exact unsigned installation/dry-run and recovery prerequisites.
+5. Reconcile issue ownership and outstanding acceptance, then publish the reviewed
+   source/tag and experimental release. State the supported pager modes and the
+   unresolved independent-decode, ADC, sustained-performance and battery limits.
+   Keep private builds, WAD-derived assets and field records local.
+
+Status: pending final merged source and matrix. The reviewed remote CI run is
+historical, as recorded in [project status](status.md#release-and-ci-status).
