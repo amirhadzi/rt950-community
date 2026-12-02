@@ -1,0 +1,48 @@
+# RT950 Community
+
+RT950 Community is unofficial noncommercial firmware for the Radtel RT-950 Pro, built from Ferrite v0.9.9. The Ferrite project does not support this derivative. The default build has a neutral boot screen and an empty operator callsign. A callsign, boot picture, palette and repeater table can be supplied per operator.
+
+The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
+
+## Build and verify
+
+Use Ubuntu, Git, Python 3.10 or newer and Rustup. The pinned upstream checkout supplies its Rust toolchain file. Install the ARM inspection tools and the simulator's native dependencies with the following command.
+
+```sh
+sudo apt install binutils-arm-none-eabi pkg-config libx11-dev libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev
+```
+
+```sh
+python3 tools/build.py
+```
+
+The default `tx-bench` image includes the receive diagnostics used in field testing. Use `--kind rx` for receive-only firmware, or `--kind tx` for the user transmit build. The build tests the decoders and menu paths, checks flash and stack usage, packages the image, runs a flash dry run and prints its SHA-256. Find the default image and its verification log in `out/community/tx-bench/`. Building requires no connected radio.
+
+## Personalize a radio
+
+An operator can set their callsign on the handset at **MENU 0 8 6 1**. For a personal build, copy [the example profile](profiles/example.json) into your own `private/` directory or outside this repository. An optional profile callsign seeds a blank configuration. Existing radio settings take precedence.
+
+```sh
+mkdir -p private
+cp profiles/example.json private/portable.local.json
+python3 tools/build.py --profile private/portable.local.json
+```
+
+Edit the copied JSON to use your callsign. Its `name` selects a separate output directory. Optional fields are listed below. Relative file paths are resolved from the profile file's directory.
+
+| Field | Value |
+|---|---|
+| `boot_image` | A packed boot picture. Convert your own 240 × 320 PNG with `python3 tools/mkboot.py personal.png private/boot.idx`. The converter uses Pillow. |
+| `palette` | `default` or `hacker` |
+| `repeaters` | A local RPT1 table. The build checks the supplied records against the packaged MCU image. |
+| `backup` | A local backup from the intended radio, for the matching flash dry run. |
+
+Keep personal profiles, artwork, backups and radio captures outside version control. A personal build stays in its operator's output directory. CI verifies only the neutral profile.
+
+## Development
+
+`overlay/` holds the editable source changes relative to upstream commit `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. To change another upstream file, copy it into `overlay/` at its original path and edit it there. The build combines the two trees in `.work/`. To inspect the complete source without building it, run `python3 tools/prepare.py`. To use an existing Git checkout as the upstream source, pass `--upstream /path/to/ferrite` to either tool. Only the pinned Git revision is read from it.
+
+Claim work in a GitHub issue, then use a branch and a pull request. The radio and serial port have one operator at a time. See [the collaboration guide](AGENTS.md) and [the verification status](docs/status.md) for ownership and evidence.
+
+The upstream [license](notices/LICENSE.md), [trademark terms](notices/TRADEMARKS.md) and [third-party notices](notices/THIRD-PARTY-LICENSES.md) accompany this source. Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)

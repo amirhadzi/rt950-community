@@ -1,0 +1,24 @@
+name: Firmware verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  neutral-firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM inspection and simulator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils-arm-none-eabi pkg-config libx11-dev libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev
+      - name: Verify neutral firmware and run flash dry run
+        run: python3 tools/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neutral-verification
+          path: out/community/tx-bench/verification.log

@@ -1,0 +1,19 @@
+[package]
+name = "uflex"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+description = "FLEX pager decoder for microcontrollers: 1600, 3200 and 6400 bit/s frames, BCH error correction, numeric and alphanumeric pages; integer only, no_std, no alloc"
+keywords = ["flex", "pager", "paging", "ham-radio", "no-std"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+upocsag.workspace = true # the BCH(31,21) code: FLEX's codewords use POCSAG's
+
+[dev-dependencies]
+ferrite-fuzzkit.workspace = true # testdata_file: where the recordings are
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+name: Work item
+description: Assign a firmware, tooling or field-validation change with a reproducible acceptance check.
+body:
+  - type: dropdown
+    id: workstream
+    attributes:
+      label: Workstream
+      options:
+        - Pager and other digital modes
+        - Profiles and builds
+        - Companion tools
+        - Field validation
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Accountable owner
+      description: Give one GitHub handle, or enter Unassigned until someone claims the work.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Intended result
+      description: Describe what should work and who will use it.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Current evidence
+      description: Identify the revision, mode and evidence level. Use aggregate observations or synthetic fixtures.
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: Acceptance checks
+      description: Include the commands or measurements and the result that would close this issue.
+    validations:
+      required: true
+  - type: textarea
+    id: equipment
+    attributes:
+      label: Dependencies and hardware access
+      description: Link related issues. Identify any devices needed or enter Host only. The operator grants physical access separately.

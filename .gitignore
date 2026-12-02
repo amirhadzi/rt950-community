@@ -1,0 +1,15 @@
+/.work/
+/out/
+/private/
+*.local.json
+*.ffw
+*.fbin
+*.btf
+*.wav
+*.cu8
+*.iq
+*.idx
+*.bin
+__pycache__/
+.venv/
+.env
