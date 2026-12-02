@@ -862,6 +862,7 @@ pub async fn task() {
                 use crate::tasks::dsp::{AUDIO_CLIPS, AUDIO_DROPS, AUDIO_GAIN, AUDIO_MADE, AUDIO_PEAK, AUDIO_WAITS};
                 dev.pager_audio = crate::tasks::dsp::pager_quality(listen == 1);
                 dev.adc_raw = crate::tasks::dsp::raw_quality();
+                dev.flex_stages = crate::tasks::dsp::flex_quality();
                 // Global ADC loss is meaningful in normal builds too; it is not channel BER.
                 dev.decode[9] = crate::hal::audio::ADC_LATE.load(Relaxed);
                 dev.audio = [AUDIO_MADE.load(Relaxed), AUDIO_DROPS.load(Relaxed), AUDIO_WAITS.load(Relaxed), AUDIO_CLIPS.load(Relaxed), AUDIO_PEAK.load(Relaxed), AUDIO_GAIN.load(Relaxed)];

@@ -176,6 +176,18 @@ pub(crate) fn raw_quality() -> ferrite_core::adcquality::RawAdc {
     raw
 }
 
+static FLEX_STAGES: embassy_sync::blocking_mutex::Mutex<M, RefCell<ferrite_core::msg::FlexStages>> =
+    embassy_sync::blocking_mutex::Mutex::new(RefCell::new(ferrite_core::msg::FlexStages::ZERO));
+
+pub(crate) fn flex_quality() -> ferrite_core::msg::FlexStages {
+    FLEX_STAGES.lock(|c| *c.borrow())
+}
+
+#[inline(never)]
+fn flex_stage(stage: ferrite_core::decoders::FlexStage) {
+    FLEX_STAGES.lock(|c| c.borrow_mut().record(stage));
+}
+
 /// LINK-13.4: blocks made; dropped (the queue below full: the cable's ring had no room for 128 ms); and the times
 /// a block waited (the ring full, or a thread-mode writer mid-frame). The readback's `audio` line.
 pub static AUDIO_MADE: AtomicU32 = AtomicU32::new(0);
@@ -447,6 +459,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::PagerFrame => {
             PAGER_FRAMES.fetch_add(1, Relaxed);
         }
+        Found::FlexStage(stage) => flex_stage(stage),
         Found::Page(p) => {
             if let Some(route) = current_pager_route() {
                 let sent = AUDIO_PAGES.try_send((route.freq, p));

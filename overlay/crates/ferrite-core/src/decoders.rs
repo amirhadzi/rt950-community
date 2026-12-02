@@ -74,7 +74,10 @@ impl FlexReports {
     }
 
     fn page(&mut self, m: &uflex::Page<'_>, found: &mut PagerSink<'_>) {
-        let Some(page) = Page::flex(m) else { return };
+        let Some(page) = Page::flex(m) else {
+            found.send(Found::FlexStage(FlexStage::Rejected(1)));
+            return;
+        };
         self.frame(m.at.cycle, m.at.frame, found);
         let index = usize::from(m.word_index);
         let mask = 1 << (index % 32);
@@ -100,8 +103,10 @@ pub enum Claim {
 
 /// What a decoder found, handed to the event bus.
 pub enum Found<'a> {
-    /// A FLEX 1600/2 header with a valid frame information word.
+    /// A deduplicated FLEX frame identity from either demodulator; not a validated page.
     PagerFrame,
+    /// Passive stage evidence. Both demodulators may report the same RF frame.
+    FlexStage(FlexStage),
     Page(Page),
     Frame(&'a [u8]),
     /// An FX.25 block, collected but not corrected (APRS-44): too slow for the DSP task, so the APRS task
@@ -120,6 +125,18 @@ pub enum Found<'a> {
     Over(&'a crate::morse::Over),
     /// One character from the HF decoder and the tuning session it belongs to.
     HfByte(u16, u8),
+}
+
+/// Content-free diagnostic events; never an additional message-acceptance path.
+#[derive(Clone, Copy)]
+pub enum FlexStage {
+    /// Primary demodulator read a valid FIW; its payload may still be incomplete.
+    PrimaryFiw,
+    /// Calibrated demodulator collected a whole frame, before parsing its phase.
+    CalibratedFrame,
+    Phase(uflex::Summary),
+    /// Parser page attempts withheld by existing filters; excludes deduplication.
+    Rejected(u8),
 }
 
 /// The SSTV decoder's lines, to the slot's caller.
@@ -351,9 +368,12 @@ fn set_pocsag(slot: &mut Decoder, baud: u16) {
 fn push_flex(d: &mut FlexRx, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
     for &x in block {
         d.primary.push(eq.sample(x), |e| match e {
-            uflex::Event::Frame(f) => d.seen.frame(f.cycle, f.frame, &mut found),
+            uflex::Event::Frame(f) => {
+                found.send(Found::FlexStage(FlexStage::PrimaryFiw));
+                d.seen.frame(f.cycle, f.frame, &mut found);
+            }
             uflex::Event::Page(p) => d.seen.page(p, &mut found),
-            uflex::Event::Phase(_) => {}
+            uflex::Event::Phase(summary) => found.send(Found::FlexStage(FlexStage::Phase(summary))),
         });
         if let Some(pcm) = d.resample(x) {
             d.calibrated_sample(pcm, &mut found);
@@ -372,8 +392,16 @@ impl FlexRx {
     fn calibrated_sample(&mut self, x: i16, found: &mut PagerSink<'_>) {
         self.seen.remaining = self.seen.remaining.saturating_sub(1);
         if let Some(frame) = self.calibrated.push(x) {
+            found.send(Found::FlexStage(FlexStage::CalibratedFrame));
             self.seen.frame(frame.cycle, frame.number, found);
-            frame.pages(&mut [0; PAGE_TEXT], |p| self.seen.page(p, found));
+            let mut passed = 0u8;
+            let summary = frame.pages(&mut [0; PAGE_TEXT], |p| {
+                passed += 1;
+                self.seen.page(p, found);
+            });
+            found.send(Found::FlexStage(FlexStage::Phase(summary)));
+            let withheld = summary.pages.saturating_sub(passed);
+            if withheld != 0 { found.send(Found::FlexStage(FlexStage::Rejected(withheld))); }
         }
     }
 }
@@ -681,9 +709,11 @@ mod tests {
             slot.set_pager_coupled(false); // the frame generator supplies flat discriminator levels
             let mut got = None;
             let mut frames = 0;
+            let mut stages = crate::msg::FlexStages::ZERO;
             let mut take = |event: Found<'_>| match event {
                 Found::Page(page) => assert!(got.replace(page).is_none(), "both paths delivered the same page"),
                 Found::PagerFrame => frames += 1,
+                Found::FlexStage(stage) => stages.record(stage),
                 _ => {}
             };
             frame(uflex::Mode::S1600L2, 5, 17, &[words], |level| {
@@ -692,6 +722,9 @@ mod tests {
             });
             slot.push(&[0; 192], take);
             assert_eq!(frames, 1);
+            assert_eq!(stages.primary_fiw, 1, "FIW detection is counted before frame deduplication");
+            assert!(stages.read > 0, "the completed phase summary is observable");
+            assert_eq!(stages.rejected > 0, !valid, "the existing checksum gate explains rejected attempts");
             assert_eq!(got.is_some(), valid);
             if let Some(page) = got {
                 assert_eq!(page.capcode, 12345);
@@ -709,6 +742,45 @@ mod tests {
             };
             assert_eq!(Page::flex(&message).is_some(), display);
         }
+    }
+
+    #[test]
+    fn flex_stage_calibrated_attempts_preserve_dedup_and_rejections() {
+        use uflex::encode::{frame, phase, Content, Msg};
+        let address = uflex::Address::from_capcode(12345).unwrap();
+        let words = phase(&[
+            Msg { address, content: Content::alpha(b"VALID STAGE TEST") },
+            Msg { address, content: Content::Tone }, // existing calibrated filter withholds checksumless tone
+            Msg { address, content: Content::Alpha { text: b"FRAGMENT", fragment: 3, more: true, number: 1 } },
+        ]).unwrap();
+        let mut pcm = std::vec![0; 361];
+        frame(uflex::Mode::S1600L2, 4, 12, &[words], |level| {
+            pcm.extend([if level != 0 { 20_000 } else { -20_000 }; 10]);
+        });
+        pcm.extend([0; 80]);
+        let mut slot = Decoder::Off;
+        slot.set(Claim::None, crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX));
+        let Decoder::Flex(rx, _) = &mut slot else { unreachable!() };
+        let mut taps = [0; 33];
+        taps[16] = 64;
+        rx.calibrated.arm(&uflex::stream::Calibration { taps_q7: taps, bias: 0, samples_per_symbol_q16: 10 << 16 });
+        let mut stages = crate::msg::FlexStages::ZERO;
+        let (mut headers, mut pages) = (0, 0);
+        let mut take = |event: Found<'_>| match event {
+            Found::FlexStage(stage) => stages.record(stage),
+            Found::PagerFrame => headers += 1,
+            Found::Page(page) => { pages += 1; assert_eq!(page.text(), b"VALID STAGE TEST"); }
+            _ => {}
+        };
+        let mut sink = PagerSink::new(&mut take);
+        // Model the primary FIW arriving before the calibrated receiver's complete frame.
+        sink.send(Found::FlexStage(FlexStage::PrimaryFiw));
+        rx.seen.frame(4, 12, &mut sink);
+        for _ in 0..2 { for &sample in &pcm { rx.calibrated_sample(sample, &mut sink); } }
+        assert_eq!((headers, pages), (1, 1), "stage attempts must not change existing deduplication");
+        assert_eq!((stages.primary_fiw, stages.calibrated_frames, stages.read), (1, 2, 2));
+        assert_eq!(stages.rejected, 4, "two existing withheld page attempts per calibrated frame, not duplicate valid pages");
+        assert_eq!((stages.bad_words, stages.lost_entries, stages.unreadable), (0, 0, 0));
     }
 
     /// A page through the codec and back, as both kinds.

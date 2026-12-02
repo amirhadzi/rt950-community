@@ -42,6 +42,41 @@ use ferrite_ui::text::Buf;
 use ferrite_ui::widgets as w;
 use ufmt::uwrite;
 
+#[cfg(test)]
+mod flex_stage_tests {
+    use super::*;
+
+    #[test]
+    fn flex_stage_readback_is_bounded_explicit_and_passive() {
+        let store = crate::chan::Table { zones: &[], channels: &[] };
+        let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        while app.pop_cmd().is_some() {}
+        let settings = *app.set;
+        let mut dev = Device::default();
+        dev.pager_audio.available = true;
+        let n = u32::MAX;
+        dev.flex_stages = ferrite_core::msg::FlexStages { primary_fiw: n, calibrated_frames: n,
+            read: n, idle: n, unreadable: n, bad_words: n, lost_entries: n, rejected: n };
+        let live = LiveAll::default();
+        let mut text = Line::new();
+        for available in [true, false] {
+            dev.pager_audio.available = available;
+            let mut found = false;
+            for i in 0..128 {
+                if !line(&app, &store, &dev, &live, i, &mut text) { break; }
+                if text.as_bytes().starts_with(b"flexstage ") {
+                    found = true;
+                    assert!(text.as_bytes().len() < 256);
+                    assert!(text.as_bytes().ends_with(b"rejected=4294967295 scope=attempts"));
+                }
+            }
+            assert_eq!(found, available, "unavailable hardware must not imply measured zero");
+        }
+        assert_eq!(*app.set, settings);
+        assert!(app.pop_cmd().is_none());
+    }
+}
+
 /// Line `i` of the description into `out`; false past the last.
 pub fn line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &LiveAll, i: u16, out: &mut Line) -> bool {
     out.clear();
@@ -432,6 +467,21 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             kn(l, "freq10", a.freq);
             kn(l, "capture", a.capture_on as u32);
             kn(l, "fresh", a.fresh(app.now) as u32);
+        }
+    }
+    if cx.dev.pager_audio.available {
+        if let Some(l) = d.ln() {
+            let f = &cx.dev.flex_stages;
+            l.push(b"flexstage");
+            kn(l, "primary_fiw", f.primary_fiw);
+            kn(l, "calibrated_frames", f.calibrated_frames);
+            kn(l, "read", f.read);
+            kn(l, "idle", f.idle);
+            kn(l, "unreadable", f.unreadable);
+            kn(l, "bad_words", f.bad_words);
+            kn(l, "lost_entries", f.lost_entries);
+            kn(l, "rejected", f.rejected);
+            l.push(b" scope=attempts");
         }
     }
     // APRS-56: the packet decoder's counts (once it has heard anything): decoded, missed (bad FCS with an AX.25
