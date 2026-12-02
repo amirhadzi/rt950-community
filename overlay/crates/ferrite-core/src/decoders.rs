@@ -378,7 +378,8 @@ fn set_acars(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_afsk(d: &mut Decoder) {
-    *d = Decoder::afsk();
+    // Fully initialized at compile time: no modem-sized runtime temporary.
+    *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) };
 }
 
 #[inline(never)]
