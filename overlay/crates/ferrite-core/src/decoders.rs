@@ -196,7 +196,7 @@ impl Decoder {
         match (claim, kind) {
             (Claim::Sstv, _) => set_sstv(self),
             (Claim::Acars, _) => set_acars(self),
-            (Claim::Morse, _) => *self = Decoder::Morse(crate::morse::Morse::new()),
+            (Claim::Morse, _) => set_morse(self),
             #[cfg(feature = "hf-digital")]
             (Claim::Rtty { run, reverse }, _) => set_rtty(self, run, reverse),
             #[cfg(feature = "hf-digital")]
@@ -422,6 +422,13 @@ fn push_pocsag(d: &mut upocsag::Receiver<80>, eq: &mut crate::pagerrx::Coupling,
 #[inline(never)]
 fn set_acars(d: &mut Decoder) {
     *d = Decoder::Acars(crate::acarsrx::Demod::new(RATE_HZ));
+}
+
+#[inline(never)]
+fn set_morse(d: &mut Decoder) {
+    // Keep Morse's construction temporary off the shared setup frame: that frame also
+    // remains live while the larger ACARS/FLEX setup helper runs on the interrupt stack.
+    *d = Decoder::Morse(crate::morse::Morse::new());
 }
 
 #[inline(never)]
