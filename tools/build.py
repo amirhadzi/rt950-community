@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from prepare import ROOT, UPSTREAM, prepare
+from boot_asset import verify_boot_asset
 
 
 def read_profile(path):
@@ -100,8 +101,10 @@ def verify_build(args):
                 if record[:4] != b"RPT1" or len(rows) % 26 or (rows and image.count(rows) != 1):
                     raise ValueError("Repeater data failed the packaged image check")
                 print(f"Verified {len(rows) // 26} repeater records", file=log)
-            if "RT950_BOOT_IMAGE" in settings and Path(settings["RT950_BOOT_IMAGE"]).read_bytes() not in image:
-                raise ValueError("Custom boot art missing from the verified image")
+            if "RT950_BOOT_IMAGE" in settings:
+                original = Path(settings["RT950_BOOT_IMAGE"]).read_bytes()
+                verify_boot_asset(image, original)
+                print(f"Verified all {len(original)} original boot picture bytes", file=log)
             final = out / f"rt950-{name}-{args.kind}-unsigned.ffw"
             with tempfile.NamedTemporaryFile(dir=out, delete=False) as stage:
                 with built.open("rb") as src:
