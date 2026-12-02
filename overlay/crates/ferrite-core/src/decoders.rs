@@ -299,7 +299,12 @@ impl<'a> PagerSink<'a> {
 
 #[inline(never)]
 fn set_sstv(d: &mut Decoder) {
-    *d = Decoder::sstv();
+    // A read-only initial value avoids the whole decoder on the interrupt stack.
+    // Keep the inline const: calling dormant() normally can create that temporary.
+    *d = const { Decoder::Sstv(usstv::Decoder::dormant()) };
+    if let Decoder::Sstv(sstv) = d {
+        sstv.arm(RATE_HZ);
+    }
 }
 
 #[inline(never)]
