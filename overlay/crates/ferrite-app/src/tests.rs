@@ -177,7 +177,9 @@ fn ram_is_small() {
     // 2392; an ACARS scan's state (ACARS-12, decision 490: its place and frequency, the frame count and three
     // times, 20 bytes) and your own ACARS frequency picked (ACARS-3.2: 4 bytes; the list stays in flash), 24, to 2416
     // a personal build's Signals state is kept outside, its reference 4 bytes (8 with padding) on top (`hacker`)
-    assert!(n <= 2416 + if cfg!(feature = "hacker") { 8 } else { 0 }, "App is {n} bytes");
+    // The optional game has a separately checked <=320-byte state, no heap or frame buffer.
+    let game = if cfg!(feature = "radio-game") { 320 } else { 0 };
+    assert!(n <= 2416 + if cfg!(feature = "hacker") { 8 } else { 0 } + game, "App is {n} bytes");
     let s = core::mem::size_of::<crate::settings::Settings>();
     std::println!("Settings: {s} bytes");
     assert!(s <= 512, "Settings is {s} bytes");

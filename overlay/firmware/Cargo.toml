@@ -55,6 +55,7 @@ clock-240 = []
 # Community receive tools use authenticated survey commands in user builds too;
 # enabling the command line does not enable raw bench commands or diagnostics.
 hacker = ["ferrite-app/hacker", "ferrite-core/hf-digital", "ferrite-ui/hacker", "line-cmds"]
+radio-game = ["ferrite-app/radio-game"]
 
 [dependencies]
 ferrite-core.workspace = true

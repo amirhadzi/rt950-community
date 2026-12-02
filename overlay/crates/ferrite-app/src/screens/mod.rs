@@ -62,6 +62,8 @@ pub mod entry;
 pub mod fm;
 pub(crate) mod forms;
 pub mod gps;
+#[cfg(feature = "radio-game")]
+pub mod game;
 pub mod groups;
 pub mod help;
 pub mod hf;
@@ -195,6 +197,8 @@ pub enum Screen {
     /// Signals, a personal build's tool (`hacker`).
     #[cfg(feature = "hacker")]
     Signals(signals::Signals),
+    #[cfg(feature = "radio-game")]
+    Game(game::GameScreen),
 }
 
 /// Runs `$e` with `$s` bound to the screen's state: the one place that lists every variant.
@@ -232,6 +236,8 @@ macro_rules! each {
             Screen::ExtendTx($s) => $e,
             Screen::Pin($s) => $e,
             Screen::Info($s) => $e,
+            #[cfg(feature = "radio-game")]
+            Screen::Game($s) => $e,
             Screen::KeyTest($s) => $e,
             Screen::Link($s) => $e,
             Screen::Hf($s) => $e,

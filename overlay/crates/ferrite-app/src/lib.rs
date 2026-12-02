@@ -31,6 +31,8 @@ pub mod chan;
 pub mod chanscan;
 pub mod chfield;
 pub mod data;
+#[cfg(feature = "radio-game")]
+pub mod doom;
 pub mod gpsdata;
 pub mod keys;
 pub mod lights;
@@ -509,6 +511,8 @@ pub struct App {
     /// on the stack as the App is made ([`App::signals_attach`]).
     #[cfg(feature = "hacker")]
     pub(crate) signals: Option<&'static mut screens::signals::State>,
+    #[cfg(feature = "radio-game")]
+    pub(crate) game: doom::Game,
 }
 
 /// Screens remembered for BACK: menu, group, item and one more.
@@ -631,6 +635,8 @@ impl App {
             sstv: sstv::SstvState::default(),
             #[cfg(feature = "hacker")]
             signals: None,
+            #[cfg(feature = "radio-game")]
+            game: doom::Game::new(),
         };
         app.pager_mute_sync();
         app.region_steps(); // VFO-18: the region's step on 2 m and 1.25 m (saved slots bring their own)

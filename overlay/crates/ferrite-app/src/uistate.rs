@@ -1565,6 +1565,8 @@ pub fn id(s: Screen) -> &'static str {
         Screen::Acars(_) => "Acars",
         #[cfg(feature = "hacker")]
         Screen::Signals(_) => "Signals",
+        #[cfg(feature = "radio-game")]
+        Screen::Game(_) => "Game",
         Screen::Text(_) => "Text",
         Screen::Save(_) => "Save",
         Screen::Confirm(_) => "Confirm",

@@ -14,6 +14,9 @@ use std::fmt::Write as _;
 fn main() {
     println!("cargo:rerun-if-changed=src/term/pages.vt");
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var_os("CARGO_FEATURE_RADIO_GAME").is_some() {
+        game_assets();
+    }
     texts();
     if std::env::var_os("CARGO_FEATURE_HACKER").is_some() {
         repeaters();
@@ -38,6 +41,18 @@ fn main() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out.join("vt_pack.rs"), rs).unwrap();
     std::fs::write(out.join("vt_pack.bin"), &pack).unwrap();
+}
+
+fn game_assets() {
+    use std::{env, fs, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=RT950_DOOM_LEVEL");
+    let path = env::var_os("RT950_DOOM_LEVEL").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("src/doom/demo.r95"));
+    println!("cargo:rerun-if-changed={}", path.display());
+    let bytes = fs::read(&path).expect("read private radio game pack or original demo");
+    assert!(bytes.len() >= 64 && bytes.len() <= 180_000 && &bytes[..4] == b"R95A", "invalid radio game pack header/size");
+    // Full structural/index validation is performed once when the player opens.
+    fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("radio-game.r95"), bytes).unwrap();
 }
 
 fn repeaters() {

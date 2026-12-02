@@ -1,0 +1,78 @@
+# Optional E1M1 player
+
+The `radio-game` feature is a small original map player, written for this radio.
+It imports the actual E1M1 geometry, low-resolution textures, sprites, pistol,
+shotgun and status face from an operator-supplied classic Doom WAD. It is not the
+Windows Doom95 executable, a port of id's engine, or a complete Doom implementation.
+
+The public repository contains an original two-room test level with simple test
+artwork. That screen says **Test room**. It becomes **E1M1** only when a private
+asset pack is supplied. No id Software game artwork, maps, WADs or GPL engine code
+is included in this repository. Keep converted packs and builds that contain game
+assets in `private/` or another private location; those assets are not covered by
+this project's source licence.
+
+## Build from your own WAD
+
+```sh
+python3 tools/import_doom.py /path/to/DOOM1.WAD private/e1m1.r95
+python3 tools/prepare.py --upstream /path/to/ferrite
+```
+
+If the combined firmware's measured flash budget requires smaller assets, add
+`--texture-size 16` to the importer. The default is 32; both formats retain all
+the geometry and placed objects. The original v1.9 shareware E1M1 converts to
+95,456 bytes at 32 or 38,624 bytes at 16. These are asset sizes, not total firmware
+sizes. The normal build's flash and stack audits still decide whether it fits.
+
+In the generated source directory, use an absolute path for the pack:
+
+```sh
+RT950_DOOM_LEVEL=/absolute/path/private/e1m1.r95 FERRITE_FEATURES=hacker,radio-game bash tools/mkbtf.sh tx-bench
+```
+
+The optional feature can also be enabled for the simulator with
+`cargo simw --features radio-game`. `RT950_DOOM_LEVEL` is a build input; leave it
+unset to use the original test level. The normal firmware without `radio-game`
+has no game state or assets. The game never repartitions flash or writes saved
+games. Install only after the ordinary flash, fast-code and stack checks pass.
+
+## Play
+
+Open **About (MENU 0 9 8)** and hold **9**. Arrows move forward/back and turn;
+the knob turns too. **1/3** strafe, **5** fires, **MENU/OK** opens doors or activates
+switches, and **BACK** returns to About. Numeric **2/8/4/6** also move/turn.
+After death or the exit switch, **#** restarts. **PTT retains its radio function**
+and leaves the game through the ordinary transmit screen; it is not the fire key.
+
+The compact implementation retains the original linedefs, sector heights,
+stairs, doors, keys, pickups, enemies and exit switch. It uses 32-by-32 imported
+textures and sprites and an 80-column view. Deliberate reductions: enemies remain
+at their placed positions and attack periodically when visible; weapons share a
+small simplified ammo model; doors stay open; barrels are decoration; there is no
+music, sound, save game, multiplayer, demo compatibility or later-level support.
+This is not intended to reproduce the original game's rules exactly.
+
+## Resource and verification contract
+
+The level is read directly from MCU flash. Asset packs are limited to 180,000
+bytes, 2,048 walls/vertices, 256 sectors, 192 placed objects, 64 textures and
+64 sprites. The active state is capped by a host assertion at 320 bytes. Rendering
+uses one 180-pixel colour/depth column and a bounded list of visible portals,
+rather than a framebuffer. UI work stays below the receiver/DSP interrupts,
+checks for pending input and does not replay missed game ticks after a busy UI.
+The game generates no radio commands for movement, use or fire.
+
+Run the public checks without a WAD:
+
+```sh
+python3 -m unittest discover -s tools -p test_import_doom.py
+cargo test --locked -p ferrite-app --features radio-game --lib doom::
+```
+
+The first command runs in the community checkout; Cargo runs in its prepared
+source. The game tests exercise malformed packs, walls/doors, pickups, firing,
+the exit switch, time rollover, visibility, UI clipping, the hidden entry and
+the return path. An optional `RT950_GAME_PREVIEW=/path/preview.ppm` saves the
+render test's image privately. Physical display rate and receiver performance
+while the game runs must be measured on a handset before claiming field readiness.

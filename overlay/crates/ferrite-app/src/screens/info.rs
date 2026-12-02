@@ -482,6 +482,11 @@ impl View for Info {
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
+        #[cfg(feature = "radio-game")]
+        if self.page == Page::About && e.key == Key::Digit(9) && e.press == Press::Long {
+            super::game::enter(app);
+            return;
+        }
         if e.press != Press::Short || self.modal() {
             return;
         }
