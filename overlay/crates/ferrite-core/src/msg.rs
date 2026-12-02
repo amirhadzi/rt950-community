@@ -417,6 +417,11 @@ pub struct SlotLive {
     /// The same as `rssi` now that `rssi` isn't held down while closed; a slot deferring to the APRS slot (APRS-21.2)
     /// shows the APRS slot's in `rssi` and keeps its own here.
     pub rssi_raw: i16,
+    /// Survey evidence: time and actual tuned frequency of this RF reading. A stale
+    /// slot meter must never count as another observation or as quiet airtime.
+    pub rssi_at: u32,
+    pub rssi_freq: Freq10,
+    pub rssi_valid: bool,
     pub scanning: bool,
     /// The scan is stopped on a hit (held there until it resumes), not just passing a busy step. With `scanning`
     /// off: the scan ended itself on that hit (Resume "Stop", SCAN-5), the receiver stays there with its channel's

@@ -93,6 +93,7 @@ pub mod txtest;
 pub mod uid;
 pub mod vox;
 pub mod watch;
+pub mod survey;
 pub mod xb;
 pub mod pulse;
 

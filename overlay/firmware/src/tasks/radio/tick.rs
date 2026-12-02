@@ -65,6 +65,9 @@ impl Radio {
     }
 
     pub(super) async fn tick(&mut self) {
+        for slot in &mut self.live.slots {
+            slot.rssi_valid = false;
+        }
         // SAFE-14: the PTT inputs looked at every tick, so the guard learns they were let go after boot. Looked at
         // only at key-up (as until Oct 13, 2026), PTT is pressed then and every key-up was refused on the radio.
         #[cfg(feature = "tx")]
@@ -313,6 +316,9 @@ impl Radio {
             // monitored, else empty (as stock); the squelch screen reads `rssi_raw`, the level as read (SQL-12.1).
             sl.rssi = if open || self.monitor & 1 << s != 0 { rssi } else { rssi.min(-121) };
             sl.rssi_raw = rssi; // SQL-12.1
+            sl.rssi_at = now;
+            sl.rssi_freq = self.tuned[n as usize].map_or(0, |(_, f)| f);
+            sl.rssi_valid = true;
             scan_open[s as usize] = match self.scans[s as usize].check() {
                 Check::Rssi => rssi > *fl + FAST_MARGIN_DB,
                 Check::Squelch => open,

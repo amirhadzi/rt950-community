@@ -1689,6 +1689,8 @@ impl App {
 
     /// Home, forgetting where BACK would return (HOME-2).
     pub fn go_home(&mut self) {
+        #[cfg(feature = "hacker")]
+        self.survey_stop();
         self.screen = Screen::Home;
         self.back = [None; BACK_DEPTH];
         self.group_rows = [0; screens::groups::MEMO_BYTES]; // MENU-24: remembered for one visit to the menu
@@ -1698,6 +1700,8 @@ impl App {
     /// Opens a screen by where it is in the manual ([`Dest`]), remembering this one for BACK. Screens not built
     /// yet open as a "coming" placeholder ([`screens::nav::enter`]).
     pub fn open(&mut self, dest: Dest) {
+        #[cfg(feature = "hacker")]
+        self.survey_stop();
         // PWR-24.4: Low Power Mode has no scan, band scope, counter, tone search (its chip awake throughout, as the
         // counter's: ferrite#142), broadcast, HF mode, crossband (two VFOs) or satellite mode (both chips awake, and
         // no GPS: ferrite#133): nothing that keeps a receiver sweeping or listening; menus and editing stay.
@@ -1732,6 +1736,8 @@ impl App {
     /// ([`App::open`] or [`App::push_back`] remembered it), or home when it was opened from home. Screens with
     /// steps of their own (an edit, a sub-page, typed digits) take one step back first.
     fn back(&mut self) {
+        #[cfg(feature = "hacker")]
+        self.survey_stop();
         match self.back.iter_mut().rev().find(|b| b.is_some()).and_then(|b| b.take()) {
             Some(s) if !matches!(s, Screen::Home) => {
                 self.screen = s;

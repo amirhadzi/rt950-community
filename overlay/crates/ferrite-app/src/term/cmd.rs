@@ -190,6 +190,8 @@ pub enum Done {
 /// What the console lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum List {
+    #[cfg(feature = "hacker")]
+    Survey,
     Help,
     /// The settings not at their defaults.
     Changed,
@@ -1586,6 +1588,7 @@ pub fn writes(line: &[u8]) -> bool {
     let shows = [&b"ch"[..], b"zone", b"preset", b"quick"].iter().any(|r| same(c, r)) && rest <= 1 || [&b"home"[..], b"rx", b"txtest"].iter().any(|r| same(c, r)) && rest == 0;
     // `bk settle` alone only shows the waits (TERM-31).
     let shows = shows || same(c, b"slot") && rest <= 1; // TERM-35: `slot`, `slot A`
+    let shows = shows || same(c, b"survey") && rest == 0;
     let shows = shows || same(c, b"xb") && rest == 0; // XB-20: `xb` alone shows the state
     let shows = shows || same(c, b"bk") && rest == 1 && second.is_some_and(|w| same(w, b"settle") || same(w, b"save") || cfg!(feature = "bench") && (same(w, b"turns") || same(w, b"rxaf") || same(w, b"rxif") || same(w, b"hold") || same(w, b"swap") || same(w, b"spi")));
     let shows = shows || same(c, b"fsk") && rest == 0; // TERM-43: `fsk` alone shows the counts
@@ -1600,6 +1603,8 @@ pub fn writes(line: &[u8]) -> bool {
 /// What a command is, by [`CMDS`]: the first five are the lines a dump holds (`load` takes only those).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum C {
+    #[cfg(feature = "hacker")]
+    Survey,
     Set,
     Ch,
     Zone,
@@ -1630,6 +1635,8 @@ enum C {
 
 /// The commands by name (TERM-12): one table, looked up once; the arguments are each command's.
 const CMDS: &[(&str, C)] = &[
+    #[cfg(feature = "hacker")]
+    ("survey", C::Survey),
     ("set", C::Set),
     ("ch", C::Ch),
     ("zone", C::Zone),
@@ -1716,6 +1723,8 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
         _ => return Err(no!(t, "{}: no such command; help lists them", Bytes(c))),
     };
     match cmd {
+        #[cfg(feature = "hacker")]
+        C::Survey => survey(app, t),
         C::Set => set(app, dev, t, loading),
         C::Ch => ch(app, st, t),
         C::Zone => zone(st, t),
@@ -2768,6 +2777,8 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
         return false; // decision 347: the text lists are the line commands'; the readback stays
     }
     match l {
+        #[cfg(feature = "hacker")]
+        List::Survey => app.survey_line(i as usize, out),
         List::Ui | List::UiTexts => crate::uistate::line(app, st, dev, live, i, out), // the texts: the link's own
         List::UiKeys => crate::uistate::key_line(i, out),
         List::UiStatus if i == 0 => {
@@ -2898,6 +2909,36 @@ static HELP_BENCH: [Txt; 3] = [
 ];
 
 // ---- Slots (TERM-35) ----
+
+#[cfg(feature = "hacker")]
+fn survey(app: &mut App, t: &mut Toks) -> Result<Done, No> {
+    const USAGE: Txt = txt!("survey | survey stop | survey start DWELL_MS THRESHOLD_DBM FREQ_MHZ...");
+    match t.next()? {
+        None => Ok(Done::List(List::Survey)),
+        Some(Tok::Word(w)) if same(w, b"stop") => {
+            if t.next()?.is_some() { return Err(t.say_t(USAGE)); }
+            app.survey_stop();
+            Ok(Done::List(List::Survey))
+        }
+        Some(Tok::Word(w)) if same(w, b"start") => {
+            let dwell = t.word_t(USAGE)?;
+            let Some(dwell) = core::str::from_utf8(dwell).ok().and_then(|s| s.parse::<u32>().ok()) else { return Err(t.say_t(USAGE)) };
+            let threshold = t.word_t(USAGE)?;
+            let Some(threshold) = core::str::from_utf8(threshold).ok().and_then(|s| s.parse::<i16>().ok()) else { return Err(t.say_t(USAGE)) };
+            let mut freqs = [0; ferrite_core::survey::MAX_CHANNELS];
+            let mut n = 0;
+            while let Some(token) = t.next()? {
+                let Tok::Word(word) = token else { return Err(t.say_t(USAGE)) };
+                if n == freqs.len() { return Err(t.say_t(USAGE)); }
+                freqs[n] = freq(word, "survey: frequency in MHz", t)?;
+                n += 1;
+            }
+            app.survey_start(&freqs[..n], dwell, threshold).map_err(|why| no!(t, "survey: {}", why))?;
+            Ok(Done::List(List::Survey))
+        }
+        _ => Err(t.say_t(USAGE)),
+    }
+}
 
 /// `slot`, `slot X`, `slot X [vfo] [FREQ] [fm|nfm|am|wfm] [low|mid|high] [tone T] [rxtone T] [txtone T] [active]`: the
 /// slots' working fields, read or changed as the keypad would ([`crate::slotctl`]); a refusal changes nothing. T is

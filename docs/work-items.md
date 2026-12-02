@@ -1,0 +1,21 @@
+# Local work items prepared for GitHub
+
+These records keep ownership and acceptance checks with the source. They have not been posted as new GitHub issues or comments.
+
+## Reception integrity — Codex reception agent
+
+Related: existing issues #1 (independently matched live pages) and #3 (companion diagnostics).
+
+Discard interrupted FIFO pages rather than presenting truncated text as complete. Preserve already completed pages, prevent cross-frequency duplicate suppression, and expose receive discontinuity diagnostics. Acceptance: synthetic baud/polarity/batch interruptions, new synchronisation, queue and diagnostic tests; ARM fast-flash/stack checks. Independent live-page validation remains open and needs the shared hardware lease.
+
+## Observation records and survey — Codex root and survey agent
+
+Add a bounded 16-channel receive survey, fresh acquisition timestamps, explicit observation gaps and versioned JSONL export. Acceptance: no stale-meter exposure, no mixed RF path plan, no persistent channel edits, exit restores reception, PTT cannot transmit during a session, host capture handles loss/restarts, simulator screen and ARM resource checks.
+
+## Optional E1M1 game — Codex game agent
+
+Build an original reduced engine and a local WAD-to-asset converter. Acceptance: authentic E1M1 geometry in a private asset build, bounded state and rendering, movement/collision/doors/shooting/pickups/exit checks, BACK exit, no radio transmit actions used as game input, build resource checks. Public source includes only original code and synthetic assets; original game data stays outside version control. This is not a Doom95 executable or the complete original Doom engine.
+
+## Release preparation — Codex root
+
+Related: existing issue #2 (clean build and private profile boundary). Keep neutral community defaults, pinned upstream inputs, asset/profile separation, synthetic reproductions and precise evidence claims. Produce local reviewable commits and verified update images. Publishing and hardware installation are separate steps.
