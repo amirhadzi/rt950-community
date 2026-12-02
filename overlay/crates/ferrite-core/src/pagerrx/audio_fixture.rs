@@ -157,7 +157,7 @@ mod tests {
             let mut slot = Decoder::Off;
             slot.set(Claim::None, DecoderKind::Pager(baud));
             if clean { slot.set_pager_coupled(false); }
-            let mut dec = Decim::new();
+            let mut dec = if baud == crate::pagerrx::FLEX { Decim::wide() } else { Decim::new() };
             assert!(fixture.verified_page().is_none());
             while !fixture.block(&mut dec, &mut slot) {}
             assert!(fixture.verified_page().is_some(), "baud {baud}, got {:?}", fixture.page);

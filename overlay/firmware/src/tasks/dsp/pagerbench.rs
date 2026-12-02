@@ -53,7 +53,7 @@ pub(super) fn start(freq: Freq10, baud: u16, running: DecoderKind, slot: &mut De
     }
     let Some(replay) = Replay::new(freq, baud) else { interrupt(); return None };
     slot.set(Claim::None, running);
-    *dec = Decim::new();
+    *dec = super::decim(0, running);
     Some(replay)
 }
 

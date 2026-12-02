@@ -330,15 +330,19 @@ fn push_flex(d: &mut FlexRx, eq: &mut crate::pagerrx::Coupling, block: &[i16], m
             uflex::Event::Page(p) => d.seen.page(p, &mut found),
             uflex::Event::Phase(_) => {}
         });
-        if let Some(acc) = d.resampler.push(x) {
-            // Exactly the samples written by LINK-13.9 mode 3: round and clip to 12
-            // bits, then align to signed 16-bit PCM as in the host WAV.
-            d.calibrated_sample(crate::rawaudio::to12(acc).0 << 4, &mut found);
+        if let Some(pcm) = d.resample(x) {
+            d.calibrated_sample(pcm, &mut found);
         }
     }
 }
 
 impl FlexRx {
+    #[inline]
+    fn resample(&mut self, x: i16) -> Option<i16> {
+        // LINK-13.9 mode 3 rounds and clips to 12 bits before the host aligns it to i16.
+        self.resampler.push(x).map(|acc| crate::rawaudio::to12(acc).0 << 4)
+    }
+
     #[inline]
     fn calibrated_sample(&mut self, x: i16, found: &mut PagerSink<'_>) {
         self.seen.remaining = self.seen.remaining.saturating_sub(1);
@@ -528,6 +532,66 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flex_standalone_input_matches_packed_raw_audio_sample_for_sample() {
+        use crate::{audio::Decim, rawaudio::{unpack2, Packer, BLOCK, MODE_16K}};
+        use std::vec::Vec;
+        let mut slot = Decoder::Off;
+        slot.set(Claim::None, crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX));
+        let Decoder::Flex(rx, _) = &mut slot else { panic!("FLEX not armed") };
+        let mut decimator = Decim::wide();
+        let mut cable = Packer::new(MODE_16K);
+        let (mut standalone, mut recorded) = (Vec::new(), Vec::new());
+        let mut seed = 1u32;
+        for i in 0..3 * BLOCK * 32 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let adc = match i % 128 {
+                0..=15 => 0,
+                16..=31 => 4095,
+                _ => (seed >> 20) as u16,
+            };
+            decimator.push(adc, |x| {
+                standalone.extend(rx.resample(x));
+                cable.push(x, |block| {
+                    for pair in block.bytes.chunks_exact(3) {
+                        let (a, b) = unpack2(pair);
+                        recorded.extend_from_slice(&[a << 4, b << 4]);
+                    }
+                });
+            });
+        }
+        assert_eq!(standalone.len(), BLOCK * 32);
+        assert_eq!(standalone, recorded);
+    }
+
+    #[test]
+    fn flex_route_restart_discards_partial_page_and_accepts_next_whole_frame() {
+        use uflex::encode::{frame, phase, Content, Msg};
+        let message = Msg { address: uflex::Address::from_capcode(12345).unwrap(), content: Content::alpha(b"ROUTE TEST") };
+        let words = phase(&[message]).unwrap();
+        let mut pcm = std::vec![0; 600];
+        frame(uflex::Mode::S1600L2, 5, 17, &[words], |level| {
+            pcm.extend([if level >= 2 { 8_000 } else { -8_000 }; 15]);
+        });
+        pcm.extend([0; 600]);
+        let kind = crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX);
+        let mut slot = Decoder::Off;
+        slot.set(Claim::None, kind);
+        slot.set_pager_coupled(false);
+        let (head, tail) = pcm.split_at(pcm.len() / 2);
+        let reject = |f: Found<'_>| assert!(!matches!(f, Found::Page(_)), "partial frame reached inbox");
+        for chunk in head.chunks(192) { slot.push(chunk, reject); }
+        slot.set(Claim::None, kind);
+        slot.set_pager_coupled(false);
+        for chunk in tail.chunks(192) { slot.push(chunk, reject); }
+        let mut pages = std::vec::Vec::new();
+        for chunk in pcm.chunks(192) {
+            slot.push(chunk, |f| { if let Found::Page(page) = f { pages.push(page); } });
+        }
+        assert_eq!(pages.len(), 1);
+        assert_eq!((pages[0].capcode, pages[0].text()), (12345, &b"ROUTE TEST"[..]));
+    }
 
     #[test]
     fn flex_pager_checks_the_entire_message_before_truncating_for_display() {
