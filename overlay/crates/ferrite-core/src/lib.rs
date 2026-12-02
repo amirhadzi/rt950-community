@@ -13,6 +13,7 @@ extern crate std;
 pub mod acars;
 pub mod acarsrx;
 pub mod acc;
+pub mod adcquality;
 pub mod airlines;
 pub mod audio;
 pub mod audioout;

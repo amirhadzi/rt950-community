@@ -416,6 +416,24 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             kn(l, "gain", cx.dev.audio[5]);
         }
     }
+    // ADC counts describe raw codes, not signal validity. Timestamp is uptime at final-half consumption.
+    if cx.dev.adc_raw.available {
+        if let Some(l) = d.ln() {
+            let a = &cx.dev.adc_raw;
+            l.push(b"adcraw");
+            kn(l, "samples", a.samples);
+            kn(l, "low", a.low);
+            kn(l, "high", a.high);
+            kn(l, "min", a.min as u32);
+            kn(l, "max", a.max as u32);
+            kn(l, "mean", a.mean as u32);
+            kn(l, "at", a.at_ms);
+            kn(l, "span", a.span_ms);
+            kn(l, "freq10", a.freq);
+            kn(l, "capture", a.capture_on as u32);
+            kn(l, "fresh", a.fresh(app.now) as u32);
+        }
+    }
     // APRS-56: the packet decoder's counts (once it has heard anything): decoded, missed (bad FCS with an AX.25
     // address field), noise, FX.25 not corrected, dropped.
     let dc = cx.dev.decode;

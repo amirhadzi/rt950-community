@@ -883,6 +883,7 @@ pub fn device_at(secs: u64) -> Device {
         cpu_speeds: [None; 3],
         audio: [0; 6],
         pager_audio: Default::default(), // no physical ADC: quality reads unavailable
+        adc_raw: Default::default(), // synthetic UI snapshots never masquerade as physical samples
         decode: [0; 18],
         restart: [0; 2],
         spkmic: false,

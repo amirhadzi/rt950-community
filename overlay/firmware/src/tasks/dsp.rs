@@ -164,6 +164,18 @@ pub(crate) fn pager_quality(stream_on: bool) -> ferrite_core::msg::PagerAudioLiv
     }
 }
 
+type RawAdcCell = core::cell::Cell<ferrite_core::adcquality::RawAdc>;
+static RAW_ADC: embassy_sync::blocking_mutex::Mutex<M, RawAdcCell> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(ferrite_core::adcquality::RawAdc::EMPTY));
+
+/// One coherent completed raw window; current capture state does not make old samples live.
+pub(crate) fn raw_quality() -> ferrite_core::adcquality::RawAdc {
+    let mut raw = RAW_ADC.lock(core::cell::Cell::get);
+    raw.available = true;
+    raw.capture_on = audio::CAPTURING.load(Relaxed);
+    raw
+}
+
 /// LINK-13.4: blocks made; dropped (the queue below full: the cable's ring had no room for 128 ms); and the times
 /// a block waited (the ring full, or a thread-mode writer mid-frame). The readback's `audio` line.
 pub static AUDIO_MADE: AtomicU32 = AtomicU32::new(0);
@@ -569,6 +581,7 @@ pub async fn task() {
     let mut listen = 0u8;
     let mut stream = Stream::Off;
     let mut peak = 0i32;
+    let mut raw_window = ferrite_core::adcquality::Window::new();
     // APRS-56: the audio's peak over the last 64-128 ms (two 32-half buckets), a missed packet's level
     let mut lvl = (0u16, 0u16);
     let mut halves = 0u32;
@@ -726,10 +739,10 @@ pub async fn task() {
                 let base = half as usize * BLOCK_IN;
                 let mut out = [0i16; BLOCK_OUT];
                 let mut n = 0;
-                let mut clips = 0;
+                let mut raw_block = ferrite_core::adcquality::Block::new();
                 for s in &audio::ADC_BUF[base..base + BLOCK_IN] {
                     let s = s.load(Relaxed);
-                    clips += ferrite_core::rxlevel::at_rail(s) as u32; // TERM-32.1
+                    raw_block.push(s); // the exact raw samples below, before all digital processing
                     dec.push(s, |x| {
                         if n < BLOCK_OUT {
                             out[n] = x;
@@ -746,6 +759,7 @@ pub async fn task() {
                         }
                     }
                 }
+                let clips = raw_block.rails(); // same TERM-32.1 raw thresholds as before
                 if clips != 0 {
                     AUDIO_CLIPS.fetch_add(clips, Relaxed);
                 }
@@ -803,11 +817,13 @@ pub async fn task() {
                 #[cfg(not(feature = "hacker"))]
                 let accept = true;
                 let mut accept = accept;
+                let (route, generation) = PAGER_ROUTE.lock(core::cell::Cell::get);
+                let lost = audio::ADC_LATE.load(Relaxed);
+                let mut raw_freq = None;
                 if let DecoderKind::Pager(baud) = running {
                     use ferrite_core::pagerrx::{audio_block, AudioBlock};
-                    let (route, generation) = PAGER_ROUTE.lock(core::cell::Cell::get);
                     let route = route.filter(|r| r.baud == baud);
-                    match audio_block(&mut pager_generation, route.is_some(), generation, audio::ADC_LATE.load(Relaxed)) {
+                    match audio_block(&mut pager_generation, route.is_some(), generation, lost) {
                         AudioBlock::Wait => {
                             accept = false;
                         }
@@ -825,6 +841,10 @@ pub async fn task() {
                         let counter = if accept { &PAGER_BLOCKS } else { &PAGER_SKIPPED };
                         counter.fetch_add(1, Relaxed);
                     }
+                    if accept { raw_freq = route.map(|r| r.freq); }
+                }
+                if let Some(raw) = raw_window.observe(raw_block, embassy_time::Instant::now().as_millis() as u32, raw_freq, generation, lost) {
+                    RAW_ADC.lock(|c| c.set(raw));
                 }
                 if accept {
                     feed(&mut slot, &out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);

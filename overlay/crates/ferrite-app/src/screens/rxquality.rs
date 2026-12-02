@@ -55,8 +55,9 @@ impl RxQuality {
         let p = &live.pager;
         if i == 0 {
             let _ = uwrite!(b, "Boot {} s", now / 1000);
-            return match self.page { 1 => b"Pager FIFO", 2 => b"Pager ADC", _ => b"Global ADC" };
+            return match self.page { 1 => b"Pager FIFO", 2 => b"Pager ADC", 3 => b"Raw ADC", _ => b"Global ADC" };
         }
+        if self.page == 3 { return raw_row(i, now, &dev.adc_raw, b); }
         match (self.page, i) {
             (0, 1) => { b.set(if !a.available { b"Unavailable" } else if a.capture_on { b"Capturing" } else { b"Inactive" }); b"Capture" }
             (0, 2) => { number(b, dev.audio[3], a.available); b"Rails total" }
@@ -104,6 +105,26 @@ impl RxQuality {
     }
 }
 
+#[inline(never)]
+fn raw_row(i: usize, now: u32, a: &ferrite_core::adcquality::RawAdc, b: &mut Buf<32>) -> &'static [u8] {
+    let measured = a.available && a.samples != 0;
+    match i {
+        1 => { b.set(if !a.available { b"Unavailable" } else if !a.capture_on { b"Inactive" }
+            else if !measured { b"Collecting" } else if a.fresh(now) { b"Recent window" } else { b"Stale window" }); b"Capture" }
+        2 => { if measured { let _ = uwrite!(b, "{} / {} ms", now.wrapping_sub(a.at_ms), a.span_ms); }
+            else { b.set(b"-- no window"); } b"Age / span" }
+        3 => { number(b, a.samples, measured); b"Raw samples" }
+        4 => { number(b, a.low, measured); b"Low <= 4" }
+        5 => { number(b, a.high, measured); b"High >= 4091" }
+        6 => { if measured { let _ = uwrite!(b, "{} / {}", a.min, a.max); }
+            else { b.set(b"-- no window"); } b"Min / max" }
+        7 => { number(b, a.mean as u32, measured); b"Mean code" }
+        8 => { b.set(if measured && a.freq != 0 { b"Pager admitted" } else { b"Global / unknown" }); b"Window route" }
+        9 => { frequency(b, a.freq, measured); b"Window MHz" }
+        _ => { b.set(b"Not signal BER"); b"Raw codes" }
+    }
+}
+
 impl View for RxQuality {
     fn name(self) -> &'static str { "RX quality" }
 
@@ -111,15 +132,15 @@ impl View for RxQuality {
         if e.press != Press::Short { return; }
         match e.key {
             Key::Exit => app.back(),
-            Key::Up | Key::Digit(1) => app.screen = Screen::RxQuality(Self { page: (self.page + 2) % 3, ..self }),
-            Key::Down | Key::Digit(3) => app.screen = Screen::RxQuality(Self { page: (self.page + 1) % 3, ..self }),
+            Key::Up | Key::Digit(1) => app.screen = Screen::RxQuality(Self { page: (self.page + 3) % 4, ..self }),
+            Key::Down | Key::Digit(3) => app.screen = Screen::RxQuality(Self { page: (self.page + 1) % 4, ..self }),
             Key::Menu => app.screen = Screen::RxQuality(Self { baseline: None, ..self }),
             _ => {}
         }
     }
 
     fn knob(self, app: &mut App, d: i32, _store: &impl ChannelStore) {
-        app.screen = Screen::RxQuality(Self { page: (self.page as i32 + d).rem_euclid(3) as u8, ..self });
+        app.screen = Screen::RxQuality(Self { page: (self.page as i32 + d).rem_euclid(4) as u8, ..self });
     }
 
     fn render(mut self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
@@ -189,6 +210,59 @@ mod tests {
     }
 
     #[test]
+    fn raw_window_distinguishes_unavailable_collecting_stale_and_global_scope() {
+        let mut raw = ferrite_core::adcquality::RawAdc::EMPTY;
+        let mut b = Buf::new();
+        raw_row(1, 5000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"Unavailable");
+        raw.available = true;
+        raw.capture_on = true;
+        raw_row(1, 5000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"Collecting");
+        raw_row(3, 5000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"-- unavailable", "an empty window is not measured zero");
+        raw.samples = 48000;
+        raw.at_ms = 4500;
+        raw_row(1, 5000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"Recent window");
+        raw_row(8, 5000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"Global / unknown");
+        raw_row(1, 8000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"Stale window");
+        raw.capture_on = false;
+        raw_row(1, 5000, &raw, &mut b);
+        assert_eq!(b.as_bytes(), b"Inactive");
+        assert_eq!(raw.samples, 48000, "inactive preserves the explicitly historical window");
+    }
+
+    #[test]
+    fn raw_readback_fits_one_line_and_does_not_mutate_settings_or_receiver() {
+        let store = Table { zones: &[], channels: &[] };
+        let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        while app.pop_cmd().is_some() {}
+        let mut dev = device();
+        dev.adc_raw = ferrite_core::adcquality::RawAdc { samples: 48000, low: 48000, high: 48000,
+            min: 65535, max: 65535, mean: 65535, at_ms: u32::MAX, span_ms: u32::MAX,
+            freq: u32::MAX, available: true, capture_on: true };
+        let live = LiveAll::default();
+        let saved = *app.set;
+        let mut line = crate::term::cmd::Line::new();
+        let mut found = false;
+        for i in 0..128 {
+            if !crate::uistate::line(&app, &store, &dev, &live, i, &mut line) { break; }
+            if line.as_bytes().starts_with(b"adcraw ") {
+                found = true;
+                assert!(line.as_bytes().len() < 256);
+                assert!(line.as_bytes().ends_with(b"capture=1 fresh=1"));
+                assert!(line.as_bytes().windows(13).any(|s| s == b"samples=48000"));
+            }
+        }
+        assert!(found);
+        assert_eq!(*app.set, saved);
+        assert!(app.pop_cmd().is_none());
+    }
+
+    #[test]
     fn quality_ui_bounds_controls_and_local_window_do_not_mutate_radio() {
         let store = Table { zones: &[], channels: &[] };
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
@@ -209,10 +283,13 @@ mod tests {
         live.pager.freq = 15_332_500;
         live.pager.baud = 1200;
         live.pager.words = u32::MAX;
-        let (original_dev, original_live) = (dev, live);
         let mut fb = FrameBuffer::new();
         app.screen = open();
-        for page in 0..3 {
+        dev.adc_raw = ferrite_core::adcquality::RawAdc { samples: 48000, low: 1000, high: 3000,
+            min: 0, max: 4095, mean: 2048, at_ms: app.now, span_ms: 1000,
+            freq: 15_302_500, available: true, capture_on: true };
+        let (original_dev, original_live) = (dev, live);
+        for page in 0..4 {
             let Screen::RxQuality(screen) = app.screen else { panic!("quality page") };
             assert_eq!(screen.page, page);
             ferrite_ui::clipcheck::start();
