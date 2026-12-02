@@ -177,15 +177,16 @@ pub fn draw(lcd: &mut impl Panel, l: Level<'_>, game: &Game) -> bool {
             }
         }
         // A vertical strip is repeated horizontally. Rows are sent as solid runs,
-        // so neither a scanline nor a complete screen buffer is needed.
+        // with one LCD window per column. Neither a scanline nor a complete
+        // screen buffer is needed, and texture detail adds no window commands.
         let x = screen_x as i32 * 3;
+        lcd.window(x, TOP, x + 2, TOP + HEIGHT as i32 - 1);
         let mut row = 0;
         while row < HEIGHT {
             let colour = column.colours[row];
             let start = row;
             row += 1;
             while row < HEIGHT && column.colours[row] == colour { row += 1; }
-            lcd.window(x, TOP + start as i32, x + 2, TOP + row as i32 - 1);
             lcd.push(colour, ((row - start) * 3) as u32);
         }
     }
