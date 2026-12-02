@@ -80,6 +80,7 @@ def verify_build(args):
     env = build_environment(tree, args.kind, settings, features)
     env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     test_features = "hacker,bench,radio-game" if args.game else "hacker,bench"
+    app_features = features + (",bench" if args.kind == "tx-bench" else "")
     variant = args.kind + ("-game" if args.game else "")
     out = ROOT / "out" / name / variant
     out.mkdir(parents=True, exist_ok=True)
@@ -102,6 +103,7 @@ def verify_build(args):
                 if command[:2] == ("cargo", "test") and (not results or not all(results)):
                     raise RuntimeError(f"No passing tests in one or more selected suites: {command}")
             run("cargo", "test", "--locked", "-p", "upocsag", "-p", "uflex", "--test", "codec")
+            run("cargo", "test", "--locked", "--release", "-p", "uflex", "--test", "stream")
             run("cargo", "test", "--locked", "--release", "-p", "usstv", "--lib", "initialization_tests")
             run("cargo", "test", "--locked", "--release", "-p", "usstv", "--test", "roundtrip")
             run("cargo", "test", "--locked", "--release", "-p", "uafsk", "--lib", "--test", "modem")
@@ -112,11 +114,12 @@ def verify_build(args):
             run(sys.executable, "tools/test_stackcheck.py")
             if args.game:
                 run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_import_doom.py")
-                run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", "doom::")
             for selector in ("pagerrx::", "decoders::tests::", "psk31::", "rtty::", "survey::", "msg::tests::", "rxaudio", "rawaudio", "rxlevel", "adcquality::"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
-            for selector in ("screens::cov::hf::", "screens::rxquality::", "screens::repeaters::", "pager", "tests::signals", "tests::ram_is_small", "tests::uistate"):
-                run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", selector)
+            run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", app_features, "--lib")
+            if args.kind == "tx-bench":
+                # The menu snapshot intentionally excludes bench-only commands.
+                run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", features, "--lib", "settings_golden")
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "survey")
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "signals_views")
             run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital", "--test", "decoder_blocks", "vhf_")
