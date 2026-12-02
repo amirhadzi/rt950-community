@@ -338,16 +338,23 @@ impl Stream {
     #[inline(never)]
     fn set(&mut self, mode: u8) {
         *self = Stream::Off;
-        *self = Stream::new(mode);
+        match mode {
+            0 => {},
+            #[cfg(feature = "bench")]
+            m if ferrite_core::rawaudio::rate(m).is_some() => self.set_raw(m),
+            _ => self.set_listen(),
+        }
     }
 
-    fn new(mode: u8) -> Self {
-        match mode {
-            0 => Stream::Off,
-            #[cfg(feature = "bench")]
-            m if ferrite_core::rawaudio::rate(m).is_some() => Stream::Raw(RawOut::new(m)),
-            _ => Stream::Listen { pack: ferrite_core::rxaudio::Packer::new(), sender: AudioOut::new(), agc: ferrite_core::rxlevel::Agc::new() },
-        }
+    #[inline(never)]
+    fn set_listen(&mut self) {
+        *self = Stream::Listen { pack: ferrite_core::rxaudio::Packer::new(), sender: AudioOut::new(), agc: ferrite_core::rxlevel::Agc::new() };
+    }
+
+    #[cfg(feature = "bench")]
+    #[inline(never)]
+    fn set_raw(&mut self, mode: u8) {
+        *self = Stream::Raw(RawOut::new(mode));
     }
 }
 
@@ -944,7 +951,9 @@ impl FlashPic {
         }
         // SSTV-5.3: the picture's own middle (a 256-line one sent in Robot 36 loses 8 at each end; a 240-line one none).
         let skip = lines.saturating_sub(mode.lines) / 2;
-        FlashPic { src: s.src, call: s.call, lines, skip, rows: [[0x80; ferrite_core::sstv::ROW_LEN]; 4], tag: [u16::MAX; 4] }
+        // Fold the nested array before async lowering; constructing its rows at
+        // runtime otherwise leaves a 2.5 KB copy in every DSP poll's stack frame.
+        FlashPic { src: s.src, call: s.call, lines, skip, rows: const { [[0x80; ferrite_core::sstv::ROW_LEN]; 4] }, tag: [u16::MAX; 4] }
     }
 
     fn row_of(&self, y: usize) -> u16 {
