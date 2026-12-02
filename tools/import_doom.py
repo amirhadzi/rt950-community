@@ -148,7 +148,104 @@ SPRITES = {3004: "POSSA1", 9: "SPOSA1", 3001: "TROOA1", 3002: "SARGA1",
 ENEMIES = {3004: 20, 9: 30, 3001: 60, 3002: 100, 58: 100}
 
 
-def convert(data, label="E1M1", texture_size=32, sprite_size=None):
+def sector_at(vertices, lines, sides, count, x, y):
+    """Even/odd crossings of each sector's boundary, including disconnected parts."""
+    inside = [False] * count
+    for a, b, _, _, _, front, back in lines:
+        ax, ay = vertices[a]
+        bx, by = vertices[b]
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            inside[sides[front][5]] ^= True
+            if back != NONE:
+                inside[sides[back][5]] ^= True
+    return next((i for i, yes in enumerate(inside) if yes), None)
+
+
+def opening_map(vertices, lines, sides, sectors, things, keep_windows=True):
+    """Cut the starting area at its sole closed manual door, keeping it sealed.
+
+    This deliberately refuses ambiguous maps. Nearby raised decorations stay in
+    the room, but the graph never crosses blocking lines or closed passages.
+    Window recesses may remain; their outer edges become solid sky backdrops,
+    rather than retaining or opening the much larger outdoor area.
+    """
+    start = next((t for t in things if t[3] == 1), None)
+    if start is None:
+        raise ValueError("Level has no player-one start")
+    origin = sector_at(vertices, lines, sides, len(sectors), *start[:2])
+    if origin is None:
+        raise ValueError("Player start is outside the level")
+    neighbours = [[] for _ in sectors]
+    for i, line in enumerate(lines):
+        if line[6] != NONE:
+            a, b = sides[line[5]][5], sides[line[6]][5]
+            if a != b:
+                neighbours[a].append((b, i))
+                neighbours[b].append((a, i))
+    core, queue = {origin}, [origin]
+    for a in queue:
+        for b, i in neighbours[a]:
+            clearance = min(sectors[a][1], sectors[b][1]) - max(sectors[a][0], sectors[b][0])
+            if b not in core and not lines[i][2] & 1 and clearance >= 56:
+                core.add(b)
+                queue.append(b)
+    manual_doors = {1, 26, 27, 28, 31, 32, 33, 34, 117, 118}
+    doors = {i for a in core for b, i in neighbours[a]
+             if b not in core and lines[i][3] in manual_doors
+             and sectors[b][1] - sectors[b][0] < 56}
+    if len(doors) != 1:
+        raise ValueError("Opening-only import requires exactly one closed first door")
+    finish = next(iter(doors))
+    sky = {i for i, s in enumerate(sectors) if name(s[3]) == "F_SKY1"}
+    windows = {b for a in core for b, i in neighbours[a]
+               if b not in core and b not in sky and lines[i][2] & 1
+               and any(c in sky for c, _ in neighbours[b])} if keep_windows else set()
+    keep = core | windows
+    kept_sectors = sorted(keep)
+    sector_ids = {old: new for new, old in enumerate(kept_sectors)}
+    new_lines, new_sides, sealed = [], [], 0
+    for i, line in enumerate(lines):
+        a, b, flags, special, tag, front, back = line
+        fs = sides[front]
+        bs = sides[back] if back != NONE else None
+        front_kept, back_kept = fs[5] in keep, bs is not None and bs[5] in keep
+        if not front_kept and not back_kept:
+            continue
+        # Put the retained side in front, preserving its texture direction.
+        if not front_kept:
+            a, b, fs, bs = b, a, bs, fs
+        if bs is not None and bs[5] not in keep:
+            # The first door stays visually shut and becomes the finish switch.
+            # Other cuts are physical walls; a removed exterior is a sky backdrop.
+            texture = (b"SKY1" if bs[5] in sky else
+                       next((t for t in (fs[4], fs[2], fs[3]) if name(t) != "-"), b"SKY1"))
+            fs = (fs[0], fs[1], b"-", b"-", texture, fs[5])
+            bs = None
+            flags = (flags | 1) & ~4
+            special, tag = (11 if i == finish else 0), 0
+            sealed += 1
+        elif bs is None:
+            flags |= 1
+        front = len(new_sides)
+        new_sides.append((*fs[:5], sector_ids[fs[5]]))
+        back = NONE
+        if bs is not None:
+            back = len(new_sides)
+            new_sides.append((*bs[:5], sector_ids[bs[5]]))
+        new_lines.append((a, b, flags, special, tag, front, back))
+    used_vertices = sorted({v for line in new_lines for v in line[:2]})
+    vertex_ids = {old: new for new, old in enumerate(used_vertices)}
+    new_lines = [(vertex_ids[a], vertex_ids[b], *rest) for a, b, *rest in new_lines]
+    new_things = [t for t in things
+                  if sector_at(vertices, lines, sides, len(sectors), *t[:2]) in keep]
+    report = {"scope": "opening-only", "finish_source_line": finish,
+              "retained_source_sectors": kept_sectors, "window_sectors": len(windows),
+              "sealed_boundaries": sealed}
+    return ([vertices[i] for i in used_vertices], new_lines, new_sides,
+            [sectors[i] for i in kept_sectors], new_things, report)
+
+
+def convert(data, label="E1M1", texture_size=32, sprite_size=None, opening_only=False):
     if texture_size not in (16, 32):
         raise ValueError("Texture size must be 16 or 32")
     sprite_size = texture_size if sprite_size is None else sprite_size
@@ -163,6 +260,14 @@ def convert(data, label="E1M1", texture_size=32, sprite_size=None):
     things = records(m["THINGS"], "<hhHHH")
     if not (1 <= len(vertices) <= 2048 and 1 <= len(lines) <= 2048 and 1 <= len(sectors) <= 256):
         raise ValueError("Level exceeds compact renderer limits")
+    for a, b, _, _, _, front, back in lines:
+        if max(a, b) >= len(vertices) or front >= len(sides) or (back != NONE and back >= len(sides)):
+            raise ValueError("Invalid line references")
+        if sides[front][5] >= len(sectors) or (back != NONE and sides[back][5] >= len(sectors)):
+            raise ValueError("Invalid sector reference")
+    scope = {}
+    if opening_only:
+        vertices, lines, sides, sectors, things, scope = opening_map(vertices, lines, sides, sectors, things)
     tex_names = ["-"]
     def tex(raw):
         label = name(raw)
@@ -173,12 +278,8 @@ def convert(data, label="E1M1", texture_size=32, sprite_size=None):
         return tex_names.index(label)
     walls = bytearray()
     for a, b, flags, special, tag, front, back in lines:
-        if max(a, b) >= len(vertices) or front >= len(sides) or (back != NONE and back >= len(sides)):
-            raise ValueError("Invalid line references")
         fs = sides[front]
         bs = sides[back] if back != NONE else (0, 0, b"-", b"-", b"-", NONE)
-        if fs[5] >= len(sectors) or (bs[5] != NONE and bs[5] >= len(sectors)):
-            raise ValueError("Invalid sector reference")
         ax, ay = vertices[a]
         bx, by = vertices[b]
         length = min(65535, round(math.hypot(bx - ax, by - ay)))
@@ -189,17 +290,9 @@ def convert(data, label="E1M1", texture_size=32, sprite_size=None):
     if start is None:
         raise ValueError("Level has no player-one start")
 
-    # Sector membership via even/odd crossings of its own boundary segments.
-    def sector_at(x, y):
-        inside = [False] * len(sectors)
-        for a, b, _, _, _, front, back in lines:
-            ax, ay = vertices[a]
-            bx, by = vertices[b]
-            if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
-                inside[sides[front][5]] ^= True
-                if back != NONE:
-                    inside[sides[back][5]] ^= True
-        return next((i for i, yes in enumerate(inside) if yes), 0)
+    def membership(x, y):
+        found = sector_at(vertices, lines, sides, len(sectors), x, y)
+        return 0 if found is None else found
 
     sprite_names = ["PISGA0", "PISGB0", "STFST00", "SHTGA0"]
     objects = bytearray()
@@ -210,7 +303,7 @@ def convert(data, label="E1M1", texture_size=32, sprite_size=None):
         if sprite not in sprite_names:
             sprite_names.append(sprite)
         # thing record: x y type sector sprite initial hp
-        objects.extend(struct.pack("<hhHHBB", x, y, kind, sector_at(x, y), sprite_names.index(sprite), ENEMIES.get(kind, 0)))
+        objects.extend(struct.pack("<hhHHBB", x, y, kind, membership(x, y), sprite_names.index(sprite), ENEMIES.get(kind, 0)))
     if len(objects) // 10 > MAX_THINGS:
         raise ValueError("Too many active objects")
 
@@ -246,12 +339,12 @@ def convert(data, label="E1M1", texture_size=32, sprite_size=None):
     sprite_field = 0 if sprite_size == texture_size else sprite_size
     head = struct.pack("<4s7HhhHHH7IHH4x", MAGIC, 1, len(vertices), len(lines), len(sectors),
                        len(objects) // 10, len(tex_names), len(sprite_names),
-                       start[0], start[1], start[2], sector_at(start[0], start[1]), 1, *offsets, texture_size, sprite_field)
+                       start[0], start[1], start[2], membership(start[0], start[1]), 1, *offsets, texture_size, sprite_field)
     assert len(head) == 64 and len(walls) == len(lines) * 32
     result = head + b"".join(sections)
     if len(result) > MAX_BYTES:
         raise ValueError(f"Pack {len(result)} bytes exceeds {MAX_BYTES}-byte limit")
-    return result, {"level": label, "vertices": len(vertices), "walls": len(lines), "sectors": len(sectors),
+    return result, {"level": label, **scope, "vertices": len(vertices), "walls": len(lines), "sectors": len(sectors),
                     "objects": len(objects) // 10, "textures": len(tex_names), "sprites": len(sprite_names),
                     "bytes": len(result), "texture_size": texture_size, "sprite_size": sprite_size,
                     "source_sha256": hashlib.sha256(data).hexdigest(),
@@ -264,8 +357,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--texture-size", type=int, choices=(16, 32), default=32)
     parser.add_argument("--sprite-size", type=int, choices=(16, 32), help="Sprite detail; defaults to texture size")
+    parser.add_argument("--opening-only", action="store_true", help="Keep the starting area; the first closed door becomes the finish")
     args = parser.parse_args()
-    pack, report = convert(args.wad.read_bytes(), texture_size=args.texture_size, sprite_size=args.sprite_size)
+    pack, report = convert(args.wad.read_bytes(), texture_size=args.texture_size, sprite_size=args.sprite_size, opening_only=args.opening_only)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(pack)
     print("Private asset pack; do not commit or redistribute converted game assets.")

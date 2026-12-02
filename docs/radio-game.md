@@ -35,6 +35,29 @@ python3 tools/import_doom.py /path/to/DOOM1.WAD private/e1m1.r95 --texture-size 
 That E1M1 pack is 53,216 bytes. It has the same map and objects; only image
 sampling changes. Existing packs remain readable.
 
+For a much smaller playable opening, stop at the first closed door:
+
+```sh
+python3 tools/import_doom.py /path/to/DOOM1.WAD private/e1m1-opening.r95 --texture-size 16 --opening-only
+```
+
+The original v1.9 shareware opening becomes a 14,972-byte pack, saving 23,652
+bytes against the full 16-pixel map. It keeps the starting rooms, staircase,
+raised decorations and their original pickups. The first progression door keeps
+its original artwork; **MENU/OK** at that door completes the shortened level.
+The door stays solid. Window recesses remain, with solid sky backdrops at their
+outdoor edges; the courtyard and later rooms are removed. No enemies occur in
+this opening on the importer's normal difficulty. Unused vertices, sectors,
+things, textures and dynamic sprites are removed; the four fixed weapon/HUD
+sprite slots remain compatible with the existing player.
+
+This option requires a single closed manual door bordering the starting area
+and refuses maps with no such door or an ambiguous boundary. The default import
+still preserves the full map unchanged. Point your personal profile's
+`game_level` at the opening pack while retaining its other fields. These savings
+are asset bytes; verify the resulting firmware's measured fit with the normal
+build pipeline.
+
 If you already have a personal build profile, **keep its existing fields** and
 add `game_level` to that profile (or a copy). Boot artwork, the Hacker palette,
 callsign seed and repeater database are build inputs; a game-only profile does
@@ -79,7 +102,7 @@ switches, and **BACK** returns to About. Numeric **2/8/4/6** also move/turn.
 After death or the exit switch, **#** restarts. **PTT retains its radio function**
 and leaves the game through the ordinary transmit screen; it is not the fire key.
 
-The compact implementation retains the original linedefs, sector heights,
+The full-map import retains the original linedefs, sector heights,
 stairs, doors, keys, pickups, enemies and exit switch. It uses 32-by-32 imported
 or 16-by-16 textures and sprites and an 80-column view. Deliberate reductions: enemies remain
 at their placed positions and attack periodically when visible; weapons share a
