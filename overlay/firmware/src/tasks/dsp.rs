@@ -424,7 +424,7 @@ pub static FIRST_DATA_MS: AtomicU32 = AtomicU32::new(0);
 /// the capture began, until data is first heard. Out of line: the live path, the backlog and the drain share it.
 #[inline(never)]
 fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: &mut Option<u32>) {
-    slot.push(x, |f| match f {
+    slot.push_split_sstv(x, |f| match f {
         Found::PagerFrame => {
             #[cfg(feature = "bench")]
             PAGER_FRAMES.fetch_add(1, Relaxed);
@@ -444,7 +444,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::Fx25(b) => fx25_found(b),
         Found::Miss(m) => miss_found(m, level),
         Found::Call(_) => {} // DSC: roadmap 6c
-        Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => sstv_found(f),
+        Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => unreachable!("separate SSTV callback"),
         Found::Acars(b) => acars_found(b),
         #[cfg(feature = "hacker")]
         Found::Over(o) => drop(MORSE_RX.try_send(*o)), // a full queue loses it
@@ -454,7 +454,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::HfByte(run, byte) => drop(HF_TEXT.try_send((run, byte))),
         #[cfg(not(feature = "hacker"))]
         Found::HfByte(..) => {}
-    });
+    }, sstv_found);
     let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
     if let Some(s) = since_cap {
         *s += x.len() as u32;

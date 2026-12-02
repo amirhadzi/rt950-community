@@ -222,18 +222,38 @@ impl Decoder {
     /// adds to whatever it preempts.
     #[inline]
     pub fn push(&mut self, block: &[i16], mut found: impl FnMut(Found)) {
+        if let Decoder::Sstv(d) = self {
+            push_sstv(d, block, &mut found);
+        } else {
+            self.push_other(block, &mut found);
+        }
+    }
+
+    /// Feed audio with a separate handler for SSTV's start, lines and end. Its pixel decoder has a larger
+    /// stack frame than the packet decoders: keeping its callback separate prevents unrelated packet queue
+    /// copies from nesting under that frame. Both handlers are synchronous and called only for their events.
+    #[inline]
+    pub fn push_split_sstv(&mut self, block: &[i16], mut found: impl FnMut(Found), mut picture: impl FnMut(Found)) {
+        if let Decoder::Sstv(d) = self {
+            push_sstv(d, block, &mut picture);
+        } else {
+            self.push_other(block, &mut found);
+        }
+    }
+
+    #[inline]
+    fn push_other(&mut self, block: &[i16], found: &mut impl FnMut(Found)) {
         match self {
-            Decoder::Off => {}
-            Decoder::Afsk(d) => push_afsk(d, block, &mut found),
-            Decoder::Dsc(d) => push_dsc(d, block, &mut found),
-            Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, &mut found),
-            Decoder::Sstv(d) => push_sstv(d, block, &mut found),
-            Decoder::Acars(d) => push_acars(d, block, &mut found),
-            Decoder::Morse(d) => push_morse(d, block, &mut found),
+            Decoder::Off | Decoder::Sstv(_) => {}
+            Decoder::Afsk(d) => push_afsk(d, block, found),
+            Decoder::Dsc(d) => push_dsc(d, block, found),
+            Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, found),
+            Decoder::Acars(d) => push_acars(d, block, found),
+            Decoder::Morse(d) => push_morse(d, block, found),
             #[cfg(feature = "hf-digital")]
-            Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, &mut found),
+            Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, found),
             #[cfg(feature = "hf-digital")]
-            Decoder::Psk31(d, run) => push_psk31(d, *run, block, &mut found),
+            Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
         }
     }
 
@@ -540,6 +560,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_sstv_preserves_every_event_and_pixel() {
+        use std::vec::Vec;
+        #[derive(Debug, PartialEq)]
+        enum PictureEvent {
+            Start(u8),
+            Line(u16, [u16; usstv::mode::WIDTH]),
+            End(bool),
+        }
+        fn take(event: Found<'_>, out: &mut Vec<PictureEvent>) {
+            out.push(match event {
+                Found::SstvStart(vis) => PictureEvent::Start(vis),
+                Found::SstvLine(y, pixels) => PictureEvent::Line(y, *pixels),
+                Found::SstvEnd(whole) => PictureEvent::End(whole),
+                _ => panic!("non-picture event from SSTV"),
+            });
+        }
+        struct Card;
+        impl usstv::Picture for Card {
+            fn rgb(&mut self, x: usize, y: usize) -> (u8, u8, u8) {
+                ((x * 255 / usstv::mode::WIDTH) as u8, y as u8, 128)
+            }
+        }
+        let mode = &usstv::mode::ROBOT36;
+        let mut encoder = usstv::Encoder::new(mode, RATE_HZ, 8000);
+        let mut card = Card;
+        let mut audio = std::vec![0; RATE_HZ as usize / 2];
+        while let Some(sample) = encoder.next(&mut card) { audio.push(sample); }
+        audio.extend([0; RATE_HZ as usize / 2]);
+        let (mut ordinary, mut split) = (Decoder::sstv(), Decoder::sstv());
+        let (mut expected, mut actual) = (Vec::new(), Vec::new());
+        for block in audio.chunks(192) {
+            ordinary.push(block, |event| take(event, &mut expected));
+            split.push_split_sstv(block, |_| panic!("SSTV reached packet handler"), |event| take(event, &mut actual));
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(actual.first(), Some(&PictureEvent::Start(mode.vis)));
+        assert_eq!(actual.last(), Some(&PictureEvent::End(true)));
+        assert_eq!(actual.iter().filter(|e| matches!(e, PictureEvent::Line(..))).count(), mode.lines as usize);
+    }
+
+    #[test]
     fn flex_standalone_input_matches_packed_raw_audio_sample_for_sample() {
         use crate::{audio::Decim, rawaudio::{unpack2, Packer, BLOCK, MODE_16K}};
         use std::vec::Vec;
@@ -593,7 +654,8 @@ mod tests {
         for chunk in tail.chunks(192) { slot.push(chunk, reject); }
         let mut pages = std::vec::Vec::new();
         for chunk in pcm.chunks(192) {
-            slot.push(chunk, |f| { if let Found::Page(page) = f { pages.push(page); } });
+            slot.push_split_sstv(chunk, |f| { if let Found::Page(page) = f { pages.push(page); } },
+                |_| panic!("pager reached picture handler"));
         }
         assert_eq!(pages.len(), 1);
         assert_eq!((pages[0].capcode, pages[0].text()), (12345, &b"ROUTE TEST"[..]));
