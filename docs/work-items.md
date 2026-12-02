@@ -40,3 +40,39 @@ private. This work item does not install the resulting image on the handset.
 
 Implemented and verified: [opening-area build results](opening-game-verification.md).
 The personal build now has 25 KiB free application flash, up from 2 KiB.
+
+## Reception quality in user builds — Codex reception agent
+
+Related: Reception integrity and companion diagnostics. Add a passive handset
+view of existing audio health and narrowly exposed pager counters without
+enabling the full bench feature. Distinguish global ADC rail counts, lost audio,
+header/sync detections, queued pages and queue drops; lifetime totals must not
+imply current-channel validation. Acceptance: meaningful scope/inactive-state
+tests, UI clipping and navigation checks, no receive or transmit configuration
+changes from the view, normal user-image flash and nested-stack audits.
+
+## Survey channel waterfall — Codex survey agent
+
+Related: Observation records and survey. Add bounded channel-by-pass history
+from accepted RF readings, preserving missing-data cells and partial passes.
+Keep measured acquisition time separate from UI time and retain the original
+statistics view. Acceptance: stale/wrong-frequency/gap/wrap cases, bounded state,
+selection and view changes while sampling, start/stop/restoration and transmit
+refusal, rendered UI and integrated resource checks. The display remains a
+sequential survey, not simultaneous multichannel reception.
+
+## Lossless repeater-table packing — Codex assets agent
+
+Related: Release preparation. Dictionary-code repeated record fields to recover
+MCU flash while retaining every operator record and exact field value. Keep raw
+format support where packing is unsuitable. Acceptance: synthetic round trips
+and malformed-input checks, unchanged nearest-repeater selection, independent
+verification of the packaged personal table, and measured net flash/stack use.
+
+## Integrated signals release — Codex root
+
+Integrate the three work items above with the opening-area game and all existing
+personalisation. Run the required host, simulator and packaging checks, inspect
+the new views, report measured flash/RAM/stack margins, and prepare a public
+source archive containing only original code and synthetic test data. Hardware
+installation and live reception claims remain separate from these checks.
