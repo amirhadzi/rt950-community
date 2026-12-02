@@ -42,6 +42,9 @@ is tracked in the [release work item](docs/work-items.md#final-release-matrix-an
 Earlier [three-profile](docs/verification.md) and
 [quality/waterfall](docs/signals-verification.md) results remain historical.
 
+For physical installation, follow [unsigned flashing and recovery prerequisites](docs/install-recovery.md),
+including the same-handset backup, image checksum and backup-aware dry run.
+
 ## Personalize a radio
 
 An operator can set their callsign on the handset at **MENU 0 8 6 1**. For a personal build, copy [the example profile](profiles/example.json) into your own `private/` directory or outside this repository. An optional profile callsign seeds a blank configuration. Existing radio settings take precedence.

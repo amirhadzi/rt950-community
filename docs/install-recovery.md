@@ -40,6 +40,9 @@ the refusal.
 Run from the community repository on Ubuntu, or Ubuntu under WSL. The prepared
 checkout supplies the pinned upstream flasher; it is not at this repository's
 top-level `tools/flash.py`. These steps do not contact a radio.
+For a downloaded candidate bundle, first extract its source ZIP and run these
+commands from that source directory. Set `rt950_image` to the chosen `.ffw` in
+the bundle; the example below instead uses the local build output location.
 
 ```sh
 rt950_root="$PWD"

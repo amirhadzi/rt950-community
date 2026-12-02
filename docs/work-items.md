@@ -169,6 +169,11 @@ neutral `tx-bench`, neutral `rx-game` and the private normal `tx-game` completed
 their local pipeline. The neutral artifacts match
 [successful CI run 46992597397](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397).
 The repository remains private and [PR #4](https://github.com/amirhadzi/rt950-community/pull/4)
-is a draft. Source/privacy review, issue reconciliation and reviewed publication
-remain separate steps; no public release or visibility change is claimed here.
+is a draft. The source/history privacy review excludes operator inputs and field
+traffic. The candidate bundle pairs only the two verified neutral images with
+source, checksums and required notices; private firmware and stale local audit
+files are excluded. [Installation and recovery prerequisites](install-recovery.md)
+now cover the backup-aware dry run and complete package installation.
+Issue reconciliation and reviewed publication remain separate steps; no public
+release or visibility change is claimed here.
 Only the two verified neutral variants are current public-artifact candidates.
