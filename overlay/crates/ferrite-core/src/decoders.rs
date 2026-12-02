@@ -313,7 +313,7 @@ fn set_flex(slot: &mut Decoder) {
         seen: FlexReports { id: 0, remaining: 0, slots: [0; 3] },
     }, crate::pagerrx::Coupling::normal());
     if let Decoder::Flex(d, _) = slot {
-        d.calibrated.arm(pager_flex_calibration::NORMAL);
+        d.calibrated.arm(&pager_flex_calibration::NORMAL);
     }
 }
 

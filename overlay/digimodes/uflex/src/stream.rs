@@ -6,11 +6,12 @@
 
 use crate::{code, decode, WORDS};
 
-const PILOT: [u8; 15] = [0x78, 0xf3, 0x59, 0x39, 0x55, 0x55, 0x87, 0x0c, 0xa6, 0xc6, 0xae, 0xd8, 0x45, 0x12, 0x7b];
+static PILOT: [u8; 15] = [0x78, 0xf3, 0x59, 0x39, 0x55, 0x55, 0x87, 0x0c, 0xa6, 0xc6, 0xae, 0xd8, 0x45, 0x12, 0x7b];
 const HISTORY: usize = 2048;
 const BAD: u32 = u32::MAX;
 
 /// Input characteristics determined independently of the frames being decoded.
+#[derive(Clone, Copy)]
 pub struct Calibration {
     /// Oldest sample first. The input is signed 16-bit PCM sampled at 16 kHz.
     pub taps_q7: [i8; 33],
@@ -150,10 +151,10 @@ impl Receiver {
     /// Arm in place, clearing any old samples. Keep the small coefficient copy separate
     /// from slot construction: a 3 kB initialized struct otherwise lands in mapped flash.
     #[inline(never)]
-    pub fn arm(&mut self, cal: Calibration) -> bool {
+    pub fn arm(&mut self, cal: &Calibration) -> bool {
         if !cal.valid() { return false; }
         self.reset();
-        self.cal = cal;
+        self.cal = *cal;
         true
     }
 
