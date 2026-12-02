@@ -100,6 +100,8 @@ def verify_build(args):
                 if command[:2] == ("cargo", "test") and (not results or not all(results)):
                     raise RuntimeError(f"No passing tests in one or more selected suites: {command}")
             run("cargo", "test", "--locked", "-p", "upocsag", "-p", "uflex", "--test", "codec")
+            run("cargo", "test", "--locked", "--release", "-p", "usstv", "--lib", "initialization_tests")
+            run("cargo", "test", "--locked", "--release", "-p", "usstv", "--test", "roundtrip")
             run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_survey.py")
             run(sys.executable, str(ROOT / "tools" / "test_build_identity.py"))
             if args.game:
@@ -107,7 +109,7 @@ def verify_build(args):
                 run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", "doom::")
             for selector in ("pagerrx::", "decoders::tests::flex_", "psk31::", "rtty::", "survey::"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
-            for selector in ("screens::cov::hf::", "pager", "tests::signals"):
+            for selector in ("screens::cov::hf::", "pager", "tests::signals", "tests::ram_is_small"):
                 run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", test_features, "--lib", selector)
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "survey")
             run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital", "--test", "decoder_blocks", "vhf_")

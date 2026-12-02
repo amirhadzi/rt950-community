@@ -15,8 +15,8 @@ this project's source licence.
 ## Build from your own WAD
 
 ```sh
+mkdir -p private
 python3 tools/import_doom.py /path/to/DOOM1.WAD private/e1m1.r95
-python3 tools/prepare.py --upstream /path/to/ferrite
 ```
 
 If the combined firmware's measured flash budget requires smaller assets, add
@@ -25,17 +25,31 @@ the geometry and placed objects. The original v1.9 shareware E1M1 converts to
 95,456 bytes at 32 or 38,624 bytes at 16. These are asset sizes, not total firmware
 sizes. The normal build's flash and stack audits still decide whether it fits.
 
-In the generated source directory, use an absolute path for the pack:
+Save this profile as `private/e1m1.local.json`:
 
-```sh
-RT950_DOOM_LEVEL=/absolute/path/private/e1m1.r95 FERRITE_FEATURES=hacker,radio-game bash tools/mkbtf.sh tx-bench
+```json
+{"name": "e1m1", "game_level": "e1m1.r95"}
 ```
 
-The optional feature can also be enabled for the simulator with
-`cargo simw --features radio-game`. `RT950_DOOM_LEVEL` is a build input; leave it
-unset to use the original test level. The normal firmware without `radio-game`
-has no game state or assets. The game never repartitions flash or writes saved
-games. Install only after the ordinary flash, fast-code and stack checks pass.
+Build from the community checkout:
+
+```sh
+python3 tools/build.py --kind rx --game --profile private/e1m1.local.json
+```
+
+The profile selects a private asset and a separate output at
+`out/e1m1/rx-game/`. Use `--kind tx` for the normal transmit build. The build
+tests the game and receiver, checks fast flash and nested stack usage, verifies
+the exact asset in the packaged image, and runs a flash dry run. Game features
+and asset contents contribute to the unofficial build identity. Omit `--profile`
+to build the original test room without any WAD.
+
+For simulator development, `RT950_DOOM_LEVEL=/absolute/path/private/e1m1.r95
+cargo simw --features hacker,radio-game` runs from the prepared source directory.
+Leave that variable unset for the original test level. Release builds use the
+profile tool above, which clears ambient personal asset settings. The normal
+firmware without `radio-game` has no game state or assets. The game never
+repartitions flash or writes saved games.
 
 ## Play
 
@@ -47,7 +61,7 @@ and leaves the game through the ordinary transmit screen; it is not the fire key
 
 The compact implementation retains the original linedefs, sector heights,
 stairs, doors, keys, pickups, enemies and exit switch. It uses 32-by-32 imported
-textures and sprites and an 80-column view. Deliberate reductions: enemies remain
+or 16-by-16 textures and sprites and an 80-column view. Deliberate reductions: enemies remain
 at their placed positions and attack periodically when visible; weapons share a
 small simplified ammo model; doors stay open; barrels are decoration; there is no
 music, sound, save game, multiplayer, demo compatibility or later-level support.

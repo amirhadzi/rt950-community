@@ -10,6 +10,16 @@ permissions:
 jobs:
   neutral-firmware:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: reception-bench
+            args: --kind tx-bench
+            variant: tx-bench
+          - name: original-game-fixture
+            args: --kind rx --game
+            variant: rx-game
     steps:
       - uses: actions/checkout@v4
       - name: Install ARM inspection and simulator dependencies
@@ -17,8 +27,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y binutils-arm-none-eabi pkg-config libx11-dev libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev
       - name: Verify neutral firmware and run flash dry run
-        run: python3 tools/build.py
+        run: python3 tools/build.py ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         with:
-          name: neutral-verification
-          path: out/community/tx-bench/verification.log
+          name: ${{ matrix.name }}-verification
+          path: out/community/${{ matrix.variant }}/verification.log
