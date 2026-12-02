@@ -17,8 +17,10 @@ provide diagnostics and display history; they do not establish improved live
 pager decoding.
 
 The integrated build passed its selected host/simulator suites, ARM resource
-audits and flash dry run. It has not been installed; see the
-[current verification record](signals-verification.md).
+audits and flash dry run. It is now installed, with settings and Hacker theme
+retained. See the [build verification](signals-verification.md) and subsequent
+[handset acceptance](signals-handset-verification.md). The latter still records
+ADC rail events and leaves independent pager accuracy open.
 
 The game uses an original engine with privately imported map/art assets. The public source and CI fixture contain original test artwork only. Surveys remain sequential receiver measurements, with explicit acquisition times and gaps; they do not provide wideband I/Q capture. These implementation and build checks do not extend the historical live reception claims below.
 

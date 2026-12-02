@@ -79,5 +79,6 @@ installation and live reception claims remain separate from these checks.
 
 Implemented and build-verified: [integrated signals results](signals-verification.md).
 The new image has 29 KiB free application flash, retains the personal assets,
-and passes the unchanged hardware resource limits. Physical installation and
-the explicitly listed handset measurements remain open.
+and passes the unchanged hardware resource limits. Installation and bounded
+[handset acceptance](signals-handset-verification.md) are now recorded; the
+remaining display and reception evidence is listed there explicitly.

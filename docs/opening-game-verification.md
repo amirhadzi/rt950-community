@@ -8,8 +8,9 @@ This opening contains no enemies on the selected difficulty.
 
 The private personal-profile build is `7d2278fe4b9c4bee`, with firmware SHA-256
 `01a27ac05130b7b21343a2050fdd80a559dbb7b556a6aa17b422c5774def78c1`.
-It was built and verified, **not installed on the handset**. The installed image
-remains the full-level build described in [handset verification](handset-verification.md).
+It was built and verified, **not installed on the handset**. The opening asset
+was subsequently installed as part of the newer signals build; see
+[signals handset acceptance](signals-handset-verification.md).
 No serial port or reference receiver was used for this change.
 
 ## Measured space recovery

@@ -1,7 +1,10 @@
 # Handset verification — 2 December 2026
 
+This records the earlier full-map image. The subsequent opening-area/signals
+installation is recorded in [signals handset acceptance](signals-handset-verification.md).
+
 The operator authorised installation and receive-only acceptance checks. The
-final installed image is the personal `station-e1m1/tx-game` profile, build
+final image for this earlier acceptance was the personal `station-e1m1/tx-game` profile, build
 `47390d50e74ca3c4`. Firmware SHA-256:
 `3bce33b7c40ef7e004f159f4ba9e392b0da6e5ffacf0517785004a64e1c90cf3`.
 

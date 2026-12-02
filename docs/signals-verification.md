@@ -7,9 +7,10 @@ Hacker palette, callsign input and all 704 repeater records.
 
 Build `4973a9f4df76e77b` has firmware SHA-256
 `c37720d2e33501184c7fbe27c8b6d3108ac8384723df97e9b60bb3dcd7819cfc`.
-It was built, packaged and dry-run verified, **not installed on the handset**.
-No serial port or reference receiver was used. The installed full-level image
-remains the one in [handset verification](handset-verification.md).
+It was built, packaged and dry-run verified without hardware access, then
+installed under the operator's explicit instruction. The subsequent
+[handset acceptance record](signals-handset-verification.md) covers installation,
+personalisation, reception, waterfall and opening-game checks and their limits.
 
 ## Measured resources
 
@@ -82,8 +83,11 @@ previous project build; the hardware fit and stack checks pass unchanged.
 
 ## Remaining hardware checks
 
-Physical display timing, additional counter overhead during reception, battery
-use and actual pager decode performance have not been measured on this image.
+Physical display timing, isolated counter overhead, battery use and independently
+matched pager decode performance remain unmeasured on this image. The subsequent
+[handset checks](signals-handset-verification.md) establish bounded audio transport,
+survey acquisition/restoration and passive counter behavior, with persistent
+ADC rail events still requiring investigation.
 Sync/header detections and queued candidates remain distinct from independently
 verified messages. The existing reception limitations remain open.
 
