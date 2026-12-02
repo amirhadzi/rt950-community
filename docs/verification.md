@@ -4,6 +4,9 @@ All three profiles below completed their host/simulator checks, ARM build,
 fast-flash audit, nested interrupt stack audit, update packaging and flash dry run.
 No physical handset was opened or flashed for these checks.
 
+Subsequent authorised installation, the corrected personal E1M1 profile and
+physical acceptance results are recorded in [handset verification](handset-verification.md).
+
 Implementation commit: `206cfcb19e990b348d198ac88ce104551bcb2379`.
 Generated source tree: `6fb060e54d2aedd9c41e2bbe1e5d112686601712`.
 Upstream: `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`.
