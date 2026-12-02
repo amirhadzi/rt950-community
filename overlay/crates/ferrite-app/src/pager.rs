@@ -38,10 +38,10 @@ pub fn page_empty(p: &Page) -> bool {
     !p.text().iter().any(|c| c.is_ascii_alphanumeric())
 }
 
-/// Include the protocol so independent networks can use the same capcode, function and text.
-fn page_hash(p: &Page) -> u32 {
+/// Include the tuned frequency and protocol: independent networks can use identical pages.
+fn page_hash(p: &Page, freq: ferrite_core::freq::Freq10) -> u32 {
     let mut h = 0x811c_9dc5u32;
-    for &b in p.capcode.to_le_bytes().iter().chain(&[p.function, (p.baud == ferrite_core::pagerrx::FLEX) as u8]).chain(p.text()) {
+    for &b in freq.to_le_bytes().iter().chain(p.capcode.to_le_bytes().iter()).chain(&[p.function, (p.baud == ferrite_core::pagerrx::FLEX) as u8]).chain(p.text()) {
         h = (h ^ b as u32).wrapping_mul(0x0100_0193);
     }
     h | 1
@@ -106,7 +106,7 @@ impl App {
     /// DEC-4.3: whether this page is one shown in the last [`REPEAT_S`] (the same capcode, function and text);
     /// if not, it is noted in place of the oldest.
     fn page_repeat(&mut self, p: &Page) -> bool {
-        let (h, now) = (page_hash(p), (self.now / 1000) as u16);
+        let (h, now) = (page_hash(p, self.set.pocsag_freq), (self.now / 1000) as u16);
         let (hs, ts) = &mut self.page_seen;
         if hs.iter().zip(ts.iter()).any(|(&x, &t)| x == h && now.wrapping_sub(t) <= REPEAT_S) {
             return true;
@@ -198,6 +198,24 @@ mod tests {
         app.set_pager(false);
         assert!(app.pager_received(freq, &p, &live).is_none());
         assert!(app.aprs_on());
+    }
+
+    #[test]
+    fn identical_pages_on_different_frequencies_are_independent() {
+        let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        let live = LiveAll::default();
+        app.set_pager(true);
+        let first = app.set.pocsag_freq;
+        let second = first + 1_250;
+        let p = page(12345, b"TEST 42");
+        assert_eq!(app.pager_received(first, &p, &live).unwrap().freq, first);
+        assert!(app.pager_received(first, &p, &live).is_none(), "repeat on first channel");
+        app.set.pocsag_freq = second;
+        assert!(app.pager_received(first, &p, &live).is_none(), "stale result after retune");
+        assert_eq!(app.pager_received(second, &p, &live).unwrap().freq, second);
+        assert!(app.pager_received(second, &p, &live).is_none(), "repeat on second channel");
+        app.set.pocsag_freq = first;
+        assert!(app.pager_received(first, &p, &live).is_none(), "returning does not forget the first channel");
     }
 
     #[test]

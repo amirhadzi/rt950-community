@@ -37,6 +37,45 @@ pub const FLEX: u16 = 1600;
 mod coupling;
 pub use coupling::Coupling;
 
+/// Whether a captured half belongs to one uninterrupted pager receive session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioBlock {
+    /// No matching receiver owns the audio path.
+    Wait,
+    /// The first half after starting, changing source, or losing a DMA half is unsafe.
+    Restart,
+    Feed,
+}
+
+/// Keep discontinuous samples out of the modem, including a leave-and-return to the same
+/// frequency between DMA interrupts. `late` is the capture's monotonic overrun counter.
+pub fn audio_block(previous: &mut Option<(u32, u32)>, routed: bool, generation: u32, late: u32) -> AudioBlock {
+    if !routed {
+        *previous = None;
+        AudioBlock::Wait
+    } else if previous.replace((generation, late)) == Some((generation, late)) {
+        AudioBlock::Feed
+    } else {
+        AudioBlock::Restart
+    }
+}
+
+/// Receive diagnostics since boot. Counts, never payloads; absent from ordinary user builds.
+#[cfg(feature = "bench")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Health {
+    /// Halves actually handed to the pager modem.
+    pub blocks: u32,
+    /// Halves skipped because the matching audio route was absent or changed.
+    pub skipped: u32,
+    /// Restarts before accepting a fresh uninterrupted stream.
+    pub restarts: u32,
+    /// All ADC overruns since boot, including other audio modes.
+    pub adc_late: u32,
+    /// In-progress hardware FIFO frames discarded on interruption.
+    pub fifo_interrupts: u32,
+}
+
 /// One batch's words in, codewords to the decoder, pages out.
 pub struct PagerRx {
     dec: Decoder<80>,
@@ -68,6 +107,15 @@ impl PagerRx {
 
     pub fn baud(&self) -> u16 {
         self.dec.baud
+    }
+
+    /// Reception stopped before its natural end. Preserve only pages already terminated
+    /// by an address or idle word; never finalize the unfinished message as received text.
+    /// Ignore orphan words until the next hardware sync establishes a fresh transmission.
+    pub fn interrupt(&mut self, mut found: impl FnMut(Page)) {
+        self.flush_first(None, &mut found);
+        self.dec.discard();
+        (self.half, self.sync_left, self.over, self.neg) = (None, 0, true, None);
     }
 
     /// A fresh hardware lock starts a transmission. Deliver any complete pages in the previous
@@ -167,6 +215,23 @@ mod tests {
     use super::*;
     use std::vec::Vec;
 
+    #[test]
+    fn audio_continuity_restarts_after_route_changes_and_capture_loss() {
+        use AudioBlock::*;
+        let mut previous = None;
+        assert_eq!(audio_block(&mut previous, false, 0, 0), Wait);
+        assert_eq!(audio_block(&mut previous, true, 1, 0), Restart);
+        assert_eq!(audio_block(&mut previous, true, 1, 0), Feed);
+        assert_eq!(audio_block(&mut previous, true, 1, 2), Restart, "two lost halves");
+        assert_eq!(audio_block(&mut previous, true, 1, 2), Feed);
+        assert_eq!(audio_block(&mut previous, true, 3, 2), Restart, "left and returned between halves");
+        assert_eq!(audio_block(&mut previous, false, 4, 2), Wait);
+        assert_eq!(audio_block(&mut previous, true, 4, 2), Restart);
+        assert_eq!(audio_block(&mut previous, true, u32::MAX, u32::MAX), Restart);
+        assert_eq!(audio_block(&mut previous, true, 0, 0), Restart, "counter rollover");
+        assert_eq!(audio_block(&mut previous, true, 0, 0), Feed);
+    }
+
     /// The words a modem would hand over for `codewords` (after the preamble), batch by batch at each sync; `inv`
     /// flips every bit, as a sender of the other polarity.
     fn run(codewords: &[u32], inv: bool, baud: u16) -> Vec<Page> {
@@ -200,6 +265,47 @@ mod tests {
     fn fifo_word(rx: &mut PagerRx, cw: u32, pages: &mut Vec<Page>) {
         rx.word(((cw >> 16) as u16).swap_bytes(), |p| pages.push(p));
         rx.word((cw as u16).swap_bytes(), |p| pages.push(p));
+    }
+
+    #[test]
+    fn interrupted_fifo_frame_never_delivers_its_truncated_message() {
+        use upocsag::encode::Content;
+        let old = page(800, 0, Content::Numeric(b"12345678901234567890"));
+        let complete = page(800, 0, Content::Numeric(b"54321"));
+        for baud in BAUDS {
+            for neg in [false, true] {
+                for first_batch in [false, true] {
+                    let wire = |cw: u32| if neg { !cw } else { cw };
+                    let mut rx = PagerRx::new(baud);
+                    let mut got = Vec::new();
+                    rx.sync(|p| got.push(p));
+                    if !first_batch {
+                        for cw in [upocsag::IDLE; 16] {
+                            fifo_word(&mut rx, wire(cw), &mut got);
+                        }
+                        fifo_word(&mut rx, wire(upocsag::SYNC), &mut got);
+                    }
+                    // The idle terminates one complete page. The later message is cut short
+                    // after its first data word by a retune, key-up, or exclusive tool.
+                    for cw in [complete[1], complete[2], upocsag::IDLE, old[1], old[2]] {
+                        fifo_word(&mut rx, wire(cw), &mut got);
+                    }
+                    rx.interrupt(|p| got.push(p));
+                    assert_eq!(got.len(), 1, "baud {baud}, inverted {neg}, first {first_batch}");
+                    assert_eq!(got[0].text(), b"54321");
+                    fifo_word(&mut rx, wire(old[3]), &mut got);
+                    rx.end(|p| got.push(p));
+                    assert_eq!(got.len(), 1, "orphan words cannot revive the interrupted page");
+                    rx.sync(|p| got.push(p));
+                    for &cw in &complete[1..] {
+                        fifo_word(&mut rx, wire(cw), &mut got);
+                    }
+                    rx.end(|p| got.push(p));
+                    assert_eq!(got.len(), 2, "a new hardware lock receives again");
+                    assert_eq!(got[1].text(), b"54321");
+                }
+            }
+        }
     }
 
     #[test]

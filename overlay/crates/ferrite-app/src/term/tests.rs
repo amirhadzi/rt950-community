@@ -1410,7 +1410,8 @@ fn regs(r: DebugReq) -> DebugAns {
         DebugReq::Fsk(a) => DebugAns::Fsk(fsk_answer(a)),
         #[cfg(feature = "bench")]
         DebugReq::PagerStats => DebugAns::PagerStats { chip: Some(0), freq: 15_302_500, baud: 1200, armed: true, syncs: 2, words: 32, queued: 1, dropped: 0,
-            adc_frames: 3, adc_pages: 1, adc_drops: 0, replay: "passed" },
+            adc_frames: 3, adc_pages: 1, adc_drops: 0,
+            health: ferrite_core::pagerrx::Health { blocks: 100, skipped: 4, restarts: 2, adc_late: 3, fifo_interrupts: 1 }, replay: "passed" },
         #[cfg(feature = "bench")]
         DebugReq::PagerAudioTest => DebugAns::PagerAudioTest,
         #[cfg(feature = "bench")]
@@ -1652,10 +1653,12 @@ fn pager_bench_commands() {
         assert_eq!(r.term.debug_req(), None);
     }
     r.cmd("fsk pager stats");
-    assert_eq!(r.serve(6, regs), vec![DebugReq::PagerStats]);
+    assert_eq!(r.serve(8, regs), vec![DebugReq::PagerStats]);
     assert!(r.raw().contains("153.02500 MHz, 1200 baud, chip 0, armed"));
     assert!(r.raw().contains("RF since boot: syncs 2, FIFO words 32, pages queued 1, queue drops 0"));
     assert!(r.raw().contains("Live audio: FLEX headers 3, pages queued 1, queue drops 0"));
+    assert!(r.raw().contains("Audio health: blocks 100, skipped 4, restarts 2"));
+    assert!(r.raw().contains("Capture overruns (all modes) 3, FIFO interruptions 1"));
     assert!(r.raw().contains("Synthetic audio test: passed"));
 
     r.send(b"\r");

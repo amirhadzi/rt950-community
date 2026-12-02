@@ -11,6 +11,7 @@ struct PagerCounts {
     words: u32,
     queued: u32,
     dropped: u32,
+    interrupted: u32,
 }
 
 /// The pager receiver: the speed asked (0: off), the chip and what it is tuned to (a change ends the frame), the frame
@@ -37,7 +38,7 @@ impl PagerState {
         PagerState {
             baud: 0, chip: None, at: None, left: 0, last: 0, at_sync: 0, read: 0, rx: PagerRx::new(1200),
             #[cfg(feature = "bench")]
-            counts: PagerCounts { syncs: 0, words: 0, queued: 0, dropped: 0 },
+            counts: PagerCounts { syncs: 0, words: 0, queued: 0, dropped: 0, interrupted: 0 },
         }
     }
 
@@ -74,8 +75,9 @@ impl Radio {
             && chip.is_some_and(|n| self.own.owner(n) == Use::Pager && self.own.ready(n));
         let counts = &self.pager.counts;
         let armed = if baud == ferrite_core::pagerrx::FLEX { crate::tasks::dsp::pager_audio_source(baud).is_some() } else { armed };
-        let (adc_frames, adc_pages, adc_drops, replay) = crate::tasks::dsp::pager_diagnostics();
-        DebugAns::PagerStats { chip, freq, baud, armed, syncs: counts.syncs, words: counts.words, queued: counts.queued, dropped: counts.dropped, adc_frames, adc_pages, adc_drops, replay }
+        let (adc_frames, adc_pages, adc_drops, mut health, replay) = crate::tasks::dsp::pager_diagnostics();
+        health.fifo_interrupts = counts.interrupted;
+        DebugAns::PagerStats { chip, freq, baud, armed, syncs: counts.syncs, words: counts.words, queued: counts.queued, dropped: counts.dropped, adc_frames, adc_pages, adc_drops, health, replay }
     }
 
     /// A bench request to exercise the production FIFO decoder and the normal page delivery path.
@@ -103,12 +105,12 @@ impl Radio {
         let chip = if ferrite_core::pagerrx::BAUDS.contains(&baud) { (0..2u8).find(|&n| tuned[n as usize].is_some_and(|(s, f)| c & 1 << s != 0 && f != 0)) } else { None };
         let at = chip.and_then(|n| tuned[n as usize]);
         if chip != self.pager.chip || at != self.pager.at || baud != self.pager.rx.baud() && chip.is_some() {
-            // the frame in progress ends; at a new speed the modem is set up again (a new chip or frequency is
+            // The frame in progress is interrupted; at a new speed the modem is set up again (a new chip or frequency is
             // set up again anyway: the claim, or the retune)
             if let Some(n) = chip {
                 self.own.again(n, Use::Pager);
             }
-            self.pager_end();
+            self.pager_interrupt();
             (self.pager.chip, self.pager.at, self.pager.left) = (chip, at, 0);
             self.pager.rx = PagerRx::new(baud.max(1200));
         }
@@ -117,7 +119,7 @@ impl Radio {
         let Some(n) = chip else { return };
         match acts[n as usize] {
             Act::SetUp(_) => {
-                self.pager.left = 0;
+                self.pager_interrupt();
                 return radio_chip::pager_arm(&mut self.chip(n), baud);
             }
             Act::Keep => {}
@@ -167,7 +169,7 @@ impl Radio {
     /// the pager sets it up again next tick (without this it stayed deaf until slot C retuned).
     #[cfg(feature = "bench")]
     pub(super) fn pager_after_fsk(&mut self) {
-        self.pager.left = 0;
+        self.pager_interrupt();
         if let Some(n) = self.pager.chip {
             self.own.again(n, Use::Pager);
         }
@@ -189,8 +191,19 @@ impl Radio {
         if self.pager.chip.take().is_none() {
             return;
         }
-        self.pager_end();
+        self.pager_interrupt();
         (self.pager.at, self.pager.left) = (None, 0);
+    }
+
+    /// A retune, ownership change or exclusive mode is not the end of a transmitted page.
+    fn pager_interrupt(&mut self) {
+        #[cfg(feature = "bench")]
+        if self.pager.left != 0 {
+            self.pager.counts.interrupted = self.pager.counts.interrupted.saturating_add(1);
+        }
+        let (rx, send) = self.pager.output();
+        rx.interrupt(send);
+        self.pager.left = 0;
     }
 
     /// The transmission ended: the page in progress to the UI task.

@@ -820,7 +820,7 @@ pub enum DebugAns {
     Fsk(crate::fskbench::Report),
     #[cfg(feature = "bench")]
     PagerStats { chip: Option<u8>, freq: Freq10, baud: u16, armed: bool, syncs: u32, words: u32, queued: u32, dropped: u32,
-        adc_frames: u32, adc_pages: u32, adc_drops: u32, replay: &'static str },
+        adc_frames: u32, adc_pages: u32, adc_drops: u32, health: crate::pagerrx::Health, replay: &'static str },
     #[cfg(feature = "bench")]
     PagerSelftest,
     #[cfg(feature = "bench")]

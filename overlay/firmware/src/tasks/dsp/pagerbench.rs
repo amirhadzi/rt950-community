@@ -19,7 +19,7 @@ pub(crate) fn request_pager_replay(freq: Freq10, baud: u16) -> Result<(), &'stat
     })
 }
 
-pub(crate) fn pager_diagnostics() -> (u32, u32, u32, &'static str) {
+pub(crate) fn pager_diagnostics() -> (u32, u32, u32, ferrite_core::pagerrx::Health, &'static str) {
     // The Radio interrupt task reads both the slice table and its backing bytes.
     macro_rules! label {
         ($bytes:literal) => {{
@@ -41,7 +41,11 @@ pub(crate) fn pager_diagnostics() -> (u32, u32, u32, &'static str) {
         label!(b"failed, Pages queue full"),
     ];
     let replay = LABELS[STATUS.lock(Cell::get) as usize];
-    (PAGER_FRAMES.load(Relaxed), PAGER_PAGES.load(Relaxed), PAGER_DROPS.load(Relaxed), replay)
+    let health = ferrite_core::pagerrx::Health {
+        blocks: PAGER_BLOCKS.load(Relaxed), skipped: PAGER_SKIPPED.load(Relaxed),
+        restarts: PAGER_RESTARTS.load(Relaxed), adc_late: audio::ADC_LATE.load(Relaxed), fifo_interrupts: 0,
+    };
+    (PAGER_FRAMES.load(Relaxed), PAGER_PAGES.load(Relaxed), PAGER_DROPS.load(Relaxed), health, replay)
 }
 
 pub(super) fn interrupt() { STATUS.lock(|s| s.set(Status::Interrupted)); }

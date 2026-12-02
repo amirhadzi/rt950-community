@@ -115,6 +115,12 @@ pub static PAGER_FRAMES: AtomicU32 = AtomicU32::new(0);
 pub static PAGER_PAGES: AtomicU32 = AtomicU32::new(0);
 #[cfg(feature = "bench")]
 pub static PAGER_DROPS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "bench")]
+static PAGER_BLOCKS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "bench")]
+static PAGER_SKIPPED: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "bench")]
+static PAGER_RESTARTS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PagerRoute {
@@ -786,21 +792,28 @@ pub async fn task() {
                 let accept = true;
                 let mut accept = accept;
                 if let DecoderKind::Pager(baud) = running {
+                    use ferrite_core::pagerrx::{audio_block, AudioBlock};
                     let (route, generation) = PAGER_ROUTE.lock(core::cell::Cell::get);
-                    let continuity = (generation, audio::ADC_LATE.load(Relaxed));
-                    match route.filter(|r| r.baud == baud) {
-                        None => {
-                            pager_generation = None;
+                    let route = route.filter(|r| r.baud == baud);
+                    match audio_block(&mut pager_generation, route.is_some(), generation, audio::ADC_LATE.load(Relaxed)) {
+                        AudioBlock::Wait => {
                             accept = false;
                         }
-                        Some(r) if pager_generation.replace(continuity) != Some(continuity) => {
+                        AudioBlock::Restart => {
                             // The first half may include samples from the old source.
                             dec = decim(listen, running); // prime the ADC centre from the new analog source
                             slot.set(Claim::None, running);
-                            slot.set_pager_coupled(r.coupled);
+                            slot.set_pager_coupled(route.is_some_and(|r| r.coupled));
                             accept = false;
+                            #[cfg(feature = "bench")]
+                            PAGER_RESTARTS.fetch_add(1, Relaxed);
                         }
-                        Some(_) => {}
+                        AudioBlock::Feed => {}
+                    }
+                    #[cfg(feature = "bench")]
+                    {
+                        let counter = if accept { &PAGER_BLOCKS } else { &PAGER_SKIPPED };
+                        counter.fetch_add(1, Relaxed);
                     }
                 }
                 if accept {
