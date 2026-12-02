@@ -3135,3 +3135,28 @@ fn acars_tune_overrides_the_frequency() {
     r.cmd("acars tune");
     assert!(r.bottom().contains("acars tune FREQ"), "{}", r.bottom());
 }
+
+#[cfg(feature = "bench")]
+#[test]
+fn acars_feed_clear_and_refeed_reset_the_log() {
+    let mut r = Rig::main();
+    r.cmd("acars clear");
+    assert!(r.raw().contains("ACARS: cleared"));
+    r.send(b"\r");
+    r.cmd("acars feed");
+    assert!(r.raw().contains("ACARS: 11 sample frames fed, 10 messages"));
+    let live = r.store.data().acars().unwrap();
+    assert_eq!((live.len(), live.counts()), (10, (11, 1, 0)));
+    let version = live.version();
+    r.send(b"\r");
+    r.cmd("acars clear");
+    let live = r.store.data().acars().unwrap();
+    assert!(live.is_empty());
+    assert_eq!(live.counts(), (0, 0, 0));
+    assert_eq!(live.version(), version.wrapping_add(1));
+    r.send(b"\r");
+    r.cmd("acars feed 3");
+    assert!(r.raw().contains("ACARS: 3 sample frames fed, 3 messages"));
+    let live = r.store.data().acars().unwrap();
+    assert_eq!((live.len(), live.counts()), (3, (3, 0, 0)));
+}

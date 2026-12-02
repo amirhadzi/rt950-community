@@ -1933,7 +1933,7 @@ fn acars<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, N
             Ok(Done::Said(msg!("ACARS: {} sample frames fed, {} messages", put, live.len())))
         }
         Some(Tok::Word(w)) if same(w, b"clear") => {
-            live.clear();
+            acars_clear(live);
             Ok(Done::Said(msg!("ACARS: cleared")))
         }
         Some(Tok::Word(w)) if same(w, b"tune") => {
@@ -1951,6 +1951,14 @@ fn acars<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, N
         }
         _ => Err(t.say_t(USAGE)),
     }
+}
+
+#[cfg(feature = "bench")]
+#[inline(never)]
+fn acars_clear(live: &crate::acars::AcarsLive) {
+    // Log::clear constructs a replacement log. Its temporary belongs only to this
+    // arm, not the command frame retained while sample frames are being decoded.
+    live.clear();
 }
 
 /// TERM-38: what a user build says to a bench command.
