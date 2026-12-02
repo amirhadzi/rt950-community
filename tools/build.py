@@ -79,6 +79,11 @@ def verify_build(args):
     features = "hacker,radio-game" if args.game else "hacker"
     env = build_environment(tree, args.kind, settings, features)
     env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
+    # UI golden fixtures describe the community defaults, not arbitrary operator artwork
+    # or theme names. Verify those defaults consistently, then check the selected profile
+    # separately and build/package with its exact inputs below.
+    test_env = build_environment(tree, args.kind, {}, features)
+    test_env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     test_features = "hacker,bench,radio-game" if args.game else "hacker,bench"
     app_features = features + (",bench" if args.kind == "tx-bench" else "")
     variant = args.kind + ("-game" if args.game else "")
@@ -87,10 +92,10 @@ def verify_build(args):
     with (source / ".git" / "rt950-build.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with (out / "verification.log").open("w", encoding="utf-8") as log:
-            def run(*command):
+            def run(*command, image_inputs=False):
                 print("$", " ".join(map(str, command)), file=log, flush=True)
                 results = []
-                with subprocess.Popen(command, cwd=source, env=env, stdout=subprocess.PIPE,
+                with subprocess.Popen(command, cwd=source, env=env if image_inputs else test_env, stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
                     for line in proc.stdout:
                         print(line, end="", flush=True)
@@ -114,7 +119,7 @@ def verify_build(args):
             run(sys.executable, "tools/test_stackcheck.py")
             if args.game:
                 run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_import_doom.py")
-            for selector in ("pagerrx::", "decoders::tests::", "psk31::", "rtty::", "survey::", "msg::tests::", "rxaudio", "rawaudio", "rxlevel", "adcquality::"):
+            for selector in ("pagerrx::", "decoders::tests::", "morse::", "psk31::", "rtty::", "survey::", "msg::tests::", "rxaudio", "rawaudio", "rxlevel", "adcquality::"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
             run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", app_features, "--lib")
             if args.kind == "tx-bench":
@@ -125,14 +130,14 @@ def verify_build(args):
             run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital", "--test", "decoder_blocks", "vhf_")
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "journeys_ui", "vhf_uhf_digital")
             run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "journeys", "pager")
-            run("cargo", "test", "--locked", "-p", "ferrite-store", "--test", "operator_profile")
+            run("cargo", "test", "--locked", "-p", "ferrite-store", "--test", "operator_profile", image_inputs=True)
             run("cargo", "test", "--locked", "-p", "ferrite-store", "--features", "ferrite-app/line-cmds", "--test", "deferred_driver")
             run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std,clipcheck", "--lib")
             upstream_names = {"rx": "ferrite", "tx": "ferrite-tx", "tx-bench": "ferrite-txbench"}
-            run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]))
+            run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]), image_inputs=True)
             built = source / "target" / (upstream_names[args.kind] + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
-            run(sys.executable, "tools/flash.py", "--dry-run", "-", str(built), "--dev-unsigned", *backup)
+            run(sys.executable, "tools/flash.py", "--dry-run", "-", str(built), "--dev-unsigned", *backup, image_inputs=True)
             sys.path.insert(0, str(source / "tools"))
             import btf
             import ffw
