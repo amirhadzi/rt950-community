@@ -168,6 +168,12 @@ SECTIONS
     *(.text.*12ferrite_core8airlines*);
     /* Live View's compact form and deltas (LINK-47): the link sessions', in the UI task. */
     *(.text.*12ferrite_core8liveview*);
+    /* Link compression belongs to the UI task's authenticated sessions and its optional
+     * linkz benchmark. The UART interrupts only move bytes; they never run this codec. */
+    *(.text.*12ferrite_core5linkz*);
+    /* Signals' level history and repeat interval are calculated by the UI task. The
+     * radio's pulse sampler and every audio modem stay in fast flash. */
+    *(.text.*12ferrite_core6bursts*);
     *(.text.*4chip10heard_tone*);
     /* The chip owner table (TX-49.2, decision 492): a claim or a release once a tick for each decoder, and at each
      * key-up and unkey; the Radio task's, never from an interrupt or per sample. */
