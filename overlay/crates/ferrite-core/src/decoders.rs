@@ -6,6 +6,9 @@
 use udsc::Receiver as Dsc;
 use uafsk::Demodulator as Afsk;
 
+#[path = "pager_flex_calibration.rs"]
+mod pager_flex_calibration;
+
 /// Audio rate the DSP task feeds the decoders.
 pub const RATE_HZ: u32 = 24_000;
 
@@ -302,21 +305,16 @@ fn set_sstv(d: &mut Decoder) {
 #[inline(never)]
 fn set_flex(slot: &mut Decoder) {
     const { assert!(RATE_HZ == 24_000) };
-    // Fixed, payload-independent calibration measured on normal demodulated board audio.
-    // 33 Q7 taps, DC correction in tap-product units, measured symbol period in Q16.
-    const CALIBRATED: uflex::stream::Receiver = match uflex::stream::Receiver::new(uflex::stream::Calibration {
-        taps_q7: [35,-34,31,-15,1,-13,-9,24,10,8,18,33,29,33,56,63,33,24,33,21,37,-4,11,32,13,21,4,-2,19,15,-9,-22,41],
-        bias: -51_547, samples_per_symbol_q16: 655_285,
-    }) {
-        Some(r) => r,
-        None => panic!("invalid FLEX symbol period"),
-    };
+    const { assert!(pager_flex_calibration::NORMAL.valid()) };
     *slot = Decoder::Flex(FlexRx {
         primary: uflex::Demodulator::new(RATE_HZ),
-        calibrated: CALIBRATED,
+        calibrated: uflex::stream::Receiver::dormant(),
         resampler: crate::rawaudio::Resamp::new(crate::rawaudio::MODE_16K),
         seen: FlexReports { id: 0, remaining: 0, slots: [0; 3] },
     }, crate::pagerrx::Coupling::normal());
+    if let Decoder::Flex(d, _) = slot {
+        d.calibrated.arm(pager_flex_calibration::NORMAL);
+    }
 }
 
 #[inline(never)]

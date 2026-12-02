@@ -20,6 +20,12 @@ pub struct Calibration {
     pub samples_per_symbol_q16: u32,
 }
 
+impl Calibration {
+    pub const fn valid(&self) -> bool {
+        self.samples_per_symbol_q16 >= 648_806 && self.samples_per_symbol_q16 <= 661_914
+    }
+}
+
 /// A completed, checksum-qualified short-address alphanumeric page. The
 /// protected words permit exact comparison without relying on display formatting.
 pub struct Alpha<'a> {
@@ -118,13 +124,10 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    /// Accept a measured clock within one percent of nominal.
-    pub const fn new(cal: Calibration) -> Option<Self> {
-        if cal.samples_per_symbol_q16 < 648_806 || cal.samples_per_symbol_q16 > 661_914 {
-            return None;
-        }
-        Some(Self {
-            cal,
+    /// All-zero storage for a radio decoder slot. No samples qualify until it is armed.
+    pub const fn dormant() -> Self {
+        Self {
+            cal: Calibration { taps_q7: [0; 33], bias: 0, samples_per_symbol_q16: 0 },
             pcm: [0; 33],
             write: 0,
             sample: 0,
@@ -133,8 +136,25 @@ impl Receiver {
             candidate: None,
             lock: None,
             block: [[0; 32]; 8],
-            words: [BAD; WORDS],
-        })
+            // Every lane is overwritten (including BAD for failed words) before a frame is returned.
+            words: [0; WORDS],
+        }
+    }
+
+    /// Accept a measured clock within one percent of nominal.
+    pub const fn new(cal: Calibration) -> Option<Self> {
+        if !cal.valid() { return None; }
+        Some(Self { cal, ..Self::dormant() })
+    }
+
+    /// Arm in place, clearing any old samples. Keep the small coefficient copy separate
+    /// from slot construction: a 3 kB initialized struct otherwise lands in mapped flash.
+    #[inline(never)]
+    pub fn arm(&mut self, cal: Calibration) -> bool {
+        if !cal.valid() { return false; }
+        self.reset();
+        self.cal = cal;
+        true
     }
 
     /// Discard synchronization state after a sample gap or retune.
