@@ -1,0 +1,10 @@
+[package]
+name = "udstar"
+version = "0.1.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+description = "Allocation-free D-STAR radio-header receiver for demodulated audio"
+readme = "README.md"
+
+[dependencies]
