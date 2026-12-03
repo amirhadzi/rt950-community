@@ -3,6 +3,8 @@
 This work adds receive-only metadata decoders. It does not decode digital speech
 or connect to the WIRES-X network. Keep this capability experimental until a
 known transmission has been decoded through the handset's actual receive path.
+The [build and handset verification record](digital-reception-verification.md)
+separates package checks, installation and bounded live observations.
 
 The implementations use the published protocol specifications:
 

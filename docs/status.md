@@ -38,6 +38,11 @@ comparison using the same transmitted packet.
 headers and FICH metadata. They do not decode speech or transmit digital modes.
 Their host tests and handset validation have separate scopes; a nearby repeater
 listing or an RSSI reading is not a protocol decode.
+The [3 December digital build record](digital-reception-verification.md) covers
+the installed development build `471848945a9b39f7`, its preserved custom assets,
+resource checks and bounded live tests. This private TX build omits the game
+and has 42 KiB free application flash. It is separate from the published release
+and the earlier game image above.
 
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and

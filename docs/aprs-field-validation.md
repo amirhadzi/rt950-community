@@ -1,7 +1,8 @@
 # APRS receive check, 3 December 2026
 
-The installed private build `b0925b055d5a96e6` decoded two live APRS frames on
-144.800 MHz with the channel squelch open. An independent multimon-ng 1.1.9
+In the initial 90-second NFM recording, the installed private build
+`b0925b055d5a96e6` decoded two live APRS frames on 144.800 MHz with the channel
+squelch open. An independent multimon-ng 1.1.9
 AFSK1200 decoder recovered two packets from the radio's USB audio recording.
 The source callsign, packet count and decoded position agreed with the handset's
 Heard entry. This establishes a working live receive path in that configuration.
