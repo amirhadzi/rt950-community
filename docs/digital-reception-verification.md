@@ -3,9 +3,10 @@
 The experimental D-STAR and C4FM metadata build passed its host tests, ARM
 flash-placement and stack checks, package verification and flash dry run. It was
 installed on one RT-950 Pro, and the handset reported the expected build ID.
-Live D-STAR and C4FM decoding remains unverified. Listening checks in
-four separate 90-second windows produced no valid displayed header or offline
-replay result; this record makes no claim of a successful digital header decode.
+Live D-STAR and C4FM decoding remains unverified. Listening checks in four
+90-second windows and two 180-second C4FM windows produced no valid displayed
+header or offline replay result; this record makes no claim of a successful
+digital header decode.
 
 This build reads CRC-validated D-STAR radio headers and C4FM Frame Information
 Channel records. It does not decode speech, D-STAR slow data, C4FM callsigns or
@@ -35,6 +36,7 @@ test executions, and 45 Python tests. These are executions across the selected
 suites, not a count of unique tests or a claim that ignored tests ran. The
 firmware build, `slowcheck`, `stackcheck`, package checks and backup-aware flash
 dry run all passed.
+The standalone offline replay tool's two input-parser tests also passed.
 
 Synthetic modem tests cover valid framing, CRC rejection, polarity, partial
 headers, noise and streaming boundaries. Integration tests cover decoder
@@ -69,8 +71,8 @@ runtime high-water measurement or proof that every possible input meets the
 8 ms audio-processing deadline. Known-signal tests and target timing evidence
 are still needed before claiming reliable live digital reception.
 
-After the digital checks and the following APRS observation, the runtime stack
-watermark reported 8,616 unused bytes. Restart diagnostics still reported the
+After all six digital checks and the APRS observation, the runtime stack
+watermark reported 8,104 unused bytes. Restart diagnostics still reported the
 normal startup with zero consecutive restarts. This bounds stack use only for
 the paths exercised in these windows; it does not replace the static audit.
 
@@ -99,7 +101,7 @@ on the preceding installed build. They included an independent decode of audio
 captured from the same handset, with the limitations recorded there. Those
 results are separate from verification of this new firmware.
 
-After the digital checks, this new build received a live APRS frame during a
+After the first four digital checks, this new build received a live APRS frame during a
 120-second NFM observation on 144.800 MHz with open squelch and USB audio off.
 The frame counter reached one, with zero failed-frame or queue-drop counts.
 A subsequent Heard readout contained an updated station entry whose age placed
@@ -108,9 +110,9 @@ was recorded for an independent decode in this window. Original settings,
 APRS settings and the channel were restored and compared byte-for-byte; the
 radio was left on Home with the Hacker theme selected and the cable closed.
 
-Four receive-only checks used FM, open squelch and a direct antenna feed. The
-selected reader stayed available, controls remained responsive, and each test
-returned to the original APRS memory. Settings and the channel record were
+Six receive-only checks used FM, open squelch and a direct antenna feed. The
+selected reader stayed available and controls remained responsive. Both test
+sessions returned to the original APRS memory. Settings and the channel record were
 restored and verified byte-for-byte. No transmission was initiated.
 
 | Reader | Receive frequency | Listening time | Valid header displayed | Offline valid headers | Lost USB audio blocks |
@@ -119,18 +121,36 @@ restored and verified byte-for-byte. No transmission was initiated.
 | C4FM | 439.5875 MHz | 90 s | No | 0 | 4 |
 | D-STAR | 439.7625 MHz | 90 s | No | 0 | 2 |
 | D-STAR | 430.2875 MHz | 90 s | No | 0 | 5 |
+| C4FM | 439.7125 MHz | 180 s | No | 0 | 4 |
+| C4FM | 433.0250 MHz | 180 s | No | 0 | 2 |
+
+The two longer checks prioritised C4FM at the operator's request. The repeater
+keeper lists [GB7PT on 439.7125 MHz](https://cambridgerepeaters.net/repeaters/gb7pt)
+as Fusion-only. [GB3BV on 433.025 MHz](https://hertsrepeaters.com/)
+supports Fusion and analogue FM. Directory status is not a live transmission
+confirmation. These frequencies had the strongest UHF peaks in the preceding
+direct-feed survey, which itself did not identify a digital signal.
 
 The handset display was sampled approximately every ten seconds. Its latest
 validated metadata remains visible until cleared or replaced. These are display
 observations, not a hardware frame-counter measurement. Offline replay used the
 same Rust receiver implementation as the firmware, so it is not an independent
-decoder comparison. Neither replay reported a sync candidate.
+decoder comparison. None of the six replays reported a sync candidate.
 
 The recordings used the normal 12 kHz, companded USB audio stream and were
-resampled to 24 kHz for replay. Their lengths were 89.936 to 90.000 seconds;
+resampled to 24 kHz for replay. Native metadata decoding receives 24 kHz PCM
+after the ADC DC-removal and 5 kHz low-pass stage. USB audio adds stream-only
+adaptive gain, half-band filtering and decimation, followed by mu-law encoding.
+It is not a sample-identical copy of the native decoder input. SQL 0 was verified
+because the USB stream remains squelch-gated even with a metadata reader active.
+The four initial recording lengths were 89.936 to 90.000 seconds; the longer
+recordings were 179.936 and 179.984 seconds. In all recordings,
 transport gaps were not padded. Resampling does not restore analog bandwidth or
 information lost to companding or transport gaps. Firmware audio queue drops
-remained zero across these checks; USB losses are a separate measurement.
+remained zero across these checks. The complete UI snapshots also reported no
+lost ADC halves: this build omits the `late` field while its global counter is
+zero. USB losses are a separate measurement. No lost halves in these windows
+does not establish the processing margin for every possible received frame.
 
 The second C4FM window reported cached CPU load of 81 to 82 percent; the second
 D-STAR window reported 61 to 64 percent, at 120 MHz. These observations do not
@@ -148,3 +168,36 @@ receive path, compared with an independent reference or a known fixture, plus
 on-target timing and continuity checks. Successful decoding should be recorded
 with the exact build and configuration before this capability is described as
 verified over the air.
+
+## Independent C4FM examples
+
+The unchanged offline receiver recovered 232 CRC-valid FICH records from three
+independently published I/Q examples. The first two come from
+[Michael Roe's SDR samples](https://github.com/michael-roe/sdr-samples/tree/43e7ceb29be2ddf0dd76f7d07cbf3e656e97e708).
+The source revision was `43e7ceb29be2ddf0dd76f7d07cbf3e656e97e708`. Its README
+describes examples of voice/data mode 2 and full-rate voice, sampled at 48 kHz.
+It does not establish whether they were captured over the air, so no such claim
+is made here.
+The third is the [DSD-Neo YSF input fixture](https://github.com/arancormonk/dsd-neo/blob/f47e8a7cb5fb741330696a9857bd1393539a012e/tests/fixtures/iq/ysf.iq),
+an unsigned 8-bit I/Q file at 48 kHz. No third-party decoder was run, and no
+external decoder code or sample file was added to the firmware or public tree.
+
+| Source file | Duration | CRC-valid FICH records | Decoded data type |
+| --- | ---: | ---: | --- |
+| `c4fm-48k.wav` | 12.90625 s | 86 | 2, voice/data mode 2 |
+| `c4fm-vw-48k.wav` | 12.28125 s | 87 | 3, full-rate voice |
+| DSD-Neo `ysf.iq` | 6.000 s | 59 | 2, voice/data mode 2 |
+
+The first two results each included one header and one terminator. The third
+included one header. The remaining records were communications frames. None of
+the three replays reported a FEC or CRC failure. The total
+number of transmitted frames is not independently known, so these counts are
+not a measured decode rate or sensitivity result.
+
+The I/Q examples were converted to a discriminator waveform using
+consecutive-sample phase differences, median frequency-offset subtraction and
+polyphase resampling from 48 to 24 kHz. The output scale was two PCM counts per
+hertz. No firmware or decoder changes were made to obtain these results. The
+recordings, conversion scripts and detailed results remain outside the public
+source tree. This provides a check independent of this project's generated
+fixtures, but still does not exercise the handset's analog path or decode speech.

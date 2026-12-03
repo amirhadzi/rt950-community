@@ -43,6 +43,10 @@ the installed development build `471848945a9b39f7`, its preserved custom assets,
 resource checks and bounded live tests. This private TX build omits the game
 and has 42 KiB free application flash. It is separate from the published release
 and the earlier game image above.
+The new build also received one APRS frame during a 120-second observation with
+open squelch and USB audio off. Offline C4FM replay recovered 232 CRC-valid FICH
+records from three independently published I/Q examples. These checks do not
+establish over-the-air C4FM reception through the handset.
 
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and
