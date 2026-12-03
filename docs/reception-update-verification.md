@@ -1,13 +1,19 @@
-# Reception update build verification — 2 December 2026
+# Reception update build verification: 2 December 2026
 
 The final reception update passed the build, test, resource and packaging gates
 for the three profiles below. The two neutral firmware files also match the
 successful [GitHub CI run](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397)
 byte for byte. The corresponding
 [pull-request CI run](https://github.com/amirhadzi/rt950-community/actions/runs/46992646089)
-also passed at the same implementation commit. The repository remains private and
-[pull request #4](https://github.com/amirhadzi/rt950-community/pull/4) is a draft;
-these results are not a public release or an independent live-decoding claim.
+also passed at the same implementation commit.
+
+Publication update, 3 December 2026: the repository is public,
+[pull request #4](https://github.com/amirhadzi/rt950-community/pull/4) is merged,
+and the two neutral images are available in
+[v0.1.0-experimental](https://github.com/amirhadzi/rt950-community/releases/tag/v0.1.0-experimental).
+The release targets merge commit `f1dc2715182d1a2b8e938f8d93652d8b3ac42a03` and
+retains the verified firmware bytes recorded below. Publication does not add an
+independent live-decoding claim or change the historical build inputs.
 
 Implementation commit: `8a0c2b86fd3b414684ced682f99d7192c10af2d4`.
 Generated source tree: `fe1991077ca8ffc0bf48c887d99483a651dde006`.
@@ -120,7 +126,8 @@ success rate, sustained throughput across all modes, or battery runtime. Raw ADC
 rail counts and FLEX header/phase counts have their documented acquisition and
 attempt scopes; they are not BER or unique-message counts.
 
-Public visibility, release publication and issue acceptance remain separate
-steps in [the release work item](work-items.md#final-release-matrix-and-publication--codex-root).
+Public visibility and experimental release publication are complete. Remaining
+issue acceptance is tracked in
+[the release work item](work-items.md#final-release-matrix-and-publication).
 The earlier [three-profile](verification.md) and [Signals](signals-verification.md)
 reports remain historical evidence for their own exact images.
