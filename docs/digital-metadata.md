@@ -29,6 +29,25 @@ demodulated audio, not RF I/Q. Ordinary speaker audio, de-emphasis, high-pass
 coupling, clipping and sample gaps can prevent reception even when synthetic
 tests pass. The RT-950 receive path needs its own measured validation.
 
+## On the handset
+
+Tune the active slot to the station's transmit frequency in FM or NFM. For a
+repeater, use its output frequency. Turn global APRS, Tracker, KISS and Pager off
+and leave low-power mode before opening Signals with `MENU 0 3 9`.
+
+Press `5` to cycle through RTTY, PSK31, D-STAR and C4FM, then back to Levels.
+The D-STAR page shows source, destination and repeater fields. The C4FM page
+shows FICH bytes and their frame, data-mode and numbering fields. `#` clears the
+display; Back leaves the reader. These readers use a dedicated discriminator
+audio route and mute undecoded digital noise. Leaving the reader restores the
+normal receive filters.
+
+"Waiting for a valid header" means no complete CRC-valid header has arrived.
+It does not establish that the channel is silent. D-STAR needs the beginning of
+a transmission; tuning into speech already in progress can miss its header.
+"Receiver unavailable" means the selected slot or another active tool prevents
+this receive path from running.
+
 ## Offline replay
 
 The replay tool uses the same Rust receiver crates intended for the handset:
