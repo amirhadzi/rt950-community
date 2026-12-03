@@ -1,0 +1,96 @@
+# uc4fm
+
+Experimental C4FM/Fusion FICH metadata reception from signed 24 kHz mono FM
+discriminator PCM. This crate uses fixed storage, integer arithmetic and no
+dependencies. It does not decode speech, callsigns, text or payload channels.
+
+```rust
+let mut receiver = uc4fm::Receiver::new();
+receiver.push(&pcm, |header| {
+    // header.raw is the four CRC-checked FICH information bytes.
+    // frame_type, data_type, frame_number and frame_total are also available.
+});
+let counters = receiver.stats();
+```
+
+Input must be continuous discriminator samples at 24,000 samples/s. Call
+`reset()` after retuning, changing modes or dropping samples. Speaker audio
+processing, de-emphasis and closed squelch can prevent reception. The receiver
+does not control the radio or infer whether a particular audio path preserves
+C4FM. Both discriminator polarities and wide/narrow signal levels are acquired
+from sync. There is no voice codec or transmitter.
+
+## Protocol and implementation
+
+The implementation was written from Yaesu's [Amateur Radio Digital Standards,
+revision 1.02](https://www.yaesu.com/Files/DFDF4D53-1B78-7375-E6C7A6E4B192BE13/Yaesu_Amateur%20Radio%20Digital%20Specs_1V02_EN-GB.pdf):
+
+- Table 3-1: 4,800 symbols/s; dibits 00/01/10/11 map to +1/+3/-1/-3.
+- Section 4.2.1: sync `D471C9634D`, the 200-bit FICH and Table 4-1 fields.
+- Section 4.5.1 and Figure 4-26: CRC-16, four extended Golay words,
+  convolutional coding with four zero tail bits, then interleaving.
+- Appendix A: the extended Golay generator matrix.
+- Appendix B: the two convolutional generator polynomials and their order.
+
+Figure 4-26 specifies 20 rows of five dibits and the on-air order
+S00/S05/S10/S15/...; dibit adjacency is preserved. The nearby prose says
+"depth N = 10", which does not account for 100 dibits. This implementation
+follows the diagram. The CRC uses polynomial 0x1021, initial zero and final
+inversion. Bytes and convolution output pairs are handled most significant
+bit first. The raw reserved FICH bit is retained; it is not interpreted.
+
+Reception uses a 31-tap root-raised-cosine filter with roll-off 0.2 and five
+sample-phase hypotheses. Each hypothesis estimates DC offset, scale and
+polarity using the 20-symbol sync. A correlation check and at most two sliced
+sync errors are required. Scale remains fixed over the following FICH, and
+timing is reacquired on each frame. Fast fading or larger clock errors may
+require a future tracking loop; reception on physical equipment is unverified.
+
+A 16-state soft Viterbi decoder is followed by bounded-distance Golay
+correction and CRC verification. Only CRC-valid metadata reaches the caller.
+Golay corrects at most three errors per word, searching at most 12 single,
+66 double and 220 triple data-error patterns. Its parity matrix is 24 bytes;
+there is no 4096-entry codeword table. Error correction cannot guarantee
+rejection of every arbitrary corruption; CRC is the final integrity check.
+
+## Resource bounds
+
+`Receiver` occupies 1,384 bytes on the tested x86_64 host. A test limits it to
+2 KiB; target layout may be smaller. All histories, candidates and FEC work
+buffers are members of the receiver. There is no allocation or recursion.
+
+Each input sample runs 31 FIR taps, at most 20 sync-correlation terms, and at
+most one 16-state Viterbi column. After the 100 columns, one sample performs a
+100-step traceback and the next four process one Golay word each. The final
+sample checks CRC and fields. Candidate queues contain at most five timing
+hypotheses. No call processes an unbounded retry loop. `push` work is linear
+in the supplied chunk length. One candidate takes about 5 ms after the FICH;
+trying all five pending phase candidates can take about 23 ms.
+Target-cycle measurements remain necessary before enabling this in the audio
+interrupt. Host timings are not a target CPU budget claim.
+
+## Verification
+
+Tests use synthetic signals only. Their encoder uses polynomial division for
+Golay and CRC, and a Boolean shift register for convolutional coding. It does
+not call production encoder/decoder helpers. Checks cover:
+
+- Published sync, Golay generator rows and convolutional impulse response.
+- A frozen complete FICH vector independently calculated with the Appendix A
+  matrix and Python's CRC implementation. It is a synthetic reference, not a
+  published Yaesu complete-frame vector or an RF capture.
+- All 4,096 Golay information words, every error pattern of weight one through
+  three on a reference word, and rejection of every weight-four pattern.
+- CRC-invalid but otherwise correctly coded frames, symbol errors, Golay
+  correction, uncorrectable words and subsequent reacquisition.
+- Floating-point transmit RRC with roll-off 0.2, fractional timing offsets,
+  both polarities, DC/gain changes, added noise and 250 ppm clock offsets.
+- Consecutive header/communication/terminator frames; chunk sizes down to one
+  sample; silence, ten seconds of deterministic full-scale noise, truncation
+  and reset; receiver size and bounded candidate work.
+
+For a standalone test outside the firmware workspace, copy this directory to
+a temporary directory with no parent Cargo workspace and run `cargo test`.
+The firmware integration owns workspace membership and target build flags.
+Passing these tests establishes the synthetic codec and demodulation checks;
+it does not establish live C4FM reception or intelligible digital voice.

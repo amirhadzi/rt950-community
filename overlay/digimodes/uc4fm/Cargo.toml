@@ -1,0 +1,10 @@
+[package]
+name = "uc4fm"
+version = "0.1.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+description = "Experimental allocation-free C4FM FICH metadata receiver"
+readme = "README.md"
+publish = false
+
+[dependencies]
