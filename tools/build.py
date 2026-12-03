@@ -171,7 +171,8 @@ def verify_build(args):
             if speech:
                 run("cargo", "test", "--locked", "-p", "uc4fm", "--features", "payload", "--test", "receive", "--test", "payload")
                 run("cargo", "test", "--locked", "-p", "umvoice", "--features", "codec", "--test", "receive")
-                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "c4fm-speech", "--lib", "c4voice")
+                voice_features = "c4fm-speech" + (",rx-audio-probe" if probe else "")
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", voice_features, "--lib", "c4voice")
             run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]), image_inputs=True)
             built = source / "target" / (upstream_names[args.kind] + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
