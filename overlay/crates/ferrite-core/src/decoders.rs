@@ -407,11 +407,29 @@ impl<'a> PagerSink<'a> {
     }
 }
 
+// Whole-enum const assignments become anonymous templates after LTO. Keep these
+// templates named and in fast rodata: initialization runs on the DSP interrupt,
+// and adding a larger decoder must not silently move its initializer to slow flash.
+#[link_section = ".rodata.decoder_initializers"]
+static INITIAL_AFSK: Decoder = Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)));
+#[link_section = ".rodata.decoder_initializers"]
+static INITIAL_SSTV: Decoder = Decoder::Sstv(usstv::Decoder::dormant());
+
+#[inline]
+fn initialize(d: &mut Decoder, initial: &'static Decoder) {
+    const { assert!(!core::mem::needs_drop::<Decoder>()) };
+    // SAFETY: only the two immutable templates above are passed here. Their active
+    // variants contain inline modem state and immutable lookup references, with
+    // no interior mutation, shared mutable references or owned resources. Copying
+    // them creates independent state. The aligned, exclusively borrowed destination
+    // cannot overlap either static; Decoder::set has already replaced it with Off.
+    // Copy directly into the slot, avoiding a decoder-sized interrupt-stack value.
+    unsafe { core::ptr::copy_nonoverlapping(initial, d, 1) };
+}
+
 #[inline(never)]
 fn set_sstv(d: &mut Decoder) {
-    // A read-only initial value avoids the whole decoder on the interrupt stack.
-    // Keep the inline const: calling dormant() normally can create that temporary.
-    *d = const { Decoder::Sstv(usstv::Decoder::dormant()) };
+    initialize(d, &INITIAL_SSTV);
     if let Decoder::Sstv(sstv) = d {
         sstv.arm(RATE_HZ);
     }
@@ -506,8 +524,7 @@ fn set_morse(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_afsk(d: &mut Decoder) {
-    // Fully initialized at compile time: no modem-sized runtime temporary.
-    *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) };
+    initialize(d, &INITIAL_AFSK);
 }
 
 #[inline(never)]
