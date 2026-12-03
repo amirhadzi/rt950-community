@@ -35,7 +35,8 @@ function pcmWave(samples) {
   view.setUint16(34, 16, true);
   writeTag(36, "data");
   view.setUint32(40, bytes.length - 44, true);
-  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+  for (let i = 0; i < samples.length; i++)
+    view.setInt16(44 + i * 2, samples[i], true);
   return bytes;
 }
 
@@ -50,7 +51,11 @@ export class AudioCapture {
   #source = "Quiet";
 
   constructor(limitSeconds = MAX_RECORDING_SECONDS) {
-    if (!Number.isFinite(limitSeconds) || !(limitSeconds > 0 && limitSeconds <= MAX_RECORDING_SECONDS)) throw new RangeError("Invalid audio capture length");
+    if (
+      !Number.isFinite(limitSeconds) ||
+      !(limitSeconds > 0 && limitSeconds <= MAX_RECORDING_SECONDS)
+    )
+      throw new RangeError("Invalid audio capture length");
     this.#pcm = new Int16Array(Math.ceil(RATE * limitSeconds));
   }
 
@@ -61,7 +66,10 @@ export class AudioCapture {
   }
 
   accept(payload) {
-    if (!(payload instanceof Uint8Array) || (payload.length !== 4 && payload.length !== BLOCK + 4)) {
+    if (
+      !(payload instanceof Uint8Array) ||
+      (payload.length !== 4 && payload.length !== BLOCK + 4)
+    ) {
       this.#invalid++;
       return null;
     }
@@ -81,7 +89,14 @@ export class AudioCapture {
       return null;
     }
     const [, , slot, flags] = payload;
-    this.#source = flags & 4 ? "HF" : flags & 2 ? "Broadcast" : slot < 3 ? `Slot ${"ABC"[slot]}` : "Receiver";
+    this.#source =
+      flags & 4
+        ? "HF"
+        : flags & 2
+          ? "Broadcast"
+          : slot < 3
+            ? `Slot ${"ABC"[slot]}`
+            : "Receiver";
     this.#blocks++;
     const pcm = decodeMuLaw(payload.subarray(4));
     const destination = this.#reserve(pcm.length);
@@ -91,11 +106,17 @@ export class AudioCapture {
 
   get stats() {
     return {
-      rate: RATE, blockSize: BLOCK, source: this.#source, blocks: this.#blocks,
-      keepalives: this.#keepalives, lost: this.#lost, invalid: this.#invalid,
+      rate: RATE,
+      blockSize: BLOCK,
+      source: this.#source,
+      blocks: this.#blocks,
+      keepalives: this.#keepalives,
+      lost: this.#lost,
+      invalid: this.#invalid,
       // The wire has no sample timestamp; quiet keepalives approximate 62 blocks.
       durationApproximate: this.#keepalives > 0 || this.#lost > 0,
-      durationSeconds: this.#written / RATE, captureFull: this.#written === this.#pcm.length,
+      durationSeconds: this.#written / RATE,
+      captureFull: this.#written === this.#pcm.length,
     };
   }
 
@@ -107,7 +128,10 @@ export class AudioCapture {
 const BAUDS = [115200, 230400, 460800, 921600];
 const deferred = () => {
   let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
   return { promise, resolve, reject };
 };
 
@@ -122,38 +146,84 @@ export class AudioMonitor {
   #closed = false;
   #reconnectRequired = false;
 
-  constructor(radio, {
-    onUpdate = () => {}, onError = () => {},
-    contextFactory = () => new globalThis.AudioContext(), pin,
-    limitSeconds = MAX_RECORDING_SECONDS,
-  } = {}) {
-    if (!Number.isFinite(limitSeconds) || limitSeconds <= 0 || limitSeconds > MAX_RECORDING_SECONDS)
+  constructor(
+    radio,
+    {
+      onUpdate = () => {},
+      onError = () => {},
+      contextFactory = () => new globalThis.AudioContext(),
+      pin,
+      limitSeconds = MAX_RECORDING_SECONDS,
+    } = {},
+  ) {
+    if (
+      !Number.isFinite(limitSeconds) ||
+      limitSeconds <= 0 ||
+      limitSeconds > MAX_RECORDING_SECONDS
+    )
       throw new RangeError("Invalid audio capture length");
-    Object.assign(this, { radio, onUpdate, onError, contextFactory, pin, limitSeconds });
+    Object.assign(this, {
+      radio,
+      onUpdate,
+      onError,
+      contextFactory,
+      pin,
+      limitSeconds,
+    });
   }
-  get wireBusy() { return this.#session !== null; }
+  get wireBusy() {
+    return this.#session !== null;
+  }
   get stats() {
     return {
       wireBusy: this.wireBusy,
-      state: this.#state, active: this.#state === "listening",
+      state: this.#state,
+      active: this.#state === "listening",
       reconnectRequired: this.#reconnectRequired,
       ...this.#capture?.stats,
     };
   }
-  wavBytes() { return this.#capture?.wavBytes() ?? null; }
-  #update() { try { this.onUpdate(this.stats); } catch { /* UI observer only. */ } }
-  #error(error) { try { this.onError(error); } catch { /* UI observer only. */ } }
+  wavBytes() {
+    return this.#capture?.wavBytes() ?? null;
+  }
+  #update() {
+    try {
+      this.onUpdate(this.stats);
+    } catch {
+      /* UI observer only. */
+    }
+  }
+  #error(error) {
+    try {
+      this.onError(error);
+    } catch {
+      /* UI observer only. */
+    }
+  }
 
   start({ pin = this.pin } = {}) {
-    if (this.#closed) return Promise.reject(new Error("Audio monitor has been closed"));
-    if (this.#session) return Promise.reject(new Error("Audio is already starting or listening"));
+    if (this.#closed)
+      return Promise.reject(new Error("Audio monitor has been closed"));
+    if (this.#session)
+      return Promise.reject(
+        new Error("Audio is already starting or listening"),
+      );
     const { transport, link, hello } = this.radio;
-    if (transport.kind !== "serial" || typeof transport.setBaudRate !== "function" ||
-        !((hello ?? link.session)?.caps & AUDIO_CAPABILITY))
-      return Promise.reject(new Error("Receive audio requires a connected USB radio with audio support"));
+    if (
+      transport.kind !== "serial" ||
+      typeof transport.setBaudRate !== "function" ||
+      !((hello ?? link.session)?.caps & AUDIO_CAPABILITY)
+    )
+      return Promise.reject(
+        new Error(
+          "Receive audio requires a connected USB radio with audio support",
+        ),
+      );
     const originalBaud = transport.baudRate ?? 115200;
-    if (!BAUDS.includes(originalBaud)) return Promise.reject(new Error("Unsupported USB baud rate"));
-    if (pin !== undefined && !/^\d{4,6}$/.test(pin)) return Promise.reject(new Error("PIN must contain 4-6 digits"));
+    if (!BAUDS.includes(originalBaud))
+      return Promise.reject(new Error("Unsupported USB baud rate"));
+    if (pin !== undefined && !/^\d{4,6}$/.test(pin))
+      return Promise.reject(new Error("PIN must contain 4-6 digits"));
     // Both calls occur within the click's browser user activation, not a queued task.
     let context, resumed;
     try {
@@ -166,26 +236,45 @@ export class AudioMonitor {
     // Attach immediately: an earlier command may still hold the LINK queue.
     resumed.catch(() => {});
     const session = {
-      context, resumed, originalBaud, pin, ready: deferred(), cancel: deferred(),
-      stop: false, nextTime: 0, sources: new Set(), requested: false,
-      listening: false, lastUpdate: 0, lastFrame: 0,
+      context,
+      resumed,
+      originalBaud,
+      pin,
+      ready: deferred(),
+      cancel: deferred(),
+      stop: false,
+      nextTime: 0,
+      sources: new Set(),
+      requested: false,
+      listening: false,
+      lastUpdate: 0,
+      lastFrame: 0,
     };
     this.#session = session;
     this.#state = "starting";
     this.#reconnectRequired = false;
-    session.done = link.streamSession((wire) => this.#run(session, wire), {
-      onEvent: (frame) => {
-        if (frame.type === TYPES.AUDIO_DATA) {
-          try { this.#receive(session, frame.payload); }
-          catch (error) { session.receiveError = error; session.stop = true; }
-        }
-      },
-    }).then(() => this.#finish(session), async (error) => {
-      session.ready.reject(error);
-      await this.#finish(session);
-      if (session.listening) this.#error(error);
-      throw error;
-    });
+    session.done = link
+      .streamSession((wire) => this.#run(session, wire), {
+        onEvent: (frame) => {
+          if (frame.type === TYPES.AUDIO_DATA) {
+            try {
+              this.#receive(session, frame.payload);
+            } catch (error) {
+              session.receiveError = error;
+              session.stop = true;
+            }
+          }
+        },
+      })
+      .then(
+        () => this.#finish(session),
+        async (error) => {
+          session.ready.reject(error);
+          await this.#finish(session);
+          if (session.listening) this.#error(error);
+          throw error;
+        },
+      );
     // Background failure is reported above; callers of stop() also receive it.
     session.done.catch(() => {});
     this.#update();
@@ -193,7 +282,10 @@ export class AudioMonitor {
   }
 
   async #hello(session, wire) {
-    this.radio.hello = await wire.hello({ name: "rt950-audio", pin: session.pin });
+    this.radio.hello = await wire.hello({
+      name: "rt950-audio",
+      pin: session.pin,
+    });
   }
   async #baud(session, wire, rate) {
     const { transport } = this.radio;
@@ -210,15 +302,19 @@ export class AudioMonitor {
     const { transport, link } = this.radio;
     let failure;
     if (session.requested) {
-      try { await wire.ok(TYPES.AUDIO, Uint8Array.of(0)); }
-      catch (error) { failure = error; }
+      try {
+        await wire.ok(TYPES.AUDIO, Uint8Array.of(0));
+      } catch (error) {
+        failure = error;
+      }
     }
     try {
       if (session.baudUncertain) {
         // A HELLO may have arrived even if its response was lost. Probe the
         // current host rate first; never assume that the radio rolled back.
-        try { await this.#hello(session, wire); }
-        catch {
+        try {
+          await this.#hello(session, wire);
+        } catch {
           await link.wait(3300);
           await transport.setBaudRate(115200);
           await this.#hello(session, wire);
@@ -245,15 +341,19 @@ export class AudioMonitor {
     try {
       await Promise.race([session.resumed, session.cancel.promise]);
       if (session.stop) return;
-      if (session.originalBaud < MIN_AUDIO_BAUD) await this.#baud(session, wire, MIN_AUDIO_BAUD);
+      if (session.originalBaud < MIN_AUDIO_BAUD)
+        await this.#baud(session, wire, MIN_AUDIO_BAUD);
       if (session.stop) return;
       session.capture = new AudioCapture(this.limitSeconds);
       this.#capture = session.capture;
       session.lastFrame = this.radio.link.now();
       session.requested = true;
       const reply = await wire.ok(TYPES.AUDIO, Uint8Array.of(1));
-      if (reply.length !== 4 || (reply[0] | reply[1] << 8) !== RATE ||
-          (reply[2] | reply[3] << 8) !== BLOCK)
+      if (
+        reply.length !== 4 ||
+        (reply[0] | (reply[1] << 8)) !== RATE ||
+        (reply[2] | (reply[3] << 8)) !== BLOCK
+      )
         throw new ProtocolError("Unsupported receive audio format");
       if (session.stop) return;
       session.listening = true;
@@ -266,23 +366,41 @@ export class AudioMonitor {
         const now = this.radio.link.now();
         if (session.stop) break;
         if (now - session.lastFrame > 6500)
-          throw new TimeoutError("Receive audio stream stopped; no blocks or quiet keepalives");
+          throw new TimeoutError(
+            "Receive audio stream stopped; no blocks or quiet keepalives",
+          );
         if (now - renewed >= RENEW_INTERVAL) {
           const reply = await wire.ok(TYPES.AUDIO, Uint8Array.of(1));
-          if (reply.length !== 4 || (reply[0] | reply[1] << 8) !== RATE ||
-              (reply[2] | reply[3] << 8) !== BLOCK)
+          if (
+            reply.length !== 4 ||
+            (reply[0] | (reply[1] << 8)) !== RATE ||
+            (reply[2] | (reply[3] << 8)) !== BLOCK
+          )
             throw new ProtocolError("Receive audio format changed");
           renewed = this.radio.link.now();
         }
       }
       if (session.receiveError) failure = session.receiveError;
-    } catch (error) { failure = error; }
-    finally {
+    } catch (error) {
+      failure = error;
+    } finally {
       this.#state = "stopping";
       this.#update();
-      if (session.requested || session.baudUncertain || this.radio.transport.baudRate !== session.originalBaud) {
-        try { await this.#restore(session, wire); }
-        catch (error) { failure = failure ? new AggregateError([failure, error], "Audio failed; reconnect the USB radio") : error; }
+      if (
+        session.requested ||
+        session.baudUncertain ||
+        this.radio.transport.baudRate !== session.originalBaud
+      ) {
+        try {
+          await this.#restore(session, wire);
+        } catch (error) {
+          failure = failure
+            ? new AggregateError(
+                [failure, error],
+                "Audio failed; reconnect the USB radio",
+              )
+            : error;
+        }
       }
       // Interrupted startup resolves after complete cleanup, never while another
       // task can still be changing baud or consuming serial bytes.
@@ -293,7 +411,8 @@ export class AudioMonitor {
   #receive(session, payload) {
     if (this.#session !== session || !session.capture || session.stop) return;
     const pcm = session.capture.accept(payload);
-    if (payload.length === 4 || payload.length === BLOCK + 4) session.lastFrame = this.radio.link.now();
+    if (payload.length === 4 || payload.length === BLOCK + 4)
+      session.lastFrame = this.radio.link.now();
     const { context } = session;
     const now = context.currentTime;
     // Bounded live jitter buffer; recording still retains the received samples.
@@ -306,19 +425,34 @@ export class AudioMonitor {
       source.buffer = buffer;
       source.connect(context.destination);
       session.sources.add(source);
-      source.onended = () => { source.disconnect(); session.sources.delete(source); };
+      source.onended = () => {
+        source.disconnect();
+        session.sources.delete(source);
+      };
       source.start(session.nextTime);
       session.nextTime += buffer.duration;
     }
     const at = this.radio.link.now();
-    if (at - session.lastUpdate >= 200) { session.lastUpdate = at; this.#update(); }
+    if (at - session.lastUpdate >= 200) {
+      session.lastUpdate = at;
+      this.#update();
+    }
   }
   async #finish(session) {
     for (const source of session.sources) {
-      try { source.stop(); source.disconnect(); } catch { /* Already ended. */ }
+      try {
+        source.stop();
+        source.disconnect();
+      } catch {
+        /* Already ended. */
+      }
     }
     session.sources.clear();
-    try { await session.context.close(); } catch (error) { this.#error(error); }
+    try {
+      await session.context.close();
+    } catch (error) {
+      this.#error(error);
+    }
     if (this.#session === session) this.#session = null;
     this.#state = "idle";
     this.#update();
@@ -332,8 +466,13 @@ export class AudioMonitor {
     this.#update();
     return session.done;
   }
-  async close() { this.#closed = true; await this.stop(); }
-  dispose() { return this.close(); }
+  async close() {
+    this.#closed = true;
+    await this.stop();
+  }
+  dispose() {
+    return this.close();
+  }
 }
 
 // Demonstration audio is generated locally; it never opens a radio or microphone.
@@ -342,72 +481,118 @@ export class DemoAudioMonitor {
   #capture = null;
   #session = null;
   #closed = false;
-  constructor(_radio, {
-    onUpdate = () => {}, onError = () => {},
-    contextFactory = () => new globalThis.AudioContext(),
-    limitSeconds = MAX_RECORDING_SECONDS, now = () => performance.now(),
-  } = {}) {
-    if (!Number.isFinite(limitSeconds) || limitSeconds <= 0 || limitSeconds > MAX_RECORDING_SECONDS)
+  constructor(
+    _radio,
+    {
+      onUpdate = () => {},
+      onError = () => {},
+      contextFactory = () => new globalThis.AudioContext(),
+      limitSeconds = MAX_RECORDING_SECONDS,
+      now = () => performance.now(),
+    } = {},
+  ) {
+    if (
+      !Number.isFinite(limitSeconds) ||
+      limitSeconds <= 0 ||
+      limitSeconds > MAX_RECORDING_SECONDS
+    )
       throw new RangeError("Invalid audio capture length");
-    Object.assign(this, { onUpdate, onError, contextFactory, limitSeconds, now });
+    Object.assign(this, {
+      onUpdate,
+      onError,
+      contextFactory,
+      limitSeconds,
+      now,
+    });
   }
-  get wireBusy() { return false; }
+  get wireBusy() {
+    return false;
+  }
   get stats() {
     return {
-      ...this.#capture?.stats, source: "Demo tone", demo: true,
-      state: this.#state, active: this.#state === "listening", wireBusy: false,
+      ...this.#capture?.stats,
+      source: "Demo tone",
+      demo: true,
+      state: this.#state,
+      active: this.#state === "listening",
+      wireBusy: false,
       reconnectRequired: false,
     };
   }
-  wavBytes() { return this.#capture?.wavBytes() ?? null; }
-  #update() { try { this.onUpdate(this.stats); } catch { /* UI observer only. */ } }
+  wavBytes() {
+    return this.#capture?.wavBytes() ?? null;
+  }
+  #update() {
+    try {
+      this.onUpdate(this.stats);
+    } catch {
+      /* UI observer only. */
+    }
+  }
   start() {
-    if (this.#closed) return Promise.reject(new Error("Audio monitor has been closed"));
-    if (this.#session) return Promise.reject(new Error("Audio is already starting or listening"));
+    if (this.#closed)
+      return Promise.reject(new Error("Audio monitor has been closed"));
+    if (this.#session)
+      return Promise.reject(
+        new Error("Audio is already starting or listening"),
+      );
     let context, resumed;
-    try { context = this.contextFactory(); resumed = Promise.resolve(context.resume()); }
-    catch (error) {
+    try {
+      context = this.contextFactory();
+      resumed = Promise.resolve(context.resume());
+    } catch (error) {
       if (context) void Promise.resolve(context.close()).catch(() => {});
       return Promise.reject(error);
     }
     const session = { context, cancel: deferred(), seq: 0, stop: false };
     this.#session = session;
     this.#state = "starting";
-    session.started = Promise.race([resumed, session.cancel.promise]).then(() => {
-      if (session.stop) return;
-      this.#capture = new AudioCapture(this.limitSeconds);
-      session.gain = context.createGain();
-      session.gain.gain.value = 0.08;
-      session.gain.connect(context.destination);
-      session.source = context.createOscillator();
-      session.source.frequency.value = 440;
-      session.source.connect(session.gain);
-      session.source.start();
-      session.since = this.now();
-      this.#state = "listening";
-      session.timer = setInterval(() => this.#tick(session), 100);
-      this.#update();
-      return this.stats;
-    }).catch(async (error) => {
-      await this.#release(session);
-      throw error;
-    });
+    session.started = Promise.race([resumed, session.cancel.promise])
+      .then(() => {
+        if (session.stop) return;
+        this.#capture = new AudioCapture(this.limitSeconds);
+        session.gain = context.createGain();
+        session.gain.gain.value = 0.08;
+        session.gain.connect(context.destination);
+        session.source = context.createOscillator();
+        session.source.frequency.value = 440;
+        session.source.connect(session.gain);
+        session.source.start();
+        session.since = this.now();
+        this.#state = "listening";
+        session.timer = setInterval(() => this.#tick(session), 100);
+        this.#update();
+        return this.stats;
+      })
+      .catch(async (error) => {
+        await this.#release(session);
+        throw error;
+      });
     this.#update();
     return session.started;
   }
   #tick(session) {
     if (this.#session !== session || this.#state !== "listening") return;
-    const blocks = Math.min(Math.ceil(RATE * this.limitSeconds / BLOCK),
-      Math.floor((this.now() - session.since) * RATE / 1000 / BLOCK));
+    const blocks = Math.min(
+      Math.ceil((RATE * this.limitSeconds) / BLOCK),
+      Math.floor(((this.now() - session.since) * RATE) / 1000 / BLOCK),
+    );
     while (session.seq < blocks) {
       const p = new Uint8Array(BLOCK + 4);
-      p[0] = session.seq & 255; p[1] = session.seq >>> 8; p[3] = 1;
+      p[0] = session.seq & 255;
+      p[1] = session.seq >>> 8;
+      p[3] = 1;
       for (let i = 0; i < BLOCK; i++) {
-        const x = Math.round(2621 * Math.sin(2 * Math.PI * 440 * (session.seq * BLOCK + i) / RATE));
+        const x = Math.round(
+          2621 *
+            Math.sin((2 * Math.PI * 440 * (session.seq * BLOCK + i)) / RATE),
+        );
         const sign = x < 0 ? 128 : 0;
         const magnitude = Math.min(32635, Math.abs(x)) + 132;
         const exponent = Math.floor(Math.log2(magnitude)) - 7;
-        p[i + 4] = ~(sign | exponent << 4 | (magnitude >> (exponent + 3) & 15)) & 255;
+        p[i + 4] =
+          ~(sign | (exponent << 4) | ((magnitude >> (exponent + 3)) & 15)) &
+          255;
       }
       this.#capture.accept(p);
       session.seq++;
@@ -416,10 +601,18 @@ export class DemoAudioMonitor {
   }
   async #release(session) {
     clearInterval(session.timer);
-    try { session.source?.stop(); session.source?.disconnect(); session.gain?.disconnect(); }
-    finally {
-      try { await session.context.close(); }
-      finally { this.#session = null; this.#state = "idle"; this.#update(); }
+    try {
+      session.source?.stop();
+      session.source?.disconnect();
+      session.gain?.disconnect();
+    } finally {
+      try {
+        await session.context.close();
+      } finally {
+        this.#session = null;
+        this.#state = "idle";
+        this.#update();
+      }
     }
   }
   stop() {
@@ -430,12 +623,19 @@ export class DemoAudioMonitor {
     session.stop = true;
     session.cancel.resolve();
     this.#state = "stopping";
-    session.stopping = session.started.catch(() => {}).then(() => {
-      if (this.#session === session) return this.#release(session);
-    });
+    session.stopping = session.started
+      .catch(() => {})
+      .then(() => {
+        if (this.#session === session) return this.#release(session);
+      });
     this.#update();
     return session.stopping;
   }
-  async close() { this.#closed = true; await this.stop(); }
-  dispose() { return this.close(); }
+  async close() {
+    this.#closed = true;
+    await this.stop();
+  }
+  dispose() {
+    return this.close();
+  }
 }

@@ -7,7 +7,10 @@ import {
   parseFrequencies,
   parseSurvey,
 } from "./js/observations.mjs";
-import { validateCatalog, readFirmwareDownload } from "./js/catalog.mjs?v=0.1.0-2";
+import {
+  validateCatalog,
+  readFirmwareDownload,
+} from "./js/catalog.mjs?v=0.1.0-2";
 import { DemoRadio } from "./js/demo.mjs";
 import { FeatureConsole } from "./js/features.mjs";
 
@@ -69,7 +72,10 @@ function availability() {
   const locked = busy || flashing || !!features?.wireBusy;
   document
     .querySelectorAll("[data-radio]")
-    .forEach((b) => (b.disabled = !connected || locked || b.dataset.unavailable === "true"));
+    .forEach(
+      (b) =>
+        (b.disabled = !connected || locked || b.dataset.unavailable === "true"),
+    );
   $("connect-serial").disabled =
     connected || busy || !globalThis.isSecureContext || !navigator.serial;
   $("connect-ble").disabled =
@@ -79,7 +85,7 @@ function availability() {
   $("disconnect").hidden = !connected;
   $("disconnect").disabled = locked;
   $("demo").disabled = busy || connected;
-  $("refresh-releases").disabled = busy;
+  $("refresh-releases").disabled = locked;
   $("preflight").disabled =
     locked ||
     transport?.kind !== "serial" ||
@@ -136,8 +142,8 @@ function connectedDisplay(label) {
         ? "BLUETOOTH LE"
         : "SYNTHETIC DEMO";
 }
-async function disconnect({ stopOwned = true } = {}) {
-  await features?.stopAudio();
+async function disconnect({ stopOwned = true, audioStopped = false } = {}) {
+  if (!audioStopped) await features?.stopAudio();
   const previous = radio;
   if (ownedSurveyRun !== null && previous) {
     if (stopOwned) {
@@ -320,7 +326,12 @@ async function keys(sequence) {
   await refresh();
 }
 function switchTab(name) {
-  if (!["control", "survey", "events", "pictures", "audio", "firmware"].includes(name)) name = "control";
+  if (
+    !["control", "survey", "events", "pictures", "audio", "firmware"].includes(
+      name,
+    )
+  )
+    name = "control";
   tab = name;
   document
     .querySelectorAll(".tab-panel")
@@ -637,10 +648,19 @@ async function install() {
 }
 
 features = new FeatureConsole({
-  radio: () => radio, transport: () => transport,
+  radio: () => radio,
+  transport: () => transport,
   locked: () => busy || flashing,
-  run: action, refresh, switchTab, notice, activity, availability, invalidPreflight,
+  run: action,
+  refresh,
+  switchTab,
+  notice,
+  activity,
+  availability,
+  invalidPreflight,
   invalidatePreflight: invalidPreflight,
+  connectionLost: () => disconnect({ stopOwned: false, audioStopped: true }),
+  surveyActive: () => surveyRunning || ownedSurveyRun !== null,
 });
 $("connect-serial").addEventListener("click", () => connect("serial"));
 $("connect-ble").addEventListener("click", () => connect("ble"));
@@ -730,13 +750,24 @@ $("survey-form").addEventListener("submit", (e) => {
       threshold > 20
     )
       throw new Error("Check the dwell time and busy threshold.");
-    const reply = await radio.command(
-      `survey start ${dwell} ${threshold} ${frequencies.map((f) => (f / 1e6).toFixed(5)).join(" ")}`,
-    );
+    let started;
+    try {
+      const reply = await radio.command(
+        `survey start ${dwell} ${threshold} ${frequencies.map((f) => (f / 1e6).toFixed(5)).join(" ")}`,
+      );
+      started = parseSurvey(reply).header;
+    } catch (error) {
+      throw new Error(
+        `Survey start outcome is unconfirmed: ${error.message}. Check the radio and stop the survey there if necessary.`,
+      );
+    }
+    if (!started.running)
+      throw new Error("The radio refused this survey plan.");
+    ownedSurveyRun = started.run;
+    surveyRunning = true;
     await readSurvey();
     if (!surveyRunning)
-      throw new Error(reply.trim() || "The radio refused this survey plan.");
-    ownedSurveyRun = capture.previous.run;
+      throw new Error("The survey stopped before the follow-up read.");
     activity(`Started a ${frequencies.length}-channel survey.`);
   });
 });
@@ -820,7 +851,12 @@ $("clear-activity").addEventListener("click", () => {
   $("activity-count").textContent = "0";
 });
 window.addEventListener("beforeunload", (event) => {
-  if (flashing || ownedSurveyRun !== null || features.wireBusy || features.pictureAbort) {
+  if (
+    flashing ||
+    ownedSurveyRun !== null ||
+    features.wireBusy ||
+    features.pictureAbort
+  ) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -840,8 +876,10 @@ async function poll() {
             const ui = await current.ui();
             if (current === radio) renderUi(ui);
           }
-          if (tab === "survey" && !busy && !flashing && !features.wireBusy) await readSurvey();
-          if (!busy && !flashing && !features.wireBusy) await features.poll(tab);
+          if (tab === "survey" && !busy && !flashing && !features.wireBusy)
+            await readSurvey();
+          if (!busy && !flashing && !features.wireBusy)
+            await features.poll(tab);
           pollErrors = 0;
         }
       } catch (error) {

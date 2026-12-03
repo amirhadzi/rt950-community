@@ -14,8 +14,12 @@ export const SSTV = Object.freeze({
   chunkSize: 232,
 });
 const MODES = new Map([
-  [0, "Unknown"], [8, "Robot 36"], [44, "Martin M1"],
-  [60, "Scottie S1"], [95, "PD120"], [99, "PD90"],
+  [0, "Unknown"],
+  [8, "Robot 36"],
+  [44, "Martin M1"],
+  [60, "Scottie S1"],
+  [95, "PD120"],
+  [99, "PD90"],
 ]);
 const transfers = new WeakSet();
 const decoder = new TextDecoder("utf-8");
@@ -25,7 +29,9 @@ const BUSY_PAUSE_MS = 50;
 
 export class PictureChangedError extends Error {
   constructor() {
-    super("This SSTV slot changed during transfer. Refresh the slots and try again.");
+    super(
+      "This SSTV slot changed during transfer. Refresh the slots and try again.",
+    );
     this.name = "PictureChangedError";
   }
 }
@@ -33,7 +39,8 @@ export class PictureChangedError extends Error {
 function asBytes(value) {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (ArrayBuffer.isView(value))
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   throw new TypeError("Expected picture bytes");
 }
 function slotNumber(slot) {
@@ -46,24 +53,45 @@ function abortError() {
   error.name = "AbortError";
   return error;
 }
-function checkSignal(signal) { if (signal?.aborted) throw abortError(); }
+function checkSignal(signal) {
+  if (signal?.aborted) throw abortError();
+}
 function abortable(promise, signal) {
   if (!signal) return promise;
   // Still observe an already-submitted LINK request after cancellation. It must
   // consume its own reply/timeout before Link releases its single-flight queue.
   return new Promise((resolve, reject) => {
-    const abort = () => { cleanup(); reject(abortError()); };
+    const abort = () => {
+      cleanup();
+      reject(abortError());
+    };
     const cleanup = () => signal.removeEventListener("abort", abort);
     signal.addEventListener("abort", abort, { once: true });
-    promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
+    );
     if (signal.aborted) abort();
   });
 }
 function wait(ms, signal) {
   checkSignal(signal);
   return new Promise((resolve, reject) => {
-    const abort = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); reject(abortError()); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, ms);
+    const abort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
   });
@@ -76,13 +104,24 @@ function wait(ms, signal) {
  */
 export function parseSstvHeader(input) {
   const bytes = asBytes(input);
-  if (bytes.length !== SSTV.headerSize) throw new ProtocolError("SSTV header must contain exactly 64 bytes");
-  if (bytes[0] !== 83 || bytes[1] !== 83 || bytes[2] !== 84 || bytes[3] !== 86) return null;
+  if (bytes.length !== SSTV.headerSize)
+    throw new ProtocolError("SSTV header must contain exactly 64 bytes");
+  if (bytes[0] !== 83 || bytes[1] !== 83 || bytes[2] !== 84 || bytes[3] !== 86)
+    return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const kind = bytes[5], vis = bytes[6], width = view.getUint16(8, true), lines = view.getUint16(10, true);
-  if (bytes[4] !== 1 || ![1, 2].includes(kind) || width !== SSTV.width || (lines !== 0xffff && lines > SSTV.maxLines))
+  const kind = bytes[5],
+    vis = bytes[6],
+    width = view.getUint16(8, true),
+    lines = view.getUint16(10, true);
+  if (
+    bytes[4] !== 1 ||
+    ![1, 2].includes(kind) ||
+    width !== SSTV.width ||
+    (lines !== 0xffff && lines > SSTV.maxLines)
+  )
     throw new ProtocolError("Unsupported SSTV picture header");
-  const name = bytes.subarray(20, 36), end = name.findIndex(byte => byte === 0 || byte === 255);
+  const name = bytes.subarray(20, 36),
+    end = name.findIndex((byte) => byte === 0 || byte === 255);
   const freq10 = view.getUint32(16, true);
   return {
     kind: kind === 1 ? "received" : "to send",
@@ -104,14 +143,17 @@ export function parseSstvHeader(input) {
 export function rgb565ToRgba(input) {
   const bytes = asBytes(input);
   if (bytes.length % 2) throw new RangeError("An RGB565 pixel needs two bytes");
-  if (bytes.length > MAX_PIXELS) throw new RangeError("Picture exceeds 320 × 256 pixels");
+  if (bytes.length > MAX_PIXELS)
+    throw new RangeError("Picture exceeds 320 × 256 pixels");
   const rgba = new Uint8ClampedArray(bytes.length * 2);
   for (let at = 0; at < bytes.length; at += 2) {
-    const pixel = bytes[at] | bytes[at + 1] << 8;
-    const red = pixel >>> 11, green = pixel >>> 5 & 63, blue = pixel & 31;
-    rgba[at * 2] = red << 3 | red >>> 2;
-    rgba[at * 2 + 1] = green << 2 | green >>> 4;
-    rgba[at * 2 + 2] = blue << 3 | blue >>> 2;
+    const pixel = bytes[at] | (bytes[at + 1] << 8);
+    const red = pixel >>> 11,
+      green = (pixel >>> 5) & 63,
+      blue = pixel & 31;
+    rgba[at * 2] = (red << 3) | (red >>> 2);
+    rgba[at * 2 + 1] = (green << 2) | (green >>> 4);
+    rgba[at * 2 + 2] = (blue << 3) | (blue >>> 2);
     rgba[at * 2 + 3] = 255;
   }
   return rgba;
@@ -123,32 +165,63 @@ function context(radio, signal, picture) {
     throw new Error("Connect to the radio before reading stored pictures");
   // Offsets are published only for layout 3. Do not guess during migration or
   // when a future firmware has changed the storage layout.
-  if (radio.info.layout !== SSTV.layout || radio.info.storedLayout !== SSTV.layout)
-    throw new Error("Stored picture reads require firmware and storage layout 3");
-  if (transfers.has(radio)) throw new Error("A picture operation is already in progress");
-  const slow = !!(radio.transport?.slow || radio.link.transport?.slow || radio.transport?.kind === "ble");
-  return { radio, info: radio.info, link: radio.link, signal,
-    deadline: performance.now() + (picture ? (slow ? 20 * 60000 : 3 * 60000) : 60000),
-    requestTimeout: slow ? 12000 : 4000 };
+  if (
+    radio.info.layout !== SSTV.layout ||
+    radio.info.storedLayout !== SSTV.layout
+  )
+    throw new Error(
+      "Stored picture reads require firmware and storage layout 3",
+    );
+  if (transfers.has(radio))
+    throw new Error("A picture operation is already in progress");
+  const slow = !!(
+    radio.transport?.slow ||
+    radio.link.transport?.slow ||
+    radio.transport?.kind === "ble"
+  );
+  return {
+    radio,
+    info: radio.info,
+    link: radio.link,
+    signal,
+    deadline:
+      performance.now() + (picture ? (slow ? 20 * 60000 : 3 * 60000) : 60000),
+    requestTimeout: slow ? 12000 : 4000,
+  };
 }
 function check(context) {
   checkSignal(context.signal);
-  if (context.radio.info !== context.info || context.radio.link !== context.link || context.link.closed)
+  if (
+    context.radio.info !== context.info ||
+    context.radio.link !== context.link ||
+    context.link.closed
+  )
     throw new Error("Radio connection changed during picture transfer");
   if (performance.now() >= context.deadline)
     throw new TimeoutError("Stored picture read deadline exceeded");
 }
-function sameBytes(a, b) { return a.length === b.length && a.every((value, i) => value === b[i]); }
+function sameBytes(a, b) {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 async function readBlock(context, slot, offset, length) {
   check(context);
   const pixelsEnd = SSTV.pixelOffset + MAX_PIXELS;
   // Restrict even internal callers to one exact header or the known pixel area.
   // Never read calibration, another slot, padding, boot fonts, or update data.
-  if (!Number.isInteger(length) || length < 1 || length > SSTV.chunkSize ||
-      !Number.isInteger(offset) || !((offset === 0 && length === SSTV.headerSize) ||
-      (offset >= SSTV.pixelOffset && offset + length <= pixelsEnd)))
-    throw new RangeError("Picture read is outside a known SSTV header or pixel region");
+  if (
+    !Number.isInteger(length) ||
+    length < 1 ||
+    length > SSTV.chunkSize ||
+    !Number.isInteger(offset) ||
+    !(
+      (offset === 0 && length === SSTV.headerSize) ||
+      (offset >= SSTV.pixelOffset && offset + length <= pixelsEnd)
+    )
+  )
+    throw new RangeError(
+      "Picture read is outside a known SSTV header or pixel region",
+    );
   const address = SSTV.base + slotNumber(slot) * SSTV.slotSize + offset;
   const payload = new Uint8Array(6);
   payload[0] = 0; // DATA_READ/READ; a read, never ERASE/PROGRAM or CRC work.
@@ -158,19 +231,32 @@ async function readBlock(context, slot, offset, length) {
   for (let attempt = 0; attempt <= BUSY_MS / BUSY_PAUSE_MS; attempt++) {
     check(context);
     try {
-      const result = await abortable(context.link.ok(TYPES.DATA_READ, payload, {
-        timeoutMs: Math.max(1, Math.min(context.requestTimeout, context.deadline - performance.now())),
-      }), context.signal);
+      const result = await abortable(
+        context.link.ok(TYPES.DATA_READ, payload, {
+          timeoutMs: Math.max(
+            1,
+            Math.min(
+              context.requestTimeout,
+              context.deadline - performance.now(),
+            ),
+          ),
+        }),
+        context.signal,
+      );
       check(context);
       const bytes = asBytes(result);
-      if (bytes.length !== length) throw new ProtocolError("The radio returned an incomplete SSTV block");
+      if (bytes.length !== length)
+        throw new ProtocolError("The radio returned an incomplete SSTV block");
       return bytes.slice();
     } catch (error) {
       check(context);
       // Explicit BUSY means no bytes were read. Timeouts/disconnects are surfaced
       // without automatic replay; no write-like operation exists in this module.
       if (error.status !== 7 || performance.now() >= busyDeadline) throw error;
-      await wait(Math.min(BUSY_PAUSE_MS, Math.max(1, busyDeadline - performance.now())), context.signal);
+      await wait(
+        Math.min(BUSY_PAUSE_MS, Math.max(1, busyDeadline - performance.now())),
+        context.signal,
+      );
     }
   }
   throw new Error("Picture storage remained busy");
@@ -186,11 +272,15 @@ export async function listPictures(radio, { signal } = {}) {
   try {
     const result = [];
     for (let slot = 0; slot < SSTV.slotCount; slot++) {
-      const info = parseSstvHeader(await readBlock(ctx, slot, 0, SSTV.headerSize));
+      const info = parseSstvHeader(
+        await readBlock(ctx, slot, 0, SSTV.headerSize),
+      );
       result.push({ slot, info, empty: info === null });
     }
     return result;
-  } finally { transfers.delete(radio); }
+  } finally {
+    transfers.delete(radio);
+  }
 }
 
 /** Retrieve only finalized stored rows. The final header comparison must pass
@@ -204,17 +294,31 @@ export async function fetchPicture(radio, slot, { signal, onProgress } = {}) {
   const ctx = context(radio, signal, true);
   transfers.add(radio);
   try {
-    const start = await readBlock(ctx, slot, 0, SSTV.headerSize), info = parseSstvHeader(start);
+    const start = await readBlock(ctx, slot, 0, SSTV.headerSize),
+      info = parseSstvHeader(start);
     if (!info) throw new Error("This SSTV slot is empty");
-    if (info.lines === null) throw new Error("This SSTV picture is still being received; refresh after reception ends");
-    if (info.lines === 0) throw new Error("This SSTV slot has no stored picture lines");
+    if (info.lines === null)
+      throw new Error(
+        "This SSTV picture is still being received; refresh after reception ends",
+      );
+    if (info.lines === 0)
+      throw new Error("This SSTV slot has no stored picture lines");
     const pixels = new Uint8Array(info.width * info.lines * 2);
     const progress = (stage, completed) => {
-      try { onProgress?.({ slot, stage, completed, total: pixels.length }); } catch { /* Display observers do not control reads. */ }
+      try {
+        onProgress?.({ slot, stage, completed, total: pixels.length });
+      } catch {
+        /* Display observers do not control reads. */
+      }
     };
     progress("pixels", 0);
     for (let offset = 0; offset < pixels.length; offset += SSTV.chunkSize) {
-      const block = await readBlock(ctx, slot, SSTV.pixelOffset + offset, Math.min(SSTV.chunkSize, pixels.length - offset));
+      const block = await readBlock(
+        ctx,
+        slot,
+        SSTV.pixelOffset + offset,
+        Math.min(SSTV.chunkSize, pixels.length - offset),
+      );
       pixels.set(block, offset);
       progress("pixels", offset + block.length);
     }
@@ -223,7 +327,9 @@ export async function fetchPicture(radio, slot, { signal, onProgress } = {}) {
     progress("verified", pixels.length);
     check(ctx);
     return { slot, info, width: info.width, height: info.lines, pixels };
-  } finally { transfers.delete(radio); }
+  } finally {
+    transfers.delete(radio);
+  }
 }
 
 /** Original synthetic colour geometry for an explicit demo. No RF data or art. */
@@ -231,15 +337,38 @@ export function demoPicture(slot = 1) {
   slotNumber(slot);
   const pixels = new Uint8Array(MAX_PIXELS);
   const view = new DataView(pixels.buffer);
-  for (let y = 0; y < SSTV.maxLines; y++) for (let x = 0; x < SSTV.width; x++) {
-    const red = Math.floor(x * 31 / (SSTV.width - 1));
-    const green = Math.floor(y * 63 / (SSTV.maxLines - 1));
-    const blue = ((x >> 5) + (y >> 5) + slot) % 2 ? 31 : 4;
-    const grid = x % 40 === 0 || y % 32 === 0;
-    view.setUint16((y * SSTV.width + x) * 2, grid ? 0xffff : red << 11 | green << 5 | blue, true);
-  }
-  const info = { kind: slot === 0 ? "to send" : "received", mode: "Synthetic demo", vis: 0,
-    complete: true, lines: SSTV.maxLines, width: SSTV.width, freq: null, frequencyHz: null,
-    freq10: 0, name: "Synthetic demo", seq: slot + 1, utc: 0 };
-  return { slot, info, width: SSTV.width, height: SSTV.maxLines, pixels, synthetic: true };
+  for (let y = 0; y < SSTV.maxLines; y++)
+    for (let x = 0; x < SSTV.width; x++) {
+      const red = Math.floor((x * 31) / (SSTV.width - 1));
+      const green = Math.floor((y * 63) / (SSTV.maxLines - 1));
+      const blue = ((x >> 5) + (y >> 5) + slot) % 2 ? 31 : 4;
+      const grid = x % 40 === 0 || y % 32 === 0;
+      view.setUint16(
+        (y * SSTV.width + x) * 2,
+        grid ? 0xffff : (red << 11) | (green << 5) | blue,
+        true,
+      );
+    }
+  const info = {
+    kind: slot === 0 ? "to send" : "received",
+    mode: "Synthetic demo",
+    vis: 0,
+    complete: true,
+    lines: SSTV.maxLines,
+    width: SSTV.width,
+    freq: null,
+    frequencyHz: null,
+    freq10: 0,
+    name: "Synthetic demo",
+    seq: slot + 1,
+    utc: 0,
+  };
+  return {
+    slot,
+    info,
+    width: SSTV.width,
+    height: SSTV.maxLines,
+    pixels,
+    synthetic: true,
+  };
 }
