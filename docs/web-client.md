@@ -263,13 +263,16 @@ token only during the build and keeps firmware downloads on the Pages origin.
 
 With the owner's approval, the allowlisted client was published separately in
 [rt950-web](https://github.com/amirhadzi/rt950-web) and deployed to
-[GitHub Pages](https://amirhadzi.github.io/rt950-web/). This development repository
-remains private. The public experimental release contains the two verified neutral
-firmware profiles, their source archive, checksums and notices; personal images,
-artwork, backups and received traffic were excluded.
+[GitHub Pages](https://amirhadzi.github.io/rt950-web/). The firmware repository is
+now public, and its [experimental release](https://github.com/amirhadzi/rt950-community/releases/tag/v0.1.0-experimental)
+contains the two verified neutral firmware profiles, their source archive,
+checksums and notices. Personal images, artwork, backups and received traffic
+are excluded. The older public web-repository downloads remain available for
+existing links.
 
-The public repo uses `WEB_PAGES_ENABLED=true`, `WEB_RELEASE_CHANNEL=experimental`
-and GitHub Actions as the Pages source. The `github-pages` environment allows
+The public web repo uses `WEB_PAGES_ENABLED=true`, `WEB_RELEASE_CHANNEL=experimental`
+and `WEB_FIRMWARE_REPOSITORY=amirhadzi/rt950-community`, with GitHub Actions as the
+Pages source. The `github-pages` environment allows
 branch `main` and tags `v*` as separate deployment rules. Release-triggered runs
 use the tag as `GITHUB_REF` even when building default-branch client source.
 
