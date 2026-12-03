@@ -15,6 +15,7 @@ bench = []
 hf-digital = []
 dv-metadata = ["hf-digital", "dep:udstar", "dep:uc4fm"]
 rx-audio-probe = ["dv-metadata"]
+c4fm-speech = ["dv-metadata", "uc4fm/payload", "dep:umvoice", "umvoice/codec"]
 
 [dependencies]
 uafsk.workspace = true
@@ -25,6 +26,7 @@ udsp.workspace = true
 usstv.workspace = true
 udstar = { workspace = true, optional = true }
 uc4fm = { workspace = true, optional = true }
+umvoice = { workspace = true, optional = true }
 
 [dev-dependencies]
 ferrite-fuzzkit.workspace = true

@@ -72,8 +72,10 @@ pub enum Decoder {
     Psk31(crate::psk31::Rx, u16),
     #[cfg(feature = "dv-metadata")]
     Dstar(udstar::Receiver, u16),
-    #[cfg(feature = "dv-metadata")]
+    #[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
     C4fm(uc4fm::Receiver, u16),
+    #[cfg(feature = "c4fm-speech")]
+    C4fmVoice(crate::c4voice::Voice, u16),
 }
 
 /// The original transition-tracking modem and the board-calibrated 1600/2 modem
@@ -198,7 +200,10 @@ impl Decoder {
     pub fn reset_metadata(&mut self) -> bool {
         match self {
             Self::Dstar(d, _) => d.reset(),
+            #[cfg(not(feature = "c4fm-speech"))]
             Self::C4fm(d, _) => d.reset(),
+            #[cfg(feature = "c4fm-speech")]
+            Self::C4fmVoice(d, _) => d.reset(),
             _ => return false,
         }
         true
@@ -229,8 +234,10 @@ impl Decoder {
             Decoder::Psk31(_, run) => Claim::Psk31(*run),
             #[cfg(feature = "dv-metadata")]
             Decoder::Dstar(_, run) => Claim::Dstar(*run),
-            #[cfg(feature = "dv-metadata")]
+            #[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
             Decoder::C4fm(_, run) => Claim::C4fm(*run),
+            #[cfg(feature = "c4fm-speech")]
+            Decoder::C4fmVoice(_, run) => Claim::C4fm(*run),
             _ => Claim::None,
         }
     }
@@ -330,8 +337,10 @@ impl Decoder {
             Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
             #[cfg(feature = "dv-metadata")]
             Decoder::Dstar(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::Dstar(header)))),
-            #[cfg(feature = "dv-metadata")]
+            #[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
             Decoder::C4fm(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
+            #[cfg(feature = "c4fm-speech")]
+            Decoder::C4fmVoice(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
         }
     }
 
@@ -377,10 +386,17 @@ fn set_dstar(slot: &mut Decoder, run: u16) {
     *slot = Decoder::Dstar(const { udstar::Receiver::new() }, run);
 }
 
-#[cfg(feature = "dv-metadata")]
+#[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
 #[inline(never)]
 fn set_c4fm(slot: &mut Decoder, run: u16) {
     *slot = Decoder::C4fm(const { uc4fm::Receiver::new() }, run);
+}
+
+#[cfg(feature = "c4fm-speech")]
+#[inline(never)]
+fn set_c4fm(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::C4fmVoice(const { crate::c4voice::Voice::new() }, run);
+    if let Decoder::C4fmVoice(voice, _) = slot { voice.reset(); }
 }
 
 /// The live receiver and the ADC replay share the pager modem code. A direct function pointer
