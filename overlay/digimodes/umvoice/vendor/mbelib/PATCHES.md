@@ -1,0 +1,40 @@
+# mbelib subset and changes
+
+Source: [szechyjs/mbelib](https://github.com/szechyjs/mbelib/tree/9a04ed5c78176a9965f3d43f7aa1b1f5330e771f),
+revision `9a04ed5c78176a9965f3d43f7aa1b1f5330e771f`, version 1.3.0.
+`UPSTREAM.json` records the SHA-256 hashes of the original files. The original
+ISC notice is retained in each derived C/table file and `COPYRIGHT`.
+`README.upstream.md` retains the original patent notice. This import does not
+make a patent-clearance claim. No code from mbelib-neo or a GPL decoder is used.
+Trailing spaces and line endings in the retained README are normalized.
+
+Changes by the RT-950 community project, December 2026:
+
+1. Retain only 49-bit AMBE+2 2450 parameter decoding, its codebooks, the 8 kHz
+   synthesis window and required synthesis/history functions. Remove unrelated
+   codecs, channel FEC, debug printing, file/string output and unused wrappers.
+   The copied parameter layout remains 1,164 bytes.
+2. Prefix functions with `umvoice_`; make codebooks/window private read-only
+   arrays. Preserve their original values.
+3. Use single-precision constants, `logf` and `expf`. Fixed unvoiced quality is
+   three; there is no runtime quality setting or error-print/abort path.
+4. Replace per-sample synthesis trigonometry with 160-sample oscillator
+   recurrence. Original `cosf`/`sinf` initialize phase/step for each oscillator.
+   Random-number calls retain their order. Phases still follow upstream's
+   accumulation; long-duration precision and target timing need measurement.
+5. Replace process-global `rand()` with caller-owned xorshift32 state. Zero
+   seeds select `0x6d2b79f5`; the upper 24 bits scale by `2^-24`. The unvoiced
+   waveform therefore differs from upstream libc's random sequence. No mutable
+   global decoder state or heap allocation is used.
+6. Clamp the upper interpolation neighbour to array index 56 in both Sum43
+   and c2. At maximum harmonic count, upstream evaluates index 57 even when
+   its interpolation weight is zero. A generated repeated-pitch case reproduces
+   the out-of-bounds read under UBSan without this guard.
+7. Add `bridge.c` and `codec.h`: initialize complete state in place, reject
+   non-binary input, validate finite/bounded parameters, mute unsupported tone
+   and erasure frames, and clear history on failure. The bridge returns finite
+   clipped PCM. Its limits are defensive bounds, not received error-rate
+   estimates. A valid parameter vector does not prove an uncorrupted voice unit.
+
+The original Rust wrapper, build script and bridge use the crate's ISC licence.
+Redistributions must retain the original notices as well as the patch record.

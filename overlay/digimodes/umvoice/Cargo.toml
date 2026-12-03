@@ -1,0 +1,15 @@
+[package]
+name = "umvoice"
+version = "0.1.0"
+edition = "2021"
+license = "ISC"
+description = "Optional fixed-storage AMBE+2 2450 speech synthesis"
+readme = "README.md"
+publish = false
+build = "build.rs"
+
+[features]
+default = []
+codec = []
+
+[dependencies]
