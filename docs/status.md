@@ -22,11 +22,22 @@ repeater tables use lossless field dictionaries where beneficial. These changes
 provide diagnostics and display history; they do not establish improved live
 pager decoding.
 
-The installed normal TX game image is now build `b0097b0b553cbf64`, with all 424
+The 2 December normal TX game image was build `b0097b0b553cbf64`, with all 424
 settings bytes and the selected Hacker theme retained. Its verified assets
 include the original boot picture, all 704 repeaters and the opening-area game.
 It has 26 KiB free application flash. The earlier
 [Signals build](signals-verification.md) and its 29 KiB margin are historical.
+
+The current development branch includes the active-memory APRS routing fix and
+[a recorded APRS field comparison](aprs-field-validation.md). Four live frames
+were received with squelch open; two saved packets were independently decoded
+from the same receiver audio. Normal squelch acquisition still needs a controlled
+comparison using the same transmitted packet.
+
+[Optional D-STAR and C4FM receivers](digital-metadata.md) add CRC-checked radio
+headers and FICH metadata. They do not decode speech or transmit digital modes.
+Their host tests and handset validation have separate scopes; a nearby repeater
+listing or an RSSI reading is not a protocol decode.
 
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and
