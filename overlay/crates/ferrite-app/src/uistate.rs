@@ -438,9 +438,7 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
         kn(l, "theme", ferrite_ui::theme::get() as u32);
     }
     #[cfg(feature = "rx-audio-probe")]
-    if cx.live.rx_probe != ferrite_core::rxprobe::Status::default()
-        && let Some(l) = d.ln()
-    {
+    if let Some(l) = (cx.live.rx_probe != ferrite_core::rxprobe::Status::default()).then(|| d.ln()).flatten() {
         let s = cx.live.rx_probe;
         l.push(b"rxprobe");
         kn(l, "phase", s.phase as u32);
