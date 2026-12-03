@@ -1,0 +1,66 @@
+# Experimental D-STAR and C4FM reception
+
+This work adds receive-only metadata decoders. It does not decode digital speech
+or connect to the WIRES-X network. Keep this capability experimental until a
+known transmission has been decoded through the handset's actual receive path.
+
+The implementations use the published protocol specifications:
+
+- [JARL D-STAR standard](https://www.jarl.org/English/7_dstar/STD6_0_E.pdf),
+  radio headers and the scrambling, interleaving and convolutional-code appendices.
+- [Yaesu amateur radio digital specification](https://www.yaesu.com/Files/DFDF4D53-1B78-7375-E6C7A6E4B192BE13/Yaesu_Amateur%20Radio%20Digital%20Specs_1V02_EN-GB.pdf),
+  C4FM symbol mapping, FICH, convolutional coding and extended Golay coding.
+
+The code is independently written. No AMBE implementation, voice codec, external
+decoder implementation or received recording is included.
+
+## What a result means
+
+D-STAR reports source, destination and repeater fields only after the complete
+radio header passes its CRC. Slow data and speech are not decoded.
+
+C4FM reports the CRC-checked Frame Information Channel, including frame type,
+data mode and frame numbering. Callsigns are carried in a separate channel and
+are not decoded by this first receiver. A detected sync pattern alone is never
+reported as a validated header.
+
+The receivers accept signed 24 kHz mono discriminator samples. This is
+demodulated audio, not RF I/Q. Ordinary speaker audio, de-emphasis, high-pass
+coupling, clipping and sample gaps can prevent reception even when synthetic
+tests pass. The RT-950 receive path needs its own measured validation.
+
+## Offline replay
+
+The replay tool uses the same Rust receiver crates intended for the handset:
+
+```sh
+cargo run --release --manifest-path tools/digital-replay/Cargo.toml -- \
+  dstar private/discriminator-24k.wav
+cargo run --release --manifest-path tools/digital-replay/Cargo.toml -- \
+  c4fm private/discriminator-24k.wav
+```
+
+Input must be a mono 16-bit PCM WAV at 24000 samples per second. Resampling can
+change a sample rate; it cannot recover information removed by the receiver's
+analog filters. The tool reports validated records as JSON lines. Header bytes
+are represented as hexadecimal to preserve the exact received values. The
+reported sample index is the end of the processing block, not an RF timestamp.
+Summary counters go to standard error. Keep field recordings and replay output
+private, outside version control.
+
+## Optional firmware build
+
+```sh
+python tools/build.py --kind tx --dv-metadata
+```
+
+This creates a separate `tx-digital` output. Add an operator `--profile` to retain
+private artwork, theme and repeater data. Omit `--game` and remove `game_level`
+from that profile when building without the game. The game remains an optional
+build feature; it is not needed by either receiver.
+
+The selected build must pass the usual host tests, ARM flash and stack checks,
+asset verification and backup-aware flash dry run. A successful build establishes
+resource compatibility, not live D-STAR or C4FM reception. Use the installation
+guide for the radio's full firmware package rather than flashing an unreviewed
+intermediate binary.
