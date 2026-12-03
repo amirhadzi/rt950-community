@@ -17,6 +17,22 @@ investigation. See the [evidence and current release gates](docs/status.md).
 
 ## Build and verify
 
+The [browser client](docs/web-client.md) adds direct desktop Chrome USB serial
+and BT513 Bluetooth control, receiver readback, survey capture/export and cable
+updates for compatible installed firmware. It is a static application that can
+be served from GitHub Pages. Radio data and selected backup files remain local.
+Use the synthetic demo to explore the interface without connecting hardware.
+
+```sh
+node --test web/test/*.test.mjs
+node web/scripts/build.mjs --output out/web-preview
+python -m http.server 8080 --directory out/web-preview --bind 127.0.0.1
+```
+
+Open `http://localhost:8080`. The [client guide](docs/web-client.md) explains
+browser support, release catalogs and the separate Pages deployment step.
+The commands below build the radio firmware itself.
+
 Use Ubuntu, Git, Python 3.10 or newer and Rustup. The pinned upstream checkout supplies its Rust toolchain file. Install the ARM inspection tools and the simulator's native dependencies with the following command.
 
 ```sh
