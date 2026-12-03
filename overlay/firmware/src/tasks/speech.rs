@@ -78,7 +78,7 @@ impl Playback {
     pub fn sync(&mut self, slot: &mut Decoder) {
         if self.adc_late != audio::ADC_LATE.load(Relaxed) || self.dac_late != audio::DAC_LATE.load(Relaxed) { revoke(); }
         if self.epoch != epoch() {
-            if let Decoder::C4fmVoice(voice, _) = slot { voice.reset(); }
+            if let Decoder::C4fmVoice(voice, _) = slot { voice.get_mut().reset(); }
             self.drain = 0;
         }
         self.synced();
@@ -99,6 +99,7 @@ fn fill(voice: &mut ferrite_core::c4voice::Voice, half: usize) -> bool {
 /// Called before processing the next ADC half. 8 ms ADC wakes service a 16 ms DAC half.
 pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u32) {
     let Decoder::C4fmVoice(voice, _) = slot else { audio::rx_play_stop(); return };
+    let voice = voice.get_mut();
     if !valid(source) || FAULT.load(Relaxed) {
         if requested() != 0 || audio::rx_playing() { revoke(); }
         return;
@@ -142,6 +143,7 @@ pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u
 /// The first over-budget unit disables speech until an explicit new session/test.
 pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32) {
     let Decoder::C4fmVoice(voice, _) = slot else { return };
+    let voice = voice.get_mut();
     if !valid(source) || FAULT.load(Relaxed) { return; }
     if voice.ready() {
         let begin = time::cycles();

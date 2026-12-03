@@ -634,6 +634,7 @@ pub async fn task() {
             #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
             Either4::First(DspCmd::VoiceTest(on)) => {
                 if let Decoder::C4fmVoice(voice, _) = &mut slot {
+                    let voice = voice.get_mut();
                     if on && text_source != 0 && super::speech::test_source() == text_source {
                         voice.test_start();
                     } else {
@@ -646,7 +647,7 @@ pub async fn task() {
             #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
             Either4::First(DspCmd::VoiceBits(bits)) => {
                 if super::speech::test_source() == text_source && text_source != 0 {
-                    if let Decoder::C4fmVoice(voice, _) = &mut slot { voice.test_unit(bits); }
+                    if let Decoder::C4fmVoice(voice, _) = &mut slot { voice.get_mut().test_unit(bits); }
                 }
             }
             #[cfg(feature = "bench")]

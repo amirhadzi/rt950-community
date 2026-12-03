@@ -8,6 +8,39 @@ const UNITS: usize = 6; // five units arrive together; one unit of scheduling ma
 const SAMPLES: usize = 160;
 const PERIOD: u32 = 480; // 20 ms at the native 24 kHz input rate
 
+// A named modem template stays in fast flash. Codec state and speech queues are
+// initialized in their final slot; no whole-Voice template or stack copy exists.
+static INITIAL_RECEIVER: uc4fm::Receiver = uc4fm::Receiver::new();
+
+/// A safe, lazily initialized field for the decoder enum. Even a caller-created
+/// fresh Slot cannot expose uninitialized Voice state through its public API.
+pub struct Slot { value: MaybeUninit<Voice>, initialized: bool }
+
+impl Slot {
+    pub const fn new() -> Self { Self { value: MaybeUninit::uninit(), initialized: false } }
+    #[inline(never)]
+    pub fn get_mut(&mut self) -> &mut Voice {
+        if !self.initialized {
+            let ptr = self.value.as_mut_ptr();
+            // SAFETY: no reference to Voice is formed until every field is valid.
+            // The modem is copied from its immutable, pointer-free initial value.
+            // Every other field is an integer, bool, array of those, or MaybeUninit;
+            // zero is valid for each. The destination is aligned exclusive storage.
+            unsafe {
+                core::ptr::write_bytes(ptr, 0, 1);
+                core::ptr::addr_of_mut!((*ptr).receiver).copy_from_nonoverlapping(&INITIAL_RECEIVER, 1);
+            }
+            self.initialized = true;
+            // SAFETY: the fields were initialized above. reset initializes the
+            // vocoder in place before any synthesis is permitted.
+            unsafe { self.value.assume_init_mut() }.reset();
+        }
+        // SAFETY: this method is the only access to the private storage and sets
+        // initialized only after constructing a valid Voice in its final location.
+        unsafe { self.value.assume_init_mut() }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub rf_units: u32,
@@ -217,6 +250,12 @@ mod tests {
     #[test]
     fn voice_storage_is_bounded() {
         assert!(core::mem::size_of::<Voice>() < 7400);
+        assert!(core::mem::size_of::<Slot>() < 7400);
+        let mut slot = std::boxed::Box::new(Slot::new());
+        assert_eq!(slot.get_mut().stats(), Stats::default());
+        assert!(!slot.get_mut().ready());
+        slot.get_mut().stats.decoded = 7;
+        assert_eq!(slot.get_mut().stats().decoded, 7);
     }
 
     #[test]
