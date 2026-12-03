@@ -181,17 +181,38 @@ deployment to refresh a removed or changed catalog entry. Repository privacy doe
 not imply that a configured Pages website is private: review the intended audience
 before enabling it.
 
-At implementation time this repository was private, Pages was not enabled and no
-release was published. This change does not deploy a site or publish a firmware
-release. GitHub Free supports Pages for public repositories; Pages from private
-repositories requires an eligible paid plan. Making the repository public is a
-separate owner decision. See [GitHub Pages availability](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages).
+With the owner's approval, the allowlisted client was published separately in
+[rt950-web](https://github.com/amirhadzi/rt950-web) and deployed to
+[GitHub Pages](https://amirhadzi.github.io/rt950-web/). This development repository
+remains private. The public experimental release contains the two verified neutral
+firmware profiles, their source archive, checksums and notices; personal images,
+artwork, backups and received traffic were excluded.
+
+The public repo uses `WEB_PAGES_ENABLED=true`, `WEB_RELEASE_CHANNEL=experimental`
+and GitHub Actions as the Pages source. The `github-pages` environment allows
+branch `main` and tags `v*` as separate deployment rules. Release-triggered runs
+use the tag as `GITHUB_REF` even when building default-branch client source.
+
+GitHub Free supports Pages for public repositories; Pages from private repositories
+requires an eligible paid plan. See [GitHub Pages availability](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages).
 
 No application server subscription is needed. Hosting and Actions remain subject
 to GitHub's plan, storage, usage and bandwidth limits, so this is not a promise of
 unlimited free hosting. See [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
 
 ## Verification boundary
+
+On 2026-12-03, all 77 Node tests passed. Chromium 158 checks passed for demo
+control, survey/export, package/backup parsing, update gating, owned-survey cleanup
+and the 390-pixel layout. A real HTTP gzip regression verifies decoded bytes rather
+than compressed `Content-Length`, including the package SHA-256. The live HTTPS
+site successfully downloaded and validated both neutral release packages; no
+JavaScript errors, failed requests or external requests occurred. The client and
+catalog module URLs are versioned together for this update to avoid mixing cached
+modules with incompatible exports.
+
+These browser checks opened no physical radio. USB/BLE operation and flashing from
+the browser still require a supervised handset test; none is claimed here.
 
 The hosting tests use synthetic bytes and simulated GitHub responses. They cover
 the static-file allowlist, legal notices, missing files, existing-output
