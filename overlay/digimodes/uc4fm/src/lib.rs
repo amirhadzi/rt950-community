@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 
 mod fec;
+#[cfg(feature = "payload")]
+mod payload;
 mod receive;
 
 #[cfg(test)]
@@ -16,6 +18,8 @@ extern crate std;
 #[path = "../tests/common/mod.rs"]
 mod fixtures;
 
+#[cfg(feature = "payload")]
+pub use payload::{Frame, Voice};
 pub use receive::Receiver;
 
 pub const SAMPLE_RATE: u32 = 24_000;

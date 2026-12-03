@@ -34,6 +34,8 @@ struct Lane {
     unit: i32,
     errors: u8,
     quality: i32,
+    #[cfg(feature = "payload")]
+    wire: crate::payload::Wire,
 }
 
 impl Lane {
@@ -52,6 +54,8 @@ impl Lane {
             unit: 0,
             errors: 0,
             quality: 0,
+            #[cfg(feature = "payload")]
+            wire: crate::payload::Wire::new(),
         }
     }
 
@@ -63,6 +67,8 @@ impl Lane {
         self.energy = 0;
         self.active = false;
         self.ready = false;
+        #[cfg(feature = "payload")]
+        self.wire.reset();
         // Acquisition replaces scale/offset, and all 100 levels must arrive
         // before the candidate is read. No large temporary is needed.
     }
@@ -77,6 +83,13 @@ impl Lane {
         self.at = (self.at + 1) % 20;
         self.filled = self.filled.saturating_add(1).min(20);
 
+        #[cfg(feature = "payload")]
+        let was_collecting = self.wire.collecting();
+        #[cfg(feature = "payload")]
+        if was_collecting {
+            self.wire.push(sample, self.offset, self.unit);
+        }
+
         if self.active {
             // Sync regression supplies both DC offset and signed level scale.
             self.levels[usize::from(self.used)] =
@@ -86,6 +99,10 @@ impl Lane {
                 self.active = false;
                 self.ready = true;
             }
+            return false;
+        }
+        #[cfg(feature = "payload")]
+        if was_collecting {
             return false;
         }
         if self.ready || !search || self.filled < 20 {
@@ -141,6 +158,8 @@ impl Lane {
         self.quality = residual * 32 / unit.abs();
         self.used = 0;
         self.active = true;
+        #[cfg(feature = "payload")]
+        self.wire.start(&self.history, self.at, offset, unit);
         true
     }
 }
@@ -159,6 +178,14 @@ pub struct Receiver {
     decoder: Decoder,
     holdoff: u8,
     stats: Stats,
+    #[cfg(feature = "payload")]
+    decoder_lane: usize,
+    #[cfg(feature = "payload")]
+    pending_frame: Option<(usize, Header)>,
+    #[cfg(feature = "payload")]
+    candidate_wait: u8,
+    #[cfg(feature = "payload")]
+    payload_mask: u8,
 }
 
 impl Default for Receiver {
@@ -190,6 +217,14 @@ impl Receiver {
                 crc_failures: 0,
                 fich_valid: 0,
             },
+            #[cfg(feature = "payload")]
+            decoder_lane: 0,
+            #[cfg(feature = "payload")]
+            pending_frame: None,
+            #[cfg(feature = "payload")]
+            candidate_wait: 0,
+            #[cfg(feature = "payload")]
+            payload_mask: 0,
         }
     }
 
@@ -204,6 +239,13 @@ impl Receiver {
         self.decoder.reset();
         self.holdoff = 0;
         self.stats = Stats::default();
+        #[cfg(feature = "payload")]
+        {
+            self.decoder_lane = 0;
+            self.pending_frame = None;
+            self.candidate_wait = 0;
+            self.payload_mask = 0;
+        }
     }
 
     pub fn stats(&self) -> Stats {
@@ -212,7 +254,30 @@ impl Receiver {
 
     /// Chunks may have any length. Continuous samples must retain their order.
     /// Call reset after a discontinuity. A final truncated FICH is not emitted.
-    pub fn push(&mut self, pcm: &[i16], mut emit: impl FnMut(Header)) {
+    pub fn push(&mut self, pcm: &[i16], emit: impl FnMut(Header)) {
+        self.push_inner(
+            pcm,
+            emit,
+            #[cfg(feature = "payload")]
+            |_| {},
+        );
+    }
+
+    /// Emit complete 100 ms frames with a CRC-valid FICH. Payload bits have
+    /// no CRC guarantee. A truncated payload emits nothing; reset discards
+    /// all partial state. The five V/D2 units are available in time order
+    /// through Frame::vd2_voice. FICH counts remain available in stats().
+    #[cfg(feature = "payload")]
+    pub fn push_frames(&mut self, pcm: &[i16], emit: impl FnMut(crate::Frame)) {
+        self.push_inner(pcm, |_| {}, emit);
+    }
+
+    fn push_inner(
+        &mut self,
+        pcm: &[i16],
+        mut emit: impl FnMut(Header),
+        #[cfg(feature = "payload")] mut emit_frame: impl FnMut(crate::Frame),
+    ) {
         for &sample in pcm {
             self.stats.samples = self.stats.samples.saturating_add(1);
             self.filter[self.filter_at] = sample;
@@ -226,6 +291,8 @@ impl Receiver {
             // with full-scale input, offset and filter overshoot.
             let x = (filtered / (16384 * 8)) as i16;
             let search = self.holdoff == 0;
+            #[cfg(feature = "payload")]
+            let search = search && self.pending_frame.is_none();
             self.holdoff = self.holdoff.saturating_sub(1);
             if self.lanes[self.phase].symbol(x, search) {
                 self.stats.sync_candidates = self.stats.sync_candidates.saturating_add(1);
@@ -233,16 +300,34 @@ impl Receiver {
             self.phase = (self.phase + 1) % 5;
 
             if self.decoder.idle() {
+                #[cfg(feature = "payload")]
+                let settled = {
+                    // The earliest ready lane can be off-centre. FICH FEC
+                    // tolerates that better than uncoded voice tail bits.
+                    // Wait at most four samples so all phases compete on
+                    // measured sync quality before choosing a payload clock.
+                    if self.candidate_wait == 0 && self.lanes.iter().any(|lane| lane.ready) {
+                        self.candidate_wait = 5;
+                    }
+                    self.candidate_wait = self.candidate_wait.saturating_sub(1);
+                    self.candidate_wait == 0
+                };
+                #[cfg(not(feature = "payload"))]
+                let settled = true;
                 let best = self
                     .lanes
                     .iter()
                     .enumerate()
-                    .filter(|(_, lane)| lane.ready)
+                    .filter(|(_, lane)| settled && lane.ready)
                     .min_by_key(|(_, lane)| lane.quality)
                     .map(|(index, _)| index);
                 if let Some(index) = best {
                     let lane = &mut self.lanes[index];
                     self.decoder.start(&lane.levels, lane.unit < 0, lane.errors);
+                    #[cfg(feature = "payload")]
+                    {
+                        self.decoder_lane = index;
+                    }
                     lane.ready = false;
                     self.stats.fec_attempts = self.stats.fec_attempts.saturating_add(1);
                 }
@@ -256,6 +341,26 @@ impl Receiver {
                             lane.active = false;
                             lane.ready = false;
                         }
+                        #[cfg(feature = "payload")]
+                        {
+                            self.pending_frame = Some((self.decoder_lane, header));
+                            let symbols = self.lanes[self.decoder_lane].wire.symbols;
+                            let sign = self.lanes[self.decoder_lane].unit.signum();
+                            self.payload_mask = 0;
+                            for (index, lane) in self.lanes.iter_mut().enumerate() {
+                                // Keep the sync-correlated phases of this same
+                                // frame. Their full-frame slicing residual
+                                // chooses the payload phase, since a small
+                                // clock error can move the optimum after FICH.
+                                if lane.wire.symbols.abs_diff(symbols) <= 1
+                                    && lane.unit.signum() == sign
+                                {
+                                    self.payload_mask |= 1 << index;
+                                } else {
+                                    lane.wire.reset();
+                                }
+                            }
+                        }
                         self.holdoff = 100;
                         emit(header);
                     }
@@ -267,8 +372,38 @@ impl Receiver {
                     }
                 }
             }
+            #[cfg(feature = "payload")]
+            if let Some((_, header)) = self.pending_frame {
+                let complete =
+                    self.lanes.iter().enumerate().all(|(i, lane)| {
+                        self.payload_mask & (1 << i) == 0 || lane.wire.symbols == 480
+                    });
+                if complete {
+                    let index = self
+                        .lanes
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| self.payload_mask & (1 << i) != 0)
+                        .min_by_key(|(_, lane)| lane.wire.residual)
+                        .map(|(i, _)| i)
+                        .unwrap_or(self.decoder_lane);
+                    let frame = crate::Frame {
+                        header,
+                        raw: self.lanes[index].wire.bytes,
+                    };
+                    for lane in &mut self.lanes {
+                        lane.wire.reset();
+                    }
+                    self.pending_frame = None;
+                    self.payload_mask = 0;
+                    emit_frame(frame);
+                }
+            }
         }
     }
 }
 
+#[cfg(not(feature = "payload"))]
 const _: () = assert!(core::mem::size_of::<Receiver>() <= 2048);
+#[cfg(feature = "payload")]
+const _: () = assert!(core::mem::size_of::<Receiver>() <= 2304);

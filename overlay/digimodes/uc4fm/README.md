@@ -2,7 +2,8 @@
 
 Experimental C4FM/Fusion FICH metadata reception from signed 24 kHz mono FM
 discriminator PCM. This crate uses fixed storage, integer arithmetic and no
-dependencies. It does not decode speech, callsigns, text or payload channels.
+dependencies. It does not synthesise speech or decode callsigns or text. The
+optional `payload` feature extracts complete frames and V/D2 vocoder bits.
 
 ```rust
 let mut receiver = uc4fm::Receiver::new();
@@ -20,6 +21,34 @@ processing, de-emphasis and closed squelch can prevent reception. The receiver
 does not control the radio or infer whether a particular audio path preserves
 C4FM. Both discriminator polarities and wide/narrow signal levels are acquired
 from sync. There is no voice codec or transmitter.
+
+## Optional payload extraction
+
+Enable the `payload` Cargo feature and call `receiver.push_frames(&pcm, |frame| ...)`.
+`Frame` contains the CRC-checked `header` and 120 bytes of sliced on-air bits in
+MSB-first order, including sync and encoded FICH. Only complete 100 ms frames
+are emitted. Call `reset()` after a gap or retune, including during a payload.
+The FICH CRC does not protect voice or other payload bits.
+
+For a V/D2 communication frame, `frame.vd2_voice(index)` returns units 0 through
+4 in chronological order. Each `Voice.bits` is 49 unpacked bytes, each zero or
+one, representing 20 ms of vocoder input. It is not PCM. Other frame/data types
+and indices return `None`. `corrected` counts disagreeing repetition triplets;
+two wrong bits in a triplet remain undetectable. `pad_ok` checks the fixed tail
+bit and is not a voice CRC. Neither field establishes intelligibility.
+
+Extraction follows Figures 4-12, 4-28 and 4-32: separate the data channel,
+reverse the 26-by-4 bit interleave, remove PN(9,5) whitening, majority-decode the
+first 27 triplets, then retain the 22 unprotected voice bits. Whitening restarts
+for every unit. No proprietary vocoder or third-party decoder code is included.
+
+All five sync-correlated timing phases retain a complete frame. The phase with
+the lowest normalised slicing residual supplies the payload. This helps with
+small clock drift after FICH; it is not a continuous timing loop. Units arrive
+together after the frame, so a playback consumer must buffer and pace them.
+The existing `push` header interface and `Stats` fields are unchanged. With the
+feature disabled, no payload buffers, bit processing or phase-selection work
+are compiled into the metadata receiver.
 
 ## Protocol and implementation
 
@@ -56,8 +85,9 @@ rejection of every arbitrary corruption; CRC is the final integrity check.
 
 ## Resource bounds
 
-`Receiver` occupies 1,384 bytes on the tested x86_64 host. A test limits it to
-2 KiB; a compile-time assertion also checks target layout. A constant idle
+Without `payload`, `Receiver` occupies 1,384 bytes on the tested x86_64 host.
+With `payload`, it occupies 2,072 bytes. Tests limit these configurations to
+2 KiB and 2,304 bytes respectively; compile-time assertions also check target layout. A constant idle
 receiver is zero-initialized so it can reside in BSS. All histories, candidates and FEC work
 buffers are members of the receiver. There is no allocation or recursion.
 The four lookup tables used while processing samples are named statics, totalling
@@ -93,6 +123,10 @@ not call production encoder/decoder helpers. Checks cover:
 - Consecutive header/communication/terminator frames; chunk sizes down to one
   sample; silence, ten seconds of deterministic full-scale noise, truncation
   and reset; receiver size and bounded candidate work.
+- With `payload`: all 49 vocoder bit positions, all 81 single-bit errors in
+  repetition-protected bits, unprotected-tail and double-error limitations,
+  rejection of nonvoice modes, complete-frame payload recovery, all five voice
+  units in order, CRC-invalid FICH, truncation and retune during payload.
 
 For a standalone test outside the firmware workspace, copy this directory to
 a temporary directory with no parent Cargo workspace and run `cargo test`.

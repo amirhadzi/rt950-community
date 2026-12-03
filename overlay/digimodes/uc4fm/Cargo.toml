@@ -7,4 +7,8 @@ description = "Experimental allocation-free C4FM FICH metadata receiver"
 readme = "README.md"
 publish = false
 
+[features]
+default = []
+payload = []
+
 [dependencies]

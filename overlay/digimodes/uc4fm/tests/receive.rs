@@ -213,7 +213,12 @@ fn silence_noise_truncation_and_reset_never_emit_partial_metadata() {
 #[test]
 fn memory_and_candidate_work_are_bounded() {
     assert!(
-        std::mem::size_of::<Receiver>() <= 2048,
+        std::mem::size_of::<Receiver>()
+            <= if cfg!(feature = "payload") {
+                2304
+            } else {
+                2048
+            },
         "receiver: {} bytes",
         std::mem::size_of::<Receiver>()
     );
