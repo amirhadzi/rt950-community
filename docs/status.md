@@ -1,6 +1,6 @@
 # Project status
 
-Last reviewed on 2 December 2026. The current verified implementation is
+Last reviewed on 3 December 2026. The current verified firmware implementation is
 `8a0c2b86fd3b414684ced682f99d7192c10af2d4`, based on Ferrite v0.9.9 revision
 `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. Its three-profile matrix and matching
 neutral CI artifacts are recorded in [build verification](reception-update-verification.md).
@@ -55,8 +55,9 @@ The game uses an original engine with privately imported map/art assets. The pub
 
 ## Release and CI status
 
-The repository remains private, with
-[draft PR #4](https://github.com/amirhadzi/rt950-community/pull/4).
+The firmware repository remains private.
+[PR #4](https://github.com/amirhadzi/rt950-community/pull/4) has merged into `main`
+at `f1dc2715182d1a2b8e938f8d93652d8b3ac42a03`.
 [CI run 46992597397](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397)
 passed at `8a0c2b86fd3b414684ced682f99d7192c10af2d4`; both neutral `.ffw` hashes
 match the independently completed local builds. The exact IDs, test-execution
@@ -68,9 +69,17 @@ and image remain local. Host golden fixtures use neutral inputs; selected-profil
 storage tests, ARM packaging, asset checks and dry runs use the exact operator
 inputs. The neutral bench image has zero spare application flash blocks and
 84 bytes of additional stack margin beyond the unchanged 1,088-byte reserve.
-Publication, visibility changes and issue closure have not been performed by
-this documentation update. Remaining release work is tracked in
-[work items](work-items.md#final-release-matrix-and-publication--codex-root).
+The [web client](https://amirhadzi.github.io/rt950-web/) and two neutral firmware
+packages are public in the separate
+[rt950-web release](https://github.com/amirhadzi/rt950-web/releases/tag/v0.1.0-experimental).
+The firmware repository's [publication checklist](public-release-readiness.md)
+records the source/history, GitHub log and artifact audit. Its visibility has not
+changed. Web and documentation PRs remain separate from the merged firmware.
+
+User instructions are in [Getting started](getting-started.md),
+[Web flashing](web-flasher.md) and [Installation and recovery](install-recovery.md).
+The operator reported successful USB and Bluetooth web control on 3 December.
+Physical web flashing and the new media/tool features still need handset testing.
 
 ## Measurement limits still open
 
@@ -102,12 +111,13 @@ a bit error rate.
 
 ## Existing GitHub issues
 
-These issues already exist and were open and unassigned at the 2 December 2026
-audit. Local implementation owners and acceptance checks are in
-[work items](work-items.md); they are not GitHub assignments or closure claims.
+Issues #1 to #3 remain open and unassigned at the 3 December review. Web work is
+tracked in #6 and #8; publication preparation is assigned to the maintainer in
+[#10](https://github.com/amirhadzi/rt950-community/issues/10). Implementation details
+are recorded in [work items](work-items.md).
 
 | Issue | Remaining acceptance |
 | --- | --- |
-| [#1 — Independently matched live pager pages](https://github.com/amirhadzi/rt950-community/issues/1) | Compare complete same-transmission handset and reference-receiver pages per protocol, report aggregate matches and losses, and keep traffic contents private. Header counts alone do not close this issue. |
-| [#2 — Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Current neutral local/CI artifacts and the local private profile are verified. Reconcile this evidence with the issue's synthetic-override, source/privacy review and publication acceptance before closure. |
-| [#3 — Companion pager status with synthetic traffic](https://github.com/amirhadzi/rt950-community/issues/3) | Reproduce pager transport/status and complete-page distinctions with synthetic POCSAG/FLEX replies, including a header without a page. Survey JSONL/CSV capture is a separate feature. |
+| [#1: Independently matched live pager pages](https://github.com/amirhadzi/rt950-community/issues/1) | Compare complete same-transmission handset and reference-receiver pages per protocol, report aggregate matches and losses, and keep traffic contents private. Header counts alone do not close this issue. |
+| [#2: Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Current neutral local/CI artifacts and the local private profile are verified. Reconcile this evidence with the issue's synthetic-override, source/privacy review and publication acceptance before closure. |
+| [#3: Companion pager status with synthetic traffic](https://github.com/amirhadzi/rt950-community/issues/3) | Reproduce pager transport/status and complete-page distinctions with synthetic POCSAG/FLEX replies, including a header without a page. Survey JSONL/CSV capture is a separate feature. |

@@ -1,4 +1,4 @@
-# Opening-area game build — 2 December 2026
+# Opening-area game build: 2 December 2026
 
 The optional `--opening-only` importer retains the starting area through the
 first progression door. Using that solid door finishes the demo. The staircase,

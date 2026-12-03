@@ -1,4 +1,4 @@
-# Reception-quality and waterfall build — 2 December 2026
+# Reception-quality and waterfall build: 2 December 2026
 
 This is a historical record for build `4973a9f4df76e77b`. The newer installed
 reception update has [separate build verification](reception-update-verification.md)

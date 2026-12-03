@@ -1,4 +1,4 @@
-# Handset verification — 2 December 2026
+# Handset verification: 2 December 2026
 
 This records the earlier full-map image. The subsequent opening-area/signals
 installation is recorded in [signals handset acceptance](signals-handset-verification.md).
