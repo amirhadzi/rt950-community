@@ -187,12 +187,18 @@ export class FirmwareFlasher {
           }throw new Error(`Firmware did not reconnect: ${last?.message || 'timeout'}`);
         };
         let {candidate:active,radio}=await connect();
-        const checkRunning=radio=>{
+        const checkRunning=async radio=>{
           insist(radio.version===f.manifest.version,'Running firmware version does not match the package');
           const receive=f.manifest.kind==='rx' || f.manifest.kind==='bringup';
           insist(receive?(radio.build&0x3f)===0:[1,3].includes(radio.build&0x3f),'Running transmit capability does not match the package');
           insist(!!(radio.build&0x80)===['bringup','txbench'].includes(f.manifest.kind),'Running bench capability does not match the package');
-        };checkRunning(radio);
+          // Version and flavour are shared by many revisions. Never write build-
+          // bound SPI assets until the running MCU reports this exact package ID.
+          const text=await active.uiText(4,{maxBytes:16384,maxChunks:128,timeoutMs:15000});
+          const lines=text.split(/\r?\n/).filter(line=>line.startsWith('firmware version='));
+          const build=lines.length===1?lines[0].match(/(?:^|\s)build=([^\s]+)(?:\s|$)/)?.[1]:null;
+          insist(build===f.manifest.build,'Running MCU build ID does not match the package; SPI assets were not approved');
+        };await checkRunning(radio);
         const go=async(type,payload)=>{
           const deadline=this.now()+15000;
           while(true){const r=await active.request(type,payload,{timeoutMs:2500});if(r.status===0)return r.data;
@@ -209,7 +215,7 @@ export class FirmwareFlasher {
           report(`Verified ${p.name}`,i+1,f.parts.length);
         }
         if(f.parts.length){stage='stamp';report('All assets verified; stamping layout and waiting for restart');await go(0x62,Uint8Array.of(2,3,0));await this.wait(1200);
-          ({candidate:active,radio}=await connect());checkRunning(radio);insist(radio.dataLayout===3,'Layout stamp did not complete');await verifyParts();}
+          ({candidate:active,radio}=await connect());await checkRunning(radio);insist(radio.dataLayout===3,'Layout stamp did not complete');await verifyParts();}
         stage='complete';report(f.parts.length?'MCU acknowledged, every SPI asset read back, layout stamped and radio responding':'MCU acknowledged and radio responding; package contains no SPI assets',f.parts.length,f.parts.length);
         return {complete:true,firmwareSha256:firmware.sha256,build:f.manifest.build,identity:radio,partsVerified:f.parts.length,layoutStamped:f.parts.length>0};
       });

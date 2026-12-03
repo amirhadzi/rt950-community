@@ -24,7 +24,7 @@ class Rig {
   link(){const rig=this;return {
     async exclusive(callback){assert.equal(rig.exclusiveActive,false);rig.exclusiveActive=true;try{return await callback(rig);}finally{rig.exclusiveActive=false;}},
     async hello(){const version=enc.encode('0.9.9');return {raw:Uint8Array.of(1,240,1,version.length,...version,0x40,4,3,rig.layout,0,0,0,0)};},
-    async uiText(){return `st scr=Home act=A keyed=${rig.options.keyed??'-'} remote=0 mode=off xb=0`;},
+    async uiText(what=2){return what===4?`firmware version=0.9.9 build=${rig.stamped?(rig.options.postStampBuild??'0123456789abcdef'):(rig.options.runningBuild??'0123456789abcdef')} official=0 tx=0 bench=0 dry=0`:`st scr=Home act=A keyed=${rig.options.keyed??'-'} remote=0 mode=off xb=0`;},
     async command(text){assert.equal(text,'survey');return JSON.stringify({schema:'rt950.survey.v1',running:rig.options.survey?1:0});},
     async ok(type,payload){
       if(type===2){const version=enc.encode('0.9.9');return Uint8Array.of(version.length,...version,...new Uint8Array(8),0,0x40,...rig.uid,3,rig.layout);}
@@ -94,6 +94,13 @@ test('partial write, invalid boot CRC, wrong reply, disconnect, busy timeout or 
     assert.equal(progress.some(p=>p.stage==='complete'),false);assert.equal(opts.rig.stamped,false);
   }
 });
+test('same-version wrong MCU build blocks all SPI writes; post-stamp build mismatch is incomplete',async()=>{
+  const a=await ready(new Rig({runningBuild:'old0123456789abc',noEnd:true})),progress=[];
+  await assert.rejects(a.rig.flasher().install({...a,onProgress:p=>progress.push(p)}),e=>e.wrote && /build ID/.test(e.message));
+  assert.equal(a.rig.operations.length,0);assert.equal(a.rig.stamped,false);assert.ok(!progress.some(p=>p.stage==='complete'));
+  const b=await ready(new Rig({postStampBuild:'other0123456789a'}));
+  await assert.rejects(b.rig.flasher().install(b),e=>e.wrote && /build ID/.test(e.message));assert.equal(b.rig.stamped,true);
+});
 test('cancellation is accepted before writes and ignored after the protected write boundary',async()=>{
   const a=await ready(),cancel=new AbortController();cancel.abort();
   await assert.rejects(a.rig.flasher().install({...a,signal:cancel.signal}),e=>!e.wrote);assert.equal(a.rig.commands.length,0);
@@ -114,7 +121,7 @@ test('complete update uses the real LINK framing and exclusive transport impleme
         let status=0,data=new Uint8Array();
         if(f.type===1)data=(await this.link().hello()).raw;
         else if(f.type===2)data=await this.link().ok(2);
-        else if(f.type===0x33)data=Uint8Array.of(0,...enc.encode(await this.link().uiText()));
+        else if(f.type===0x33)data=Uint8Array.of(0,...enc.encode(await this.link().uiText(f.payload[0])));
         else if(f.type===0x31)data=Uint8Array.of(0,...enc.encode(await this.link().command(new TextDecoder().decode(f.payload))));
         else if(f.type!==0x21)({status,data}=await this.link().request(f.type,f.payload));
         this.queue.push(encodeFrame(f.type|128,f.seq,Uint8Array.of(status,...data)));
