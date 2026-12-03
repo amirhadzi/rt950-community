@@ -1,6 +1,7 @@
 # Project status
 
-Last reviewed on 2 December 2026. The current verified implementation is
+Release status reviewed on 3 December 2026. The firmware validation below was
+completed on 2 December 2026 for implementation
 `8a0c2b86fd3b414684ced682f99d7192c10af2d4`, based on Ferrite v0.9.9 revision
 `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. Its three-profile matrix and matching
 neutral CI artifacts are recorded in [build verification](reception-update-verification.md).
@@ -51,12 +52,18 @@ The game uses an original engine with privately imported map/art assets. The pub
 | FLEX 1600/2 | A known synthetic ADC waveform reached the handset Pages screen. In two separate live runs with a directional antenna, the handset validated 7 frame information words in 180 seconds and 10 in 300 seconds. It queued zero live pages in either run. In the first run, an independent SDR recovered two complete pages with valid message checksums, both missed by the handset. | Establish where page recovery fails after the header, then verify a complete live page on the handset against the same transmission on the SDR. |
 | POCSAG 1200 | Known FIFO and ADC fixtures reached the physical screen. In a 130-second live run, the handset recorded one FIFO sync and 238 words. A fresh ten-character event rendered on the LCD, and the queue dropped 66 candidate events. A separate handset event coincided with independently observed POCSAG framing. Neither event has an independently matched full body. | Obtain an exact same-transmission comparison for a displayed page and investigate the queue drops. |
 | BPSK31 and RTTY | Receive-only decoder, menu and VHF/UHF routing tests passed on the host. | Record separate over-the-air evidence per mode and band before extending the claim. |
-| Build and profiles | Three profiles at `8a0c2b8` passed the full selected pipeline. The neutral `tx-bench` and `rx-game` firmware hashes match successful GitHub CI; the private normal TX game package preserves its selected assets. | Complete publication and remaining issue acceptance separately. Other profile/feature combinations need their own exact-source resource and packaging checks. |
+| Build and profiles | Three profiles at `8a0c2b8` passed the full selected pipeline. The neutral `tx-bench` and `rx-game` firmware hashes match successful GitHub CI and are now published; the private normal TX game package preserves its selected assets. | Complete remaining issue acceptance separately. Other profile/feature combinations need their own exact-source resource and packaging checks. |
 
 ## Release and CI status
 
-The repository remains private, with
-[draft PR #4](https://github.com/amirhadzi/rt950-community/pull/4).
+The firmware repository is public. [PR #4](https://github.com/amirhadzi/rt950-community/pull/4)
+was merged into `main` as `f1dc2715182d1a2b8e938f8d93652d8b3ac42a03` on
+3 December 2026. The canonical
+[v0.1.0-experimental release](https://github.com/amirhadzi/rt950-community/releases/tag/v0.1.0-experimental)
+is published at that commit with the two neutral firmware packages, source
+archive, manifest, checksums and required notices. This is an experimental
+prerelease; publication does not establish new reception or hardware results.
+
 [CI run 46992597397](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397)
 passed at `8a0c2b86fd3b414684ced682f99d7192c10af2d4`; both neutral `.ffw` hashes
 match the independently completed local builds. The exact IDs, test-execution
@@ -68,9 +75,15 @@ and image remain local. Host golden fixtures use neutral inputs; selected-profil
 storage tests, ARM packaging, asset checks and dry runs use the exact operator
 inputs. The neutral bench image has zero spare application flash blocks and
 84 bytes of additional stack margin beyond the unchanged 1,088-byte reserve.
-Publication, visibility changes and issue closure have not been performed by
-this documentation update. Remaining release work is tracked in
-[work items](work-items.md#final-release-matrix-and-publication--codex-root).
+Remaining acceptance is tracked in
+[work items](work-items.md#final-release-matrix-and-publication). Publication has
+not closed the independent field-validation or profile-boundary issues.
+
+Users can follow [Getting started](https://github.com/amirhadzi/rt950-web/blob/main/docs/getting-started.md)
+and the [web flasher guide](https://github.com/amirhadzi/rt950-web/blob/main/docs/web-flasher.md),
+then open [RT950 Web](https://amirhadzi.github.io/rt950-web/). The web client is
+maintained in its own repository. USB and Bluetooth control were reported
+successful on 3 December 2026; physical browser flashing remains unverified.
 
 ## Measurement limits still open
 
@@ -102,12 +115,13 @@ a bit error rate.
 
 ## Existing GitHub issues
 
-These issues already exist and were open and unassigned at the 2 December 2026
-audit. Local implementation owners and acceptance checks are in
-[work items](work-items.md); they are not GitHub assignments or closure claims.
+The original issues below remained open and unassigned at the 3 December 2026
+publication check. Their acceptance checks are retained in [work items](work-items.md).
+The publication and user-guide work is tracked separately in
+[#10](https://github.com/amirhadzi/rt950-community/issues/10).
 
 | Issue | Remaining acceptance |
 | --- | --- |
-| [#1 — Independently matched live pager pages](https://github.com/amirhadzi/rt950-community/issues/1) | Compare complete same-transmission handset and reference-receiver pages per protocol, report aggregate matches and losses, and keep traffic contents private. Header counts alone do not close this issue. |
-| [#2 — Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Current neutral local/CI artifacts and the local private profile are verified. Reconcile this evidence with the issue's synthetic-override, source/privacy review and publication acceptance before closure. |
-| [#3 — Companion pager status with synthetic traffic](https://github.com/amirhadzi/rt950-community/issues/3) | Reproduce pager transport/status and complete-page distinctions with synthetic POCSAG/FLEX replies, including a header without a page. Survey JSONL/CSV capture is a separate feature. |
+| [#1: Independently matched live pager pages](https://github.com/amirhadzi/rt950-community/issues/1) | Compare complete same-transmission handset and reference-receiver pages per protocol, report aggregate matches and losses, and keep traffic contents private. Header counts alone do not close this issue. |
+| [#2: Clean community build and private profile boundary](https://github.com/amirhadzi/rt950-community/issues/2) | Current neutral local/CI artifacts and the local private profile are verified, and the neutral release is published. Reconcile this evidence with the issue's remaining synthetic-override and source/privacy acceptance before closure. |
+| [#3: Companion pager status with synthetic traffic](https://github.com/amirhadzi/rt950-community/issues/3) | Reproduce pager transport/status and complete-page distinctions with synthetic POCSAG/FLEX replies, including a header without a page. Survey JSONL/CSV capture is a separate feature. |

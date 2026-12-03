@@ -2,6 +2,29 @@
 
 RT950 Community is unofficial noncommercial firmware for the Radtel RT-950 Pro, built from Ferrite v0.9.9. The Ferrite project does not support this derivative. The default build has a neutral boot screen and an empty operator callsign. A callsign, boot picture, palette and repeater table can be supplied per operator.
 
+**[Download the experimental firmware](https://github.com/amirhadzi/rt950-community/releases/tag/v0.1.0-experimental)** ·
+**[Getting started](https://github.com/amirhadzi/rt950-web/blob/main/docs/getting-started.md)** ·
+**[Web flasher instructions](https://github.com/amirhadzi/rt950-web/blob/main/docs/web-flasher.md)** ·
+**[Open RT950 Web](https://amirhadzi.github.io/rt950-web/)**
+
+The public `v0.1.0-experimental` release was published on 3 December 2026. It
+contains these two neutral builds, their source archive, manifest, checksums and
+required notices:
+
+| Download | Intended use |
+| --- | --- |
+| [Receive-only + test room (`rx-game`)](https://github.com/amirhadzi/rt950-community/releases/download/v0.1.0-experimental/rt950-community-rx-game-unsigned.ffw) | Receive-only firmware with the original test-room game fixture. |
+| [TX + bench diagnostics (`tx-bench`)](https://github.com/amirhadzi/rt950-community/releases/download/v0.1.0-experimental/rt950-community-tx-bench-unsigned.ffw) | Transmit-capable firmware with receive diagnostics and bench commands. |
+
+Read the release notes and keep the original backup from your handset before
+installing. The web flasher updates an already compatible installation over USB;
+first installation from stock uses the native Console backup-first workflow in
+the [flashing guide](https://github.com/amirhadzi/rt950-web/blob/main/docs/web-flasher.md).
+Use your own compatible personal package to retain compiled artwork and game
+assets. USB and Bluetooth web control have been reported working; a complete
+physical browser flash remains unverified. The browser client and its user guides
+are maintained separately in [rt950-web](https://github.com/amirhadzi/rt950-web).
+
 The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
 
 This is experimental community firmware. Synthetic decoder tests and the recorded
@@ -37,8 +60,11 @@ blocks and has 84 bytes of additional stack margin beyond the unchanged
 1,088-byte reserve. See the exact resource table before adding features or assets.
 The [handset record](docs/reception-update-handset.md) separates installation and
 bounded receive checks from unverified independent decoding, physical pixels
-and battery life. The repository remains private with a draft PR; publication
-is tracked in the [release work item](docs/work-items.md#final-release-matrix-and-publication--codex-root).
+and battery life. The firmware repository is public, and the two verified neutral
+images are available in the
+[experimental release](https://github.com/amirhadzi/rt950-community/releases/tag/v0.1.0-experimental).
+Publication and remaining acceptance are recorded in the
+[release work item](docs/work-items.md#final-release-matrix-and-publication).
 Earlier [three-profile](docs/verification.md) and
 [quality/waterfall](docs/signals-verification.md) results remain historical.
 
