@@ -4,6 +4,8 @@ use crate::Header;
 /// One complete 100 ms frame, admitted by its CRC-valid FICH.
 /// The CRC protects the FICH only, not the payload. `raw` contains the sliced
 /// on-air bits, MSB first, including sync and the uncorrected encoded FICH.
+/// Payload phase selection can differ from the phase that decoded `header`;
+/// header quality counters describe that FICH decode, not every raw bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub header: Header,
@@ -30,30 +32,62 @@ impl Frame {
         if self.header.frame_type != 1 || self.header.data_type != 2 || index >= 5 {
             return None;
         }
-        // Figure 4-12: each 144-bit section has 40 DCH then 104 voice bits.
-        let start = 240 + index * 144 + 40;
-        let mut decoded = [0u8; 104];
-        let mut pn = 0x1c9u16; // Figure 4-28, S08..S00 = 111001001.
-        for (i, bit) in decoded.iter_mut().enumerate() {
-            // Figure 4-32: write four rows of 26 bits, transmit by column.
-            let at = start + (i % 26) * 4 + i / 26;
-            let wire = (self.raw[at / 8] >> (7 - at % 8)) & 1;
-            *bit = wire ^ (pn as u8 & 1);
-            let feedback = (pn ^ (pn >> 4)) & 1;
-            pn = (pn >> 1) | (feedback << 8);
-        }
         let mut out = Voice {
             bits: [0; 49],
             corrected: 0,
-            pad_ok: decoded[103] == 0,
+            pad_ok: false,
         };
-        for (i, triplet) in decoded[..81].as_chunks::<3>().0.iter().enumerate() {
-            let ones = triplet[0] + triplet[1] + triplet[2];
-            out.bits[i] = u8::from(ones >= 2);
-            out.corrected += u8::from(ones == 1 || ones == 2);
-        }
-        out.bits[27..].copy_from_slice(&decoded[81..103]);
+        let mut at = 0;
+        (out.corrected, out.pad_ok) = Self::vd2_unit(&self.raw, index, |bit| {
+            out.bits[at] = bit;
+            at += 1;
+        });
         Some(out)
+    }
+
+    /// Distance to the nearest repetition/padding codeword, only where the
+    /// validated FICH identifies V/D2 speech. Tail bits are unprotected.
+    /// This is a phase-selection aid, not a payload validity test or CRC.
+    pub(crate) fn selection_distance(header: &Header, raw: &[u8; 120]) -> u16 {
+        if header.frame_type != 1 || header.data_type != 2 {
+            return 0;
+        }
+        let mut distance = 0;
+        for index in 0..5 {
+            let (corrected, pad_ok) = Self::vd2_unit(raw, index, |_| {});
+            distance += u16::from(corrected) + u16::from(!pad_ok);
+        }
+        distance
+    }
+
+    fn vd2_unit(raw: &[u8; 120], index: usize, mut emit: impl FnMut(u8)) -> (u8, bool) {
+        // Figure 4-12: each 144-bit section has 40 DCH then 104 voice bits.
+        let start = 240 + index * 144 + 40;
+        let mut pn = 0x1c9u16; // Figure 4-28, S08..S00 = 111001001.
+        let mut ones = 0;
+        let mut corrected = 0;
+        let mut pad_ok = false;
+        for i in 0..104 {
+            // Figure 4-32: write four rows of 26 bits, transmit by column.
+            let at = start + (i % 26) * 4 + i / 26;
+            let wire = (raw[at / 8] >> (7 - at % 8)) & 1;
+            let bit = wire ^ (pn as u8 & 1);
+            let feedback = (pn ^ (pn >> 4)) & 1;
+            pn = (pn >> 1) | (feedback << 8);
+            if i < 81 {
+                ones += bit;
+                if i % 3 == 2 {
+                    emit(u8::from(ones >= 2));
+                    corrected += u8::from(ones == 1 || ones == 2);
+                    ones = 0;
+                }
+            } else if i < 103 {
+                emit(bit);
+            } else {
+                pad_ok = bit == 0;
+            }
+        }
+        (corrected, pad_ok)
     }
 }
 
@@ -113,5 +147,59 @@ impl Wire {
         }
         self.bytes[symbol / 4] |= pair << (6 - 2 * (symbol % 4));
         self.symbols += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase_distance_checks_redundancy_without_inventing_a_voice_crc() {
+        // Independently generated with a Boolean PN shift register and
+        // row/column traversal: one all-zero 49-bit voice unit on air.
+        const ZERO: [u8; 13] = [
+            0xf3, 0x19, 0x37, 0xda, 0x8c, 0x4c, 0x3b, 0xb9, 0x6b, 0x7f, 0x55, 0x0c, 0x63,
+        ];
+        let mut frame = Frame {
+            header: Header::new([0x60, 5, 2, 0], false, 0, 0, 0),
+            raw: [0; 120],
+        };
+        for unit in 0..5 {
+            let start = 35 + unit * 18;
+            frame.raw[start..start + 13].copy_from_slice(&ZERO);
+        }
+        assert_eq!(Frame::selection_distance(&frame.header, &frame.raw), 0);
+        for unit in 0..5 {
+            for plain_bit in 0..104 {
+                let mut damaged = frame;
+                let at = 280 + unit * 144 + (plain_bit % 26) * 4 + plain_bit / 26;
+                damaged.raw[at / 8] ^= 1 << (7 - at % 8);
+                let expected = u16::from(plain_bit < 81 || plain_bit == 103);
+                assert_eq!(
+                    Frame::selection_distance(&damaged.header, &damaged.raw),
+                    expected
+                );
+            }
+        }
+        // Three flipped bits form another valid repetition codeword. A zero
+        // score therefore must not be interpreted as CRC-validated speech.
+        for plain_bit in 0..3 {
+            let at = 280 + plain_bit * 4;
+            frame.raw[at / 8] ^= 1 << (7 - at % 8);
+        }
+        assert_eq!(Frame::selection_distance(&frame.header, &frame.raw), 0);
+        assert_eq!(frame.vd2_voice(0).unwrap().bits[0], 1);
+
+        frame.raw.fill(0xff);
+        for fi in [0, 2, 3] {
+            frame.header.frame_type = fi;
+            assert_eq!(Frame::selection_distance(&frame.header, &frame.raw), 0);
+        }
+        frame.header.frame_type = 1;
+        for dt in [0, 1, 3] {
+            frame.header.data_type = dt;
+            assert_eq!(Frame::selection_distance(&frame.header, &frame.raw), 0);
+        }
     }
 }

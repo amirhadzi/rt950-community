@@ -44,13 +44,20 @@ reverse the 26-by-4 bit interleave, remove PN(9,5) whitening, majority-decode th
 first 27 triplets, then retain the 22 unprotected voice bits. Whitening restarts
 for every unit. No proprietary vocoder or third-party decoder code is included.
 
-All five sync-correlated timing phases retain a complete frame. The phase with
-the lowest normalised slicing residual supplies the payload. This helps with
-small clock drift after FICH; it is not a continuous timing loop. Units arrive
+All five sync-correlated timing phases retain a complete frame. For V/D2 speech,
+the phase with the fewest repetition/padding inconsistencies supplies the
+payload; normalised slicing residual breaks ties. Other frame types use that
+residual alone. Only the same-sync cohort and a CRC-valid FICH are eligible.
+This performs no extra FICH decode. The score has the repetition code's error
+limitations and does not establish a valid payload. FICH quality counters refer
+to the header's phase; the exported raw bits can come from another payload phase.
+This helps with small clock drift after FICH; it is not a continuous timing loop. Units arrive
 together after the frame, so a playback consumer must buffer and pace them.
 The existing `push` header interface and `Stats` fields are unchanged. With the
 feature disabled, no payload buffers, bit processing or phase-selection work
 are compiled into the metadata receiver.
+Phase scoring walks at most five candidates, each containing five 104-bit units.
+It uses no extra frame or unit buffers and runs once per completed frame.
 
 ## Protocol and implementation
 
@@ -96,7 +103,7 @@ The four lookup tables used while processing samples are named statics, totallin
 138 bytes, so the firmware linker can place them in fast flash. Its interrupt
 placement audit remains the check that those tables are in the intended region.
 
-Each input sample runs 31 FIR taps, at most 20 sync-correlation terms, and at
+The metadata path runs 31 FIR taps, at most 20 sync-correlation terms, and at
 most one 16-state Viterbi column. After the 100 columns, one sample performs a
 100-step traceback and the next four process one Golay word each. The final
 sample checks CRC and fields. Candidate queues contain at most five timing
@@ -129,7 +136,9 @@ not call production encoder/decoder helpers. Checks cover:
   repetition-protected bits, unprotected-tail and double-error limitations,
   rejection of nonvoice modes, complete-frame payload recovery, all five voice
   units in order, CRC-invalid FICH, truncation and retune during payload,
-  and reacquisition when a new sync interrupts a shortened predecessor.
+  reacquisition when a new sync interrupts a shortened predecessor, phase
+  selection across fractional timing and clock drift, and the exact limits of
+  repetition/padding-based phase scoring.
 
 For a standalone test outside the firmware workspace, copy this directory to
 a temporary directory with no parent Cargo workspace and run `cargo test`.

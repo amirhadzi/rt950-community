@@ -388,7 +388,17 @@ impl Receiver {
                         .iter()
                         .enumerate()
                         .filter(|(i, _)| self.payload_mask & (1 << i) != 0)
-                        .min_by_key(|(_, lane)| lane.wire.residual)
+                        .min_by_key(|(_, lane)| {
+                            // Same-sync candidates only. With a CRC-valid
+                            // V/D2 communication header, prefer fewer voice
+                            // repetition/padding inconsistencies. Residual
+                            // breaks ties and handles every other frame type.
+                            // No additional FICH FEC attempt is performed.
+                            (
+                                crate::Frame::selection_distance(&header, &lane.wire.bytes),
+                                lane.wire.residual,
+                            )
+                        })
                         .map(|(i, _)| i)
                         .unwrap_or(self.decoder_lane);
                     let frame = crate::Frame {

@@ -145,6 +145,32 @@ fn complete_frame_bits_and_five_ordered_units() {
 }
 
 #[test]
+fn voice_phase_selection_across_fractional_timing_and_clock_drift() {
+    let expected = voices();
+    let symbols = payload([0x60, 5, 2, 0], expected, false);
+    for inverted in [false, true] {
+        for offset in [0., 1.1, 2.3, 3.6, 4.8] {
+            for ppm in [-100., 0., 100.] {
+                let pcm = shaped(&symbols, 2400., -1500., inverted, offset, ppm, 80.);
+                let mut receiver = Receiver::new();
+                let mut frames = Vec::new();
+                for chunk in pcm.chunks(192) {
+                    receiver.push_frames(chunk, |f| frames.push(f));
+                }
+                assert_eq!(frames.len(), 1, "offset {offset}, ppm {ppm}");
+                for (i, bits) in expected.iter().enumerate() {
+                    assert_eq!(
+                        &frames[0].vd2_voice(i).unwrap().bits,
+                        bits,
+                        "polarity {inverted}, offset {offset}, ppm {ppm}, unit {i}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn truncation_and_retune_never_reuse_payload() {
     let symbols = payload([0x60, 5, 2, 0], voices(), false);
     let pcm = shaped(&symbols, 2400., 0., false, 0., 0., 0.);
