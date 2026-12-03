@@ -71,7 +71,8 @@ def parse_channel(raw, channel):
 def setting_value(raw):
     if len(raw.strip().splitlines()) != 1 or ":" not in raw:
         raise PreflightError("Missing or ambiguous setting readback")
-    return raw.rsplit(":", 1)[1].strip()
+    value = raw.split(":", 1)[1].strip()
+    return re.sub(r"\s+\(not the default\)$", "", value)
 
 
 def status_read(radio, fl):
@@ -107,12 +108,17 @@ def snapshot(radio, fl, channel, slot, frequency_hz):
     if Decimal(words[4]) * 1000000 != frequency_hz or "scanning" in words:
         raise PreflightError("Active slot frequency changed or scan is running")
     settings = {name: radio.cmd("get " + path) for name, path in SETTINGS.items()}
-    for name in ("mode", "beacon", "after_voice", "digipeat", "reply", "vox", "low_power", "watch"):
+    for name in ("mode", "beacon", "after_voice", "digipeat", "reply", "vox", "watch"):
         if setting_value(settings[name]).lower() != "off":
             raise PreflightError("%s must be Off before capture" % name)
     aprs_record = bytes(radio.link.read(fl.APRS, 0))
     ui_raw = radio.ui_text(0)
     ui = fl.parse_ui(ui_raw)
+    # Auto is the normal setting. Its current state, rather than the policy
+    # name, decides whether the active-memory APRS decoder is running.
+    if (setting_value(settings["low_power"]).lower() not in ("off", "auto")
+            or str(ui.get("bar", {}).get("lpm")) != "0"):
+        raise PreflightError("Low Power Mode must be inactive in the current readback")
     final_status = status_read(radio, fl)
     if final_status["parsed"]["active"] != slot:
         raise PreflightError("Active slot changed during snapshot")

@@ -77,6 +77,8 @@ def verify_build(args):
     source = prepare(args.upstream)
     tree = (source / ".git" / "rt950-tree").read_text(encoding="ascii").strip()
     features = "hacker,radio-game" if args.game else "hacker"
+    if args.dv_metadata:
+        features += ",dv-metadata"
     env = build_environment(tree, args.kind, settings, features)
     env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     # UI golden fixtures describe the community defaults, not arbitrary operator artwork
@@ -85,8 +87,12 @@ def verify_build(args):
     test_env = build_environment(tree, args.kind, {}, features)
     test_env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     test_features = "hacker,bench,radio-game" if args.game else "hacker,bench"
+    if args.dv_metadata:
+        test_features += ",dv-metadata"
     app_features = features + (",bench" if args.kind == "tx-bench" else "")
     variant = args.kind + ("-game" if args.game else "")
+    if args.dv_metadata:
+        variant += "-digital"
     out = ROOT / "out" / name / variant
     out.mkdir(parents=True, exist_ok=True)
     with (source / ".git" / "rt950-build.lock").open("a") as lock:
@@ -134,6 +140,9 @@ def verify_build(args):
             run("cargo", "test", "--locked", "-p", "ferrite-store", "--features", "ferrite-app/line-cmds", "--test", "deferred_driver")
             run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std,clipcheck", "--lib")
             upstream_names = {"rx": "ferrite", "tx": "ferrite-tx", "tx-bench": "ferrite-txbench"}
+            if args.dv_metadata:
+                run("cargo", "test", "--locked", "-p", "udstar", "-p", "uc4fm", "--test", "receive")
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "dv-metadata", "--lib", "digital")
             run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]), image_inputs=True)
             built = source / "target" / (upstream_names[args.kind] + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
@@ -178,6 +187,7 @@ if __name__ == "__main__":
     parser.add_argument("--kind", choices=("rx", "tx", "tx-bench"), default="tx-bench")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--game", action="store_true", help="Include the optional game; game_level assets remain private profile inputs")
+    parser.add_argument("--dv-metadata", action="store_true", help="Experimental D-STAR headers and C4FM FICH reception; no voice codec")
     parser.add_argument("--upstream", default=os.environ.get("RT950_UPSTREAM", UPSTREAM))
     if sys.platform != "linux":
         parser.exit(2, "Run this build tool in Ubuntu or Ubuntu under WSL.\n")

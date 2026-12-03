@@ -1,13 +1,15 @@
 # APRS receive checks
 
 `tools/aprs_diagnostics.py` records a bounded receive test through the existing
-USB link. It does not enable APRS transmit, select channels, or change saved
-settings. Prepare the radio first, then close other programs using its port.
+USB link. It reads by default; `--open-squelch` temporarily edits the selected
+memory and restores it afterwards. Prepare the radio first, then close other
+programs using its port.
 
 Use an existing memory channel at the frequency you want to receive, with APRS
 and RX-only enabled, FM or NFM modulation, no RX tone and Reverse off. Select
-that memory on the active slot. Return to Home, stop scans and set Watch, Low
-Power Mode and VOX off. Under APRS, set mode, beacon, after-voice beacon,
+that memory on the active slot. Return to Home, stop scans and set Watch and
+VOX off. Low Power Mode must be inactive; Auto is accepted when the current
+readback confirms it is inactive. Under APRS, set mode, beacon, after-voice beacon,
 digipeating and automatic reply off. The helper checks those settings and stops
 if they do not match. Global APRS Off with an APRS-flagged memory enables receive
 decoding; global APRS On permits transmissions even when beaconing is off.

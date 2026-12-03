@@ -98,6 +98,7 @@ class Radio:
         self.fail_after_change = False
         self.external_change = False
         self.lose_change_reply = False
+        self.lpm = 0
 
     def status_text(self):
         return self.status_raw
@@ -128,7 +129,7 @@ class Radio:
                 data[8] = ord("X")
                 self.link.record = bytes(data)
             raise TimeoutError("Readback failed")
-        return "decode frames=%d missed=0 noise=2\nadcraw samples=192 capture=1 fresh=1" % self.ui_reads
+        return "decode frames=%d missed=0 noise=2\nadcraw samples=192 capture=1 fresh=1\nbar lpm=%d" % (self.ui_reads, self.lpm)
 
 
 class Clock:
@@ -142,6 +143,18 @@ class Clock:
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_real_setting_annotations_and_inactive_auto_power(self):
+        r = Radio()
+        r.values["0 1 1"] = "Off (not the default)"
+        r.values["0 7 7 2"] = "Auto"
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.session(r, Path(tmp) / "capture")["complete"])
+        for value, active in (("Auto", 1), ("Auto: on", 1), ("On", 0)):
+            r.values["0 7 7 2"], r.lpm = value, active
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(d.PreflightError):
+                self.session(r, Path(tmp) / "capture", open_squelch=True)
+        self.assertNotIn("ch 1 squelch 0", r.commands)
+
     def session(self, radio, output, **kwargs):
         clock = Clock()
         return d.run_session(radio, Fl, output, 1, "B", 144800000, seconds=1,
