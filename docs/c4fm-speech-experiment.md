@@ -20,6 +20,12 @@ The timing cutoff stops speech if one synthesis exceeds 4 ms or work including
 ADC wake latency exceeds 6.5 ms. ADC and DAC late counters also revoke playback.
 These are safeguards for the experiment, not evidence that its deadline is met.
 
+The speech feature uses a 240 KiB fast-flash tripwire. Other profiles retain
+212 KiB. The physical application limit remains 244 KiB and the linker's hard
+boundary check is unchanged. The initial native map used 238,904 bytes of fast
+flash, with 10,952 bytes left before the physical boundary. Every packaged build
+still needs its own final flash and stack checks.
+
 `ui` reports a `voice` line after activity. `source=1` means RF processing and
 `source=2` means explicitly injected test bits. `rf` and `test` count accepted
 units, `decoded` and `rejected` count codec results, and `overflow` and
