@@ -417,6 +417,11 @@ pub struct SlotLive {
     /// The same as `rssi` now that `rssi` isn't held down while closed; a slot deferring to the APRS slot (APRS-21.2)
     /// shows the APRS slot's in `rssi` and keeps its own here.
     pub rssi_raw: i16,
+    /// Survey evidence: time and actual tuned frequency of this RF reading. A stale
+    /// slot meter must never count as another observation or as quiet airtime.
+    pub rssi_at: u32,
+    pub rssi_freq: Freq10,
+    pub rssi_valid: bool,
     pub scanning: bool,
     /// The scan is stopped on a hit (held there until it resumes), not just passing a busy step. With `scanning`
     /// off: the scan ended itself on that hit (Resume "Stop", SCAN-5), the receiver stays there with its channel's
@@ -439,6 +444,81 @@ pub struct SlotLive {
     pub dtmf: crate::dtmfrx::Heard,
 }
 
+/// Passive hardware FIFO pager totals since boot, across every slot-C tuning.
+/// Saturating counters; queued candidates are not a count of validated inbox messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagerFifoLive {
+    pub syncs: u32,
+    pub words: u32,
+    pub queued: u32,
+    pub dropped: u32,
+    pub interrupted: u32,
+    pub freq: Freq10,
+    pub baud: u16,
+    /// The hardware FIFO currently owns a settled pager receiver, not proof of signal lock.
+    pub armed: bool,
+    /// False for sources that do not implement these hardware diagnostics.
+    pub available: bool,
+}
+
+/// Passive ADC pager totals since boot, across routes; wrapping u32 counters.
+/// Live RF only: bench replay does not enter these counters. Snapshot fields are not atomic together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagerAudioLive {
+    pub headers: u32,
+    pub queued: u32,
+    pub dropped: u32,
+    pub blocks: u32,
+    pub skipped: u32,
+    pub restarts: u32,
+    /// Present physical ADC pager route, 0 when no route; does not assert successful decoding.
+    pub freq: Freq10,
+    pub baud: u16,
+    /// Global ADC capture and conditioned-listen demand, independent of the selected UI slot.
+    /// Raw streams do not apply the listening AGC, so stream_on is false for those.
+    pub capture_on: bool,
+    pub stream_on: bool,
+    pub available: bool,
+}
+
+/// Saturating boot totals of live FLEX decode attempts, across routes and both demodulators.
+/// Counts may include the same RF frame twice. Read means usable BIW, never validated payload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlexStages {
+    pub primary_fiw: u32,
+    pub calibrated_frames: u32,
+    pub read: u32,
+    pub idle: u32,
+    pub unreadable: u32,
+    pub bad_words: u32,
+    pub lost_entries: u32,
+    pub rejected: u32,
+}
+
+impl FlexStages {
+    pub const ZERO: Self = Self { primary_fiw: 0, calibrated_frames: 0, read: 0, idle: 0,
+        unreadable: 0, bad_words: 0, lost_entries: 0, rejected: 0 };
+
+    pub fn record(&mut self, stage: crate::decoders::FlexStage) {
+        use crate::decoders::FlexStage;
+        match stage {
+            FlexStage::PrimaryFiw => self.primary_fiw = self.primary_fiw.saturating_add(1),
+            FlexStage::CalibratedFrame => self.calibrated_frames = self.calibrated_frames.saturating_add(1),
+            FlexStage::Phase(summary) => {
+                let counter = match summary.state {
+                    uflex::PhaseState::Read => &mut self.read,
+                    uflex::PhaseState::Idle => &mut self.idle,
+                    uflex::PhaseState::Unreadable => &mut self.unreadable,
+                };
+                *counter = counter.saturating_add(1);
+                self.bad_words = self.bad_words.saturating_add(summary.bad_words as u32);
+                self.lost_entries = self.lost_entries.saturating_add(summary.lost as u32);
+            }
+            FlexStage::Rejected(n) => self.rejected = self.rejected.saturating_add(n as u32),
+        }
+    }
+}
+
 /// All three slots, published by the Radio task as one snapshot; [`Live`] stays the single-receiver view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiveAll {
@@ -451,6 +531,7 @@ pub struct LiveAll {
     pub dropped: u8,
     /// SQL-19.4: the APRS slot's squelch counts since power-on (both chips).
     pub aprs_sq: crate::aprssq::Counts,
+    pub pager: PagerFifoLive,
     /// The one exclusive mode running, if any: scope, tone search, counter, FM broadcast, HF, crossband.
     pub mode: ModeLive,
     /// MODE-3: counts the exclusive modes the Radio task stopped itself because the UI's lease ran out; the UI
@@ -815,7 +896,7 @@ pub enum DebugAns {
     Fsk(crate::fskbench::Report),
     #[cfg(feature = "bench")]
     PagerStats { chip: Option<u8>, freq: Freq10, baud: u16, armed: bool, syncs: u32, words: u32, queued: u32, dropped: u32,
-        adc_frames: u32, adc_pages: u32, adc_drops: u32, replay: &'static str },
+        adc_frames: u32, adc_pages: u32, adc_drops: u32, health: crate::pagerrx::Health, replay: &'static str },
     #[cfg(feature = "bench")]
     PagerSelftest,
     #[cfg(feature = "bench")]
@@ -1108,8 +1189,13 @@ pub struct Device {
     pub cpu_speeds: [Option<u8>; 3],
     /// LINK-13.4: receive audio's blocks since power-on: made by the DSP task, dropped there (the queue full), and
     /// the times one waited for room at the cable; then PA2's counts at a rail since power-on, the last second's
-    /// peak (0-32767) and the stream's gain (Q8) (TERM-32.1, LINK-13.8): the readback's `audio` line, for the bench.
+    /// peak over the last complete second of captured samples (held while stopped; 0-32767), and the stream's gain (Q8) (TERM-32.1, LINK-13.8): the readback's `audio` line, for the bench.
     pub audio: [u32; 6],
+    pub pager_audio: PagerAudioLive,
+    /// Last bounded raw ADC window; passive, before digital gain, with explicit route scope.
+    pub adc_raw: crate::adcquality::RawAdc,
+    /// Availability follows pager_audio.available. Completed phases are read + idle + unreadable.
+    pub flex_stages: FlexStages,
     /// APRS-56: the packet decoder's counts since power-on: frames decoded, packets missed (an AX.25 address field
     /// but a bad FCS on every slicer), noise (a bad FCS with no address field), FX.25 blocks not corrected, and
     /// frames dropped (the queue to the APRS task full); then the last and the longest time from the APRS slot's
@@ -1285,6 +1371,47 @@ pub struct GpsSky {
 mod tests {
     use super::*;
 
+    #[test]
+    fn flex_stage_totals_saturate_without_becoming_unique_message_counts() {
+        use crate::decoders::FlexStage;
+        let n = u32::MAX - 1;
+        let mut f = FlexStages { primary_fiw: n, calibrated_frames: n, read: n, idle: n,
+            unreadable: n, bad_words: n, lost_entries: n, rejected: n };
+        for _ in 0..2 {
+            f.record(FlexStage::PrimaryFiw);
+            f.record(FlexStage::CalibratedFrame);
+            f.record(FlexStage::Rejected(2));
+            for state in [uflex::PhaseState::Read, uflex::PhaseState::Idle, uflex::PhaseState::Unreadable] {
+                f.record(FlexStage::Phase(uflex::Summary { phase: uflex::Phase::A, state,
+                    pages: 7, lost: 2, bad_words: 3, corrected: 4 }));
+            }
+        }
+        assert_eq!([f.primary_fiw, f.calibrated_frames, f.read, f.idle, f.unreadable, f.bad_words, f.lost_entries, f.rejected], [u32::MAX; 8]);
+        assert_eq!(core::mem::size_of::<FlexStages>(), 32);
+    }
+
+    #[test]
+    fn flex_stage_corrupt_biw_and_address_have_distinct_evidence() {
+        use crate::decoders::FlexStage;
+        use uflex::{encode::{Content, Msg}, PhaseState};
+        let words = uflex::encode::phase(&[Msg { address: uflex::Address::from_capcode(12345).unwrap(),
+            content: Content::alpha(b"STAGE TEST") }]).unwrap();
+        let at = uflex::At { mode: uflex::Mode::S1600L2, cycle: 1, frame: 2, phase: uflex::Phase::A };
+        let mut f = FlexStages::ZERO;
+        for (index, state, lost) in [(0, PhaseState::Unreadable, 0), (1, PhaseState::Read, 1)] {
+            let mut corrupt = words.map(uflex::code::encode);
+            corrupt[index] ^= 0b111;
+            let s = uflex::decode::phase(&mut corrupt, at, &mut [0; 80], |_| panic!("damaged phase delivered a page"));
+            assert_eq!((s.state, s.lost, s.bad_words), (state, lost, 1));
+            f.record(FlexStage::Phase(s));
+        }
+        let mut idle = [uflex::code::encode(0); uflex::WORDS];
+        let s = uflex::decode::phase(&mut idle, at, &mut [0; 80], |_| panic!("idle is not a page"));
+        f.record(FlexStage::Phase(s));
+        assert_eq!((f.read, f.unreadable, f.idle, f.bad_words, f.lost_entries), (1, 1, 1, 2, 1));
+        assert_eq!((f.primary_fiw, f.calibrated_frames, f.rejected), (0, 0, 0), "phase evidence must not invent header or page-filter events");
+    }
+
     /// SQL-21: an exclusive mode reading only A leaves B and C closed, carrier-free and with empty meters, whatever
     /// they showed before (C mid-packet: open, a carrier); A's own reading stays.
     #[test]
@@ -1317,7 +1444,11 @@ mod tests {
         // channel numbers (SCAN-19.1, HOME-4.1: 5 bytes a slot, 4 more with the padding, 22 in 24) to 340; the
         // DTMF heard (DEC-6.1: 7 bytes a slot, 12 digits a nibble each) to 364; the slots the watch leaves out
         // (WATCH-16.2) and the APRS squelch's counts (SQL-19.4) to 372.
-        assert!(core::mem::size_of::<LiveAll>() <= 372, "{}", core::mem::size_of::<LiveAll>());
+        // Acquisition time/frequency/validity for survey RSSI adds 36 across three slots (408).
+        // Passive FIFO quality adds one 28-byte snapshot (436), about 84 B across its three copies.
+        assert!(core::mem::size_of::<PagerFifoLive>() <= 28);
+        assert!(core::mem::size_of::<PagerAudioLive>() <= 36);
+        assert!(core::mem::size_of::<LiveAll>() <= 436, "{}", core::mem::size_of::<LiveAll>());
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
         assert!(core::mem::size_of::<GpsSky>() <= 81);

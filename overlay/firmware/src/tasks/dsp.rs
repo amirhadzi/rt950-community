@@ -109,12 +109,12 @@ pub static MORSE_TONE: AtomicU32 = AtomicU32::new(0);
 pub static PAGES: Channel<M, (ferrite_core::freq::Freq10, Page), 2> = Channel::new();
 /// Audio pages carry the frequency of the ADC route that actually delivered them.
 pub static AUDIO_PAGES: Channel<M, (ferrite_core::freq::Freq10, Page), 4> = Channel::new();
-#[cfg(feature = "bench")]
 pub static PAGER_FRAMES: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 pub static PAGER_PAGES: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "bench")]
 pub static PAGER_DROPS: AtomicU32 = AtomicU32::new(0);
+static PAGER_BLOCKS: AtomicU32 = AtomicU32::new(0);
+static PAGER_SKIPPED: AtomicU32 = AtomicU32::new(0);
+static PAGER_RESTARTS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PagerRoute {
@@ -152,6 +152,42 @@ pub(crate) fn current_pager_route() -> Option<PagerRoute> {
 pub(crate) fn pager_audio_source(baud: u16) -> Option<ferrite_core::freq::Freq10> {
     current_pager_route().filter(|r| r.baud == baud).map(|r| r.freq)
 }
+/// Read-only user-build health; no decoder, routing, gain or counter changes.
+pub(crate) fn pager_quality(stream_on: bool) -> ferrite_core::msg::PagerAudioLive {
+    let route = current_pager_route();
+    ferrite_core::msg::PagerAudioLive {
+        headers: PAGER_FRAMES.load(Relaxed), queued: PAGER_PAGES.load(Relaxed),
+        dropped: PAGER_DROPS.load(Relaxed), blocks: PAGER_BLOCKS.load(Relaxed),
+        skipped: PAGER_SKIPPED.load(Relaxed), restarts: PAGER_RESTARTS.load(Relaxed),
+        freq: route.map_or(0, |r| r.freq), baud: route.map_or(0, |r| r.baud),
+        capture_on: audio::CAPTURING.load(Relaxed), stream_on, available: true,
+    }
+}
+
+type RawAdcCell = core::cell::Cell<ferrite_core::adcquality::RawAdc>;
+static RAW_ADC: embassy_sync::blocking_mutex::Mutex<M, RawAdcCell> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(ferrite_core::adcquality::RawAdc::EMPTY));
+
+/// One coherent completed raw window; current capture state does not make old samples live.
+pub(crate) fn raw_quality() -> ferrite_core::adcquality::RawAdc {
+    let mut raw = RAW_ADC.lock(core::cell::Cell::get);
+    raw.available = true;
+    raw.capture_on = audio::CAPTURING.load(Relaxed);
+    raw
+}
+
+static FLEX_STAGES: embassy_sync::blocking_mutex::Mutex<M, RefCell<ferrite_core::msg::FlexStages>> =
+    embassy_sync::blocking_mutex::Mutex::new(RefCell::new(ferrite_core::msg::FlexStages::ZERO));
+
+pub(crate) fn flex_quality() -> ferrite_core::msg::FlexStages {
+    FLEX_STAGES.lock(|c| *c.borrow())
+}
+
+#[inline(never)]
+fn flex_stage(stage: ferrite_core::decoders::FlexStage) {
+    FLEX_STAGES.lock(|c| c.borrow_mut().record(stage));
+}
+
 /// LINK-13.4: blocks made; dropped (the queue below full: the cable's ring had no room for 128 ms); and the times
 /// a block waited (the ring full, or a thread-mode writer mid-frame). The readback's `audio` line.
 pub static AUDIO_MADE: AtomicU32 = AtomicU32::new(0);
@@ -188,7 +224,8 @@ struct AudioOut {
 
 impl AudioOut {
     fn new() -> Self {
-        AudioOut { q: [([0; ferrite_core::rxaudio::BLOCK], 0); AUDIO_QUEUE], head: 0, n: 0, seq: 0, quiet: 0 }
+        // A compile-time zero queue is cleared directly in its destination, without a queue-sized local.
+        AudioOut { q: const { [([0; ferrite_core::rxaudio::BLOCK], 0); AUDIO_QUEUE] }, head: 0, n: 0, seq: 0, quiet: 0 }
     }
 
     /// One whole frame into `TERM_OUT`, or nothing (`false`).
@@ -332,16 +369,23 @@ impl Stream {
     #[inline(never)]
     fn set(&mut self, mode: u8) {
         *self = Stream::Off;
-        *self = Stream::new(mode);
+        match mode {
+            0 => {},
+            #[cfg(feature = "bench")]
+            m if ferrite_core::rawaudio::rate(m).is_some() => self.set_raw(m),
+            _ => self.set_listen(),
+        }
     }
 
-    fn new(mode: u8) -> Self {
-        match mode {
-            0 => Stream::Off,
-            #[cfg(feature = "bench")]
-            m if ferrite_core::rawaudio::rate(m).is_some() => Stream::Raw(RawOut::new(m)),
-            _ => Stream::Listen { pack: ferrite_core::rxaudio::Packer::new(), sender: AudioOut::new(), agc: ferrite_core::rxlevel::Agc::new() },
-        }
+    #[inline(never)]
+    fn set_listen(&mut self) {
+        *self = Stream::Listen { pack: ferrite_core::rxaudio::Packer::new(), sender: AudioOut::new(), agc: ferrite_core::rxlevel::Agc::new() };
+    }
+
+    #[cfg(feature = "bench")]
+    #[inline(never)]
+    fn set_raw(&mut self, mode: u8) {
+        *self = Stream::Raw(RawOut::new(mode));
     }
 }
 
@@ -367,7 +411,9 @@ pub fn meter_report() -> ferrite_core::rxmeter::Report {
 
 /// Decision 316: the decimator for the listening mode: the data path (flat to 8 kHz) under the bench's raw stream
 /// (LINK-13.9), the decoders' own otherwise. The decoders take the same samples.
-fn decim(listen: u8) -> Decim {
+fn decim(listen: u8, running: DecoderKind) -> Decim {
+    // The calibrated FLEX receiver needs the same front-end bandwidth as the 16 kHz cable capture.
+    if running == DecoderKind::Pager(ferrite_core::pagerrx::FLEX) { return Decim::wide(); }
     #[cfg(feature = "bench")]
     if ferrite_core::rawaudio::rate(listen).is_some() {
         return Decim::wide();
@@ -409,15 +455,14 @@ pub static FIRST_DATA_MS: AtomicU32 = AtomicU32::new(0);
 /// the capture began, until data is first heard. Out of line: the live path, the backlog and the drain share it.
 #[inline(never)]
 fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: &mut Option<u32>) {
-    slot.push(x, |f| match f {
+    slot.push_split_sstv(x, |f| match f {
         Found::PagerFrame => {
-            #[cfg(feature = "bench")]
             PAGER_FRAMES.fetch_add(1, Relaxed);
         }
+        Found::FlexStage(stage) => flex_stage(stage),
         Found::Page(p) => {
             if let Some(route) = current_pager_route() {
                 let sent = AUDIO_PAGES.try_send((route.freq, p));
-                #[cfg(feature = "bench")]
                 {
                     let count = if sent.is_ok() { &PAGER_PAGES } else { &PAGER_DROPS };
                     count.fetch_add(1, Relaxed);
@@ -429,7 +474,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::Fx25(b) => fx25_found(b),
         Found::Miss(m) => miss_found(m, level),
         Found::Call(_) => {} // DSC: roadmap 6c
-        Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => sstv_found(f),
+        Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => unreachable!("separate SSTV callback"),
         Found::Acars(b) => acars_found(b),
         #[cfg(feature = "hacker")]
         Found::Over(o) => drop(MORSE_RX.try_send(*o)), // a full queue loses it
@@ -439,7 +484,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::HfByte(run, byte) => drop(HF_TEXT.try_send((run, byte))),
         #[cfg(not(feature = "hacker"))]
         Found::HfByte(..) => {}
-    });
+    }, sstv_found);
     let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
     if let Some(s) = since_cap {
         *s += x.len() as u32;
@@ -544,11 +589,12 @@ pub async fn task() {
     #[cfg(not(feature = "hacker"))]
     let hf_claim = Claim::None;
     // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
-    // µ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
+    // Ã‚Âµ-law, 2 or 3 the bench's raw stream, LINK-13.9). LINK-13.8: the listening stream's gain is its own, ahead of its
     // coder only (the decoders take the samples as they are).
     let mut listen = 0u8;
     let mut stream = Stream::Off;
     let mut peak = 0i32;
+    let mut raw_window = ferrite_core::adcquality::Window::new();
     // APRS-56: the audio's peak over the last 64-128 ms (two 32-half buckets), a missed packet's level
     let mut lvl = (0u16, 0u16);
     let mut halves = 0u32;
@@ -575,6 +621,7 @@ pub async fn task() {
             Either4::First(DspCmd::SstvForce(vis)) => slot.sstv_force(vis, sstv_found),
             Either4::First(DspCmd::Beep { .. }) => {} // beeps are the BK4829's (SND-11)
             Either4::First(cmd) => {
+                let was_flex = running == DecoderKind::Pager(ferrite_core::pagerrx::FLEX);
                 match cmd {
                     DspCmd::Sstv(on) => sstv = on,
                     DspCmd::Acars(on) => acars = on,
@@ -597,7 +644,7 @@ pub async fn task() {
                     DspCmd::Audio(mode) => {
                         if mode != listen {
                             stream.set(mode);
-                            dec = decim(mode); // the raw stream takes the data path (decision 316)
+                            if !was_flex { dec = decim(mode, running); }
                         }
                         listen = mode;
                     }
@@ -634,12 +681,15 @@ pub async fn task() {
                     slot.set(Claim::None, kind);
                     pager_generation = None;
                 }
+                if (running == DecoderKind::Pager(ferrite_core::pagerrx::FLEX)) != was_flex {
+                    dec = decim(listen, running);
+                }
                 // PWR-26.9: AFSK only while the APRS slot's squelch is open, and its tail; the pager decoder always
                 let want = claim != Claim::None || kind != DecoderKind::Off && (kind != DecoderKind::Afsk || sq || tail != 0) || listen != 0 || meter_on;
                 if want && !capturing {
                     clock::for_audio().await; // PWR-26.4: the speed first, never under a running capture
                     adc::init();
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                     if running == DecoderKind::Afsk {
@@ -670,7 +720,7 @@ pub async fn task() {
                         replay = None;
                         slot.set(Claim::None, running);
                         pager_generation = None;
-                        dec = decim(listen);
+                        dec = decim(listen, running);
                     }
                     continue;
                 }
@@ -694,7 +744,7 @@ pub async fn task() {
                 if halves.is_multiple_of(RECHECK_HALVES) && clock::is_low() && clock::AUDIO_RAISES.load(Relaxed) {
                     audio::capture_stop();
                     clock::for_audio().await;
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                     continue;
@@ -702,10 +752,10 @@ pub async fn task() {
                 let base = half as usize * BLOCK_IN;
                 let mut out = [0i16; BLOCK_OUT];
                 let mut n = 0;
-                let mut clips = 0;
+                let mut raw_block = ferrite_core::adcquality::Block::new();
                 for s in &audio::ADC_BUF[base..base + BLOCK_IN] {
                     let s = s.load(Relaxed);
-                    clips += ferrite_core::rxlevel::at_rail(s) as u32; // TERM-32.1
+                    raw_block.push(s); // the exact raw samples below, before all digital processing
                     dec.push(s, |x| {
                         if n < BLOCK_OUT {
                             out[n] = x;
@@ -722,6 +772,7 @@ pub async fn task() {
                         }
                     }
                 }
+                let clips = raw_block.rails(); // same TERM-32.1 raw thresholds as before
                 if clips != 0 {
                     AUDIO_CLIPS.fetch_add(clips, Relaxed);
                 }
@@ -779,23 +830,34 @@ pub async fn task() {
                 #[cfg(not(feature = "hacker"))]
                 let accept = true;
                 let mut accept = accept;
+                let (route, generation) = PAGER_ROUTE.lock(core::cell::Cell::get);
+                let lost = audio::ADC_LATE.load(Relaxed);
+                let mut raw_freq = None;
                 if let DecoderKind::Pager(baud) = running {
-                    let (route, generation) = PAGER_ROUTE.lock(core::cell::Cell::get);
-                    let continuity = (generation, audio::ADC_LATE.load(Relaxed));
-                    match route.filter(|r| r.baud == baud) {
-                        None => {
-                            pager_generation = None;
+                    use ferrite_core::pagerrx::{audio_block, AudioBlock};
+                    let route = route.filter(|r| r.baud == baud);
+                    match audio_block(&mut pager_generation, route.is_some(), generation, lost) {
+                        AudioBlock::Wait => {
                             accept = false;
                         }
-                        Some(r) if pager_generation.replace(continuity) != Some(continuity) => {
+                        AudioBlock::Restart => {
                             // The first half may include samples from the old source.
-                            dec = decim(listen); // prime the ADC centre from the new analog source
+                            dec = decim(listen, running); // prime the ADC centre from the new analog source
                             slot.set(Claim::None, running);
-                            slot.set_pager_coupled(r.coupled);
+                            slot.set_pager_coupled(route.is_some_and(|r| r.coupled));
                             accept = false;
+                            PAGER_RESTARTS.fetch_add(1, Relaxed);
                         }
-                        Some(_) => {}
+                        AudioBlock::Feed => {}
                     }
+                    {
+                        let counter = if accept { &PAGER_BLOCKS } else { &PAGER_SKIPPED };
+                        counter.fetch_add(1, Relaxed);
+                    }
+                    if accept { raw_freq = route.map(|r| r.freq); }
+                }
+                if let Some(raw) = raw_window.observe(raw_block, embassy_time::Instant::now().as_millis() as u32, raw_freq, generation, lost) {
+                    RAW_ADC.lock(|c| c.set(raw));
                 }
                 if accept {
                     feed(&mut slot, &out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);
@@ -814,7 +876,7 @@ pub async fn task() {
                 play_test(g, eq).await;
                 if capturing {
                     clock::for_audio().await;
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                 }
@@ -828,7 +890,7 @@ pub async fn task() {
                 if capturing {
                     clock::for_audio().await;
                     adc::init();
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                 }
@@ -851,7 +913,7 @@ pub async fn task() {
                     if !capturing {
                         adc::init();
                     }
-                    dec = decim(listen);
+                    dec = decim(listen, running);
                     pager_generation = None;
                     audio::capture_start();
                 }
@@ -925,7 +987,9 @@ impl FlashPic {
         }
         // SSTV-5.3: the picture's own middle (a 256-line one sent in Robot 36 loses 8 at each end; a 240-line one none).
         let skip = lines.saturating_sub(mode.lines) / 2;
-        FlashPic { src: s.src, call: s.call, lines, skip, rows: [[0x80; ferrite_core::sstv::ROW_LEN]; 4], tag: [u16::MAX; 4] }
+        // Fold the nested array before async lowering; constructing its rows at
+        // runtime otherwise leaves a 2.5 KB copy in every DSP poll's stack frame.
+        FlashPic { src: s.src, call: s.call, lines, skip, rows: const { [[0x80; ferrite_core::sstv::ROW_LEN]; 4] }, tag: [u16::MAX; 4] }
     }
 
     fn row_of(&self, y: usize) -> u16 {

@@ -603,7 +603,7 @@ impl Job {
             }
             #[cfg(feature = "bench")]
             (Kind::PagerStats, DebugAns::PagerStats { chip, freq, baud, armed, syncs, words, queued, dropped,
-                adc_frames, adc_pages, adc_drops, replay }) => {
+                adc_frames, adc_pages, adc_drops, health, replay }) => {
                 if self.line == 0 {
                     out.push(if baud == 1600 { b"  FLEX C " } else { b"  POCSAG C " });
                     out.push(super::mhz5(freq).as_bytes());
@@ -619,6 +619,12 @@ impl Job {
                     self.line += 1;
                 } else if self.line == 2 {
                     put!(out, "  Live audio: FLEX headers {}, pages queued {}, queue drops {}", adc_frames, adc_pages, adc_drops);
+                    self.line += 1;
+                } else if self.line == 3 {
+                    put!(out, "  Audio health: blocks {}, skipped {}, restarts {}", health.blocks, health.skipped, health.restarts);
+                    self.line += 1;
+                } else if self.line == 4 {
+                    put!(out, "  Capture overruns (all modes) {}, FIFO interruptions {}", health.adc_late, health.fifo_interrupts);
                     self.line += 1;
                 } else {
                     put!(out, "  Synthetic audio test: {}", replay);

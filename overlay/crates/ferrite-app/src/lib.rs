@@ -31,6 +31,8 @@ pub mod chan;
 pub mod chanscan;
 pub mod chfield;
 pub mod data;
+#[cfg(feature = "radio-game")]
+pub mod doom;
 pub mod gpsdata;
 pub mod keys;
 pub mod lights;
@@ -509,6 +511,8 @@ pub struct App {
     /// on the stack as the App is made ([`App::signals_attach`]).
     #[cfg(feature = "hacker")]
     pub(crate) signals: Option<&'static mut screens::signals::State>,
+    #[cfg(feature = "radio-game")]
+    pub(crate) game: doom::Game,
 }
 
 /// Screens remembered for BACK: menu, group, item and one more.
@@ -521,6 +525,7 @@ impl App {
     /// Three slots: A on 146.520, B on 443.475, C on 118.950 (the look review's sample), all VFO. The settings
     /// (stored, or [`Settings::DEFAULT`] on a first boot) and the last alert record ([`AlertInfo::NONE`]) are
     /// the caller's, borrowed for the App's lifetime: the App holds only UI state.
+    #[inline(never)] // Boot construction must not reserve its temporaries on every UI poll.
     pub fn new(set: &'static mut Settings, alert: &'static mut AlertInfo) -> Self {
         let mut app = App {
             screen: Screen::Home,
@@ -631,6 +636,8 @@ impl App {
             sstv: sstv::SstvState::default(),
             #[cfg(feature = "hacker")]
             signals: None,
+            #[cfg(feature = "radio-game")]
+            game: doom::Game::new(),
         };
         app.pager_mute_sync();
         app.region_steps(); // VFO-18: the region's step on 2 m and 1.25 m (saved slots bring their own)
@@ -1349,7 +1356,10 @@ impl App {
         self.pressed = now;
         self.out.push(RadioCmd::Activity);
         self.sweep_hold();
-        if self.set.key_beep && !matches!(key, Key::Ptt(_)) {
+        // Ordinary navigation tones mute the ADC route and delay the Radio task's FIFO service.
+        // Keep Pager's acquisition continuous even between bursts or with its speaker muted.
+        // Only this automatic key tone is skipped; the preference and requested alerts stay intact.
+        if self.set.key_beep && !self.pager_on() && !matches!(key, Key::Ptt(_)) {
             self.out.push(RadioCmd::Beep { hz: KEY_BEEP_HZ, ms: KEY_BEEP_MS }); // SND-3
         }
         if self.tx_pause && !matches!(key, Key::Ptt(_)) {
@@ -1689,6 +1699,8 @@ impl App {
 
     /// Home, forgetting where BACK would return (HOME-2).
     pub fn go_home(&mut self) {
+        #[cfg(feature = "hacker")]
+        self.survey_stop();
         self.screen = Screen::Home;
         self.back = [None; BACK_DEPTH];
         self.group_rows = [0; screens::groups::MEMO_BYTES]; // MENU-24: remembered for one visit to the menu
@@ -1698,6 +1710,8 @@ impl App {
     /// Opens a screen by where it is in the manual ([`Dest`]), remembering this one for BACK. Screens not built
     /// yet open as a "coming" placeholder ([`screens::nav::enter`]).
     pub fn open(&mut self, dest: Dest) {
+        #[cfg(feature = "hacker")]
+        self.survey_stop();
         // PWR-24.4: Low Power Mode has no scan, band scope, counter, tone search (its chip awake throughout, as the
         // counter's: ferrite#142), broadcast, HF mode, crossband (two VFOs) or satellite mode (both chips awake, and
         // no GPS: ferrite#133): nothing that keeps a receiver sweeping or listening; menus and editing stay.
@@ -1732,6 +1746,8 @@ impl App {
     /// ([`App::open`] or [`App::push_back`] remembered it), or home when it was opened from home. Screens with
     /// steps of their own (an edit, a sub-page, typed digits) take one step back first.
     fn back(&mut self) {
+        #[cfg(feature = "hacker")]
+        self.survey_stop();
         match self.back.iter_mut().rev().find(|b| b.is_some()).and_then(|b| b.take()) {
             Some(s) if !matches!(s, Screen::Home) => {
                 self.screen = s;

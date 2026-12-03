@@ -8,6 +8,37 @@ use common::*;
 use uflex::encode::{self, Content, Msg};
 use uflex::{code, decode, modem, Address, At, Class, Mode, Phase, PhaseState, Receiver, SYNC_CODES, WORDS};
 
+#[test]
+fn fixed_phase_1600_receives_all_sample_offsets_and_rejects_bad_headers() {
+    let (levels, expected) = busy(Mode::S1600L2, 7, 28);
+    let run = |levels: &[u8], start: usize, invert: bool| {
+        let mut rx = uflex::Fixed1600::<256>::new();
+        let mut heard = Heard::default();
+        for _ in 0..start { rx.push(0, |e| heard.take(e)); }
+        for &level in levels {
+            let x = if (level >= 2) ^ invert { 8500 } else { -8500 };
+            for _ in 0..15 { rx.push(x, |e| heard.take(e)); }
+        }
+        for _ in 0..30 { rx.push(0, |e| heard.take(e)); }
+        heard
+    };
+    for start in 0..15 {
+        for invert in [false, true] {
+            let h = run(&levels, start, invert);
+            assert_eq!(h.frames.len(), 1, "offset {start}, polarity {invert}");
+            assert_eq!((h.frames[0].cycle, h.frames[0].frame, h.frames[0].inverted), (7, 28, invert));
+            assert_eq!(h.pages, expected);
+        }
+    }
+    // Flip four bits in the final 16 sync bits, or three within the BCH-protected FIW.
+    for errors in [&[96, 100, 104, 108][..], &[113, 117, 121][..]] {
+        let mut damaged = levels.clone();
+        for &bit in errors { damaged[bit] = 3 - damaged[bit]; }
+        let h = run(&damaged, 4, false);
+        assert!(h.frames.is_empty() && h.pages.is_empty());
+    }
+}
+
 /// The codeword as the published description has it: the first bit sent is the top term of a polynomial of 31,
 /// the generator divides it, and the 32nd bit makes the parity even. Worked out here without the crate's code.
 #[test]
@@ -508,3 +539,6 @@ fn modem_capture() {
         assert!(!modem::capture(&noise).unwrap().is_flex());
     }
 }
+
+#[path = "codec/soft_word.rs"]
+mod soft_word;

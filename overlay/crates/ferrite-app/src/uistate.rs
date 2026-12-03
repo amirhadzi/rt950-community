@@ -42,6 +42,41 @@ use ferrite_ui::text::Buf;
 use ferrite_ui::widgets as w;
 use ufmt::uwrite;
 
+#[cfg(test)]
+mod flex_stage_tests {
+    use super::*;
+
+    #[test]
+    fn flex_stage_readback_is_bounded_explicit_and_passive() {
+        let store = crate::chan::Table { zones: &[], channels: &[] };
+        let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        while app.pop_cmd().is_some() {}
+        let settings = *app.set;
+        let mut dev = Device::default();
+        dev.pager_audio.available = true;
+        let n = u32::MAX;
+        dev.flex_stages = ferrite_core::msg::FlexStages { primary_fiw: n, calibrated_frames: n,
+            read: n, idle: n, unreadable: n, bad_words: n, lost_entries: n, rejected: n };
+        let live = LiveAll::default();
+        let mut text = Line::new();
+        for available in [true, false] {
+            dev.pager_audio.available = available;
+            let mut found = false;
+            for i in 0..128 {
+                if !line(&app, &store, &dev, &live, i, &mut text) { break; }
+                if text.as_bytes().starts_with(b"flexstage ") {
+                    found = true;
+                    assert!(text.as_bytes().len() < 256);
+                    assert!(text.as_bytes().ends_with(b"rejected=4294967295 scope=attempts"));
+                }
+            }
+            assert_eq!(found, available, "unavailable hardware must not imply measured zero");
+        }
+        assert_eq!(*app.set, settings);
+        assert!(app.pop_cmd().is_none());
+    }
+}
+
 /// Line `i` of the description into `out`; false past the last.
 pub fn line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &LiveAll, i: u16, out: &mut Line) -> bool {
     out.clear();
@@ -416,6 +451,39 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             kn(l, "gain", cx.dev.audio[5]);
         }
     }
+    // ADC counts describe raw codes, not signal validity. Timestamp is uptime at final-half consumption.
+    if cx.dev.adc_raw.available {
+        if let Some(l) = d.ln() {
+            let a = &cx.dev.adc_raw;
+            l.push(b"adcraw");
+            kn(l, "samples", a.samples);
+            kn(l, "low", a.low);
+            kn(l, "high", a.high);
+            kn(l, "min", a.min as u32);
+            kn(l, "max", a.max as u32);
+            kn(l, "mean", a.mean as u32);
+            kn(l, "at", a.at_ms);
+            kn(l, "span", a.span_ms);
+            kn(l, "freq10", a.freq);
+            kn(l, "capture", a.capture_on as u32);
+            kn(l, "fresh", a.fresh(app.now) as u32);
+        }
+    }
+    if cx.dev.pager_audio.available {
+        if let Some(l) = d.ln() {
+            let f = &cx.dev.flex_stages;
+            l.push(b"flexstage");
+            kn(l, "primary_fiw", f.primary_fiw);
+            kn(l, "calibrated_frames", f.calibrated_frames);
+            kn(l, "read", f.read);
+            kn(l, "idle", f.idle);
+            kn(l, "unreadable", f.unreadable);
+            kn(l, "bad_words", f.bad_words);
+            kn(l, "lost_entries", f.lost_entries);
+            kn(l, "rejected", f.rejected);
+            l.push(b" scope=attempts");
+        }
+    }
     // APRS-56: the packet decoder's counts (once it has heard anything): decoded, missed (bad FCS with an AX.25
     // address field), noise, FX.25 not corrected, dropped.
     let dc = cx.dev.decode;
@@ -675,6 +743,13 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             }
         }
         Screen::Status(s) => table(app, cx, &status::PAGE, Some(s.row), d),
+        Screen::RxQuality(s) => {
+            let mut b = Buf::<32>::new();
+            for i in 0..11 {
+                let name = s.row(i, app.now, cx.live, cx.dev, &mut b);
+                row(d, i as u8 + 1, name, b.as_bytes(), false, false, false);
+            }
+        }
         Screen::Link(l) if l.page == link::LinkPage::Status => table(app, cx, &link::STATUS, None, d),
         Screen::Info(i) => {
             let mut b = Buf::<40>::new();
@@ -1557,6 +1632,7 @@ pub fn id(s: Screen) -> &'static str {
         Screen::Quick(_) => "Quick",
         Screen::Advanced(_) => "More",
         Screen::Status(_) => "Status",
+        Screen::RxQuality(_) => "RxQuality",
         Screen::Entry(_) => "Entry",
         Screen::ChEdit(_) => "ChEdit",
         Screen::Value(_) => "Value",
@@ -1565,6 +1641,8 @@ pub fn id(s: Screen) -> &'static str {
         Screen::Acars(_) => "Acars",
         #[cfg(feature = "hacker")]
         Screen::Signals(_) => "Signals",
+        #[cfg(feature = "radio-game")]
+        Screen::Game(_) => "Game",
         Screen::Text(_) => "Text",
         Screen::Save(_) => "Save",
         Screen::Confirm(_) => "Confirm",

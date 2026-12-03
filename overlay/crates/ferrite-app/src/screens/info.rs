@@ -112,11 +112,32 @@ fn volts(b: &mut Buf<40>, mv: u16) {
 /// SELF-5.1 (decision 466): the version row's label, "Unofficial build" on any build but an official release's.
 const VERSION_LABEL: &str = if ferrite_core::OFFICIAL { "Version" } else { "Unofficial build" };
 
+fn version_room() -> i32 {
+    let label_end = 8 + text4_width(VERSION_LABEL.as_bytes(), &UI_12);
+    // The standard column can extend under this unusually long label. Keep a visible gap locally.
+    232 - (w::KV_STATUS.vx as i32).min(label_end + 8).max(label_end + 4)
+}
+
+/// About's narrow value column shows an explicit abbreviation when necessary.
+/// The complete identity remains in `ui radio`; short git IDs and their dirty marker stay intact.
+fn version_build(b: &mut Buf<40>, build: &str) {
+    let _ = uwrite!(b, "{} ", VERSION);
+    let room = version_room() - text4_width(b.as_bytes(), &UI_12);
+    let id = build.as_bytes();
+    if text4_width(id, &UI_12) > room {
+        let suffix: &[u8] = if build.ends_with('+') { b"...+" } else { b"..." };
+        b.push(w::fit(id, &UI_12, room - text4_width(suffix, &UI_12)));
+        b.push(suffix);
+    } else {
+        b.push(id);
+    }
+}
+
 const ABOUT: [InfoRow; 10] = [
     ("Firmware", |_, b| fixed(b, "RT950 Community", TEXT)),
     // SELF-5: version and build (the git commit; "+" built from uncommitted changes); SELF-5.1: amber when unofficial.
     (VERSION_LABEL, |_, b| {
-        let _ = uwrite!(b, "{} {}", VERSION, ferrite_core::build());
+        version_build(b, ferrite_core::build());
         if ferrite_core::OFFICIAL { TEXT } else { AMBER }
     }),
     ("MCU", |Ctx { dev: d, .. }, b| {
@@ -482,6 +503,11 @@ impl View for Info {
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
+        #[cfg(feature = "radio-game")]
+        if self.page == Page::About && e.key == Key::Digit(9) && e.press == Press::Long {
+            super::game::enter(app);
+            return;
+        }
         if e.press != Press::Short || self.modal() {
             return;
         }
@@ -537,9 +563,12 @@ impl View for Info {
             }
             return;
         }
-        app.table(lcd, &Table { rows: d.rows, go: &[], y: 22, h: 20, style: w::KV_STATUS }, cx.live, cx.dev, &(), None);
+        // About includes the community identity row. Its ten 18 px rows leave five full lines
+        // for the unchanged licence and update instructions above the hint bar.
+        let row_h = if self.page == Page::About { 18 } else { 20 };
+        let end = app.table(lcd, &Table { rows: d.rows, go: &[], y: 22, h: row_h, style: w::KV_STATUS }, cx.live, cx.dev, &(), None);
         if !matches!(d.note, Note::None) && app.dirty(R_HELP, Mix::new().any(&self.page).get()) {
-            let y = 30 + 20 * d.rows.len() as i32;
+            let y = end + 8;
             let h = (292 - y).min(110);
             let note = note_text(self.page, d.note);
             ferrite_ui::canvas::banded(lcd, 0, y - 6, 240, 300 - y + 6, BG, |lcd| {
@@ -554,5 +583,52 @@ impl View for Info {
             return Hints::new(&[("OK", "Calibration"), (ARROWS_LR, "System"), ("BACK", "Back")]); // CAL-20
         }
         Hints::new(def(self.page).hints)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn about_fits_release_ids_and_keeps_full_radio_readback() {
+        use super::*;
+        let room = version_room();
+        for id in ["7ed2e4967c39456c", "7ed2e4967c39456c+", "1234567+", "unknown"] {
+            let mut value = Buf::new();
+            version_build(&mut value, id);
+            assert!(text4_width(value.as_bytes(), &UI_12) <= room, "{}", std::string::String::from_utf8_lossy(value.as_bytes()));
+            assert!(232 - text4_width(value.as_bytes(), &UI_12) >= 12 + text4_width(VERSION_LABEL.as_bytes(), &UI_12), "build value overlaps the label");
+            if id.len() > 8 && !ferrite_core::OFFICIAL {
+                assert!(value.as_bytes().ends_with(if id.ends_with('+') { b"...+" } else { b"..." }));
+            } else if id.len() <= 8 {
+                assert!(value.as_bytes().ends_with(id.as_bytes()), "short identities must remain exact");
+            }
+        }
+        // Run this test with FERRITE_COMMIT=<16 hex digits> as well as ordinary short git builds.
+        let mut t = super::super::cov::T::ready();
+        t.app.open(super::super::nav::Dest::About);
+        t.draw(); // Includes the actual compiled release identity and rejects render clipping.
+        let mut value = Buf::new();
+        version_build(&mut value, ferrite_core::build());
+        t.shows(core::str::from_utf8(value.as_bytes()).unwrap());
+        let mut line = crate::term::cmd::Line::new();
+        assert!(crate::uistate::radio_line(&t.app, &t.s, &t.dev, 0, &mut line));
+        let full = std::format!(" build={} ", ferrite_core::build());
+        assert!(std::string::String::from_utf8_lossy(line.as_bytes()).contains(&full));
+        if let Ok(path) = std::env::var("RT950_ABOUT_PREVIEW") {
+            t.fb.write_ppm(std::path::Path::new(&path)).unwrap();
+        }
+        std::println!("About build {} shown as {}", ferrite_core::build(), core::str::from_utf8(value.as_bytes()).unwrap());
+    }
+
+    #[test]
+    fn about_preserves_community_identity_and_complete_licence_note() {
+        let mut t = super::super::cov::T::ready();
+        t.app.open(super::super::nav::Dest::About);
+        t.draw(); // The coverage harness also rejects text clipped by the rendered layout.
+        t.shows("RT950 Community");
+        t.shows("Unofficial build");
+        t.shows("Copyright 2026 Alex Harvey.");
+        t.shows("PolyForm Noncommercial 1.0.0.");
+        t.shows("PF1 + PF2 while switching on.");
     }
 }

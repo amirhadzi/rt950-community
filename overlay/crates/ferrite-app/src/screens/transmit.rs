@@ -53,6 +53,8 @@ pub fn refusal(app: &App, slot: u8) -> Option<Refusal> {
 
 /// [`refusal`] for PTT: the same checks, but a running crossband repeater doesn't refuse it.
 pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
+    #[cfg(feature = "hacker")]
+    if app.survey_running() { return Some(Refusal::ReceiveOnlyHere); }
     if app.radio.keyed.is_some() {
         return Some(Refusal::InProgress);
     }
@@ -74,6 +76,11 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
 
 /// PTT down for a slot (KEY-7): home first, then refuse, prompt (emergency) or key.
 pub fn ptt(app: &mut App, slot: u8) {
+    #[cfg(feature = "hacker")]
+    if app.survey_running() {
+        app.show_toast(b"Survey", b"Stop the survey before PTT", true);
+        return;
+    }
     if app.qmenu.is_some() || app.remote_tx_refused() {
         return; // HOME-17 (safety): never while the quick menu is up (its PTTs never get here: the last check)
     }

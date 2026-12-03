@@ -199,6 +199,8 @@ impl App {
     }
 
     fn check_slot_edit(&self, s: u8) -> Result<(), &'static str> {
+        #[cfg(feature = "hacker")]
+        if self.survey_running() { return Err("stop the survey before changing a slot"); }
         if self.radio.keyed.is_some() {
             return Err("transmitting: nothing changes while keyed (TX-22)");
         }
@@ -263,6 +265,8 @@ impl App {
     /// LINK-68: tunes slot `s` as home's keys would with it active, or refuses with the reason (nothing changed).
     /// The active slot stays as it was, except for a scan's start: the scanned slot becomes the active one.
     pub fn slot_tune(&mut self, s: u8, t: Tune, store: &impl ChannelStore) -> Result<(), &'static str> {
+        #[cfg(feature = "hacker")]
+        if self.survey_running() { return Err("stop the survey before tuning or scanning"); }
         use crate::screens::home;
         if s as usize >= SLOTS {
             return Err("no such slot: A, B or C");

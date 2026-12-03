@@ -1,10 +1,12 @@
 use std::{env, fs, path::PathBuf};
+mod bootpack;
 
 fn main() {
     for key in ["RT950_BOOT_IMAGE", "RT950_CALLSIGN", "RT950_PALETTE"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=bootpack.rs");
     println!("cargo:rustc-check-cfg=cfg(rt950_boot_image)");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let call = env::var("RT950_CALLSIGN").unwrap_or_default().to_ascii_uppercase();
@@ -20,7 +22,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         let bytes = fs::read(path).expect("reading RT950_BOOT_IMAGE");
         assert!(valid_image(&bytes), "invalid RT950_BOOT_IMAGE: expected 240x320 indexed RLE with bottom 26 rows in palette colour zero");
-        fs::write(out.join("operator.idx"), bytes).unwrap();
+        fs::write(out.join("operator.idx"), bootpack::pack(&bytes)).unwrap();
         println!("cargo:rustc-cfg=rt950_boot_image");
     }
 }

@@ -36,6 +36,15 @@ pub struct FrameInfo {
     pub corrected: u8,
 }
 
+impl FrameInfo {
+    /// Interpret a complete frame information word following a recognized sync.
+    pub(crate) fn from_word(mode: Mode, inverted: bool, word: u32) -> Option<Self> {
+        let (info, corrected) = code::correct(word)?;
+        let (cycle, frame) = (((info >> 4) & 15) as u8, ((info >> 8) & 127) as u8);
+        (code::checked(info) && cycle < 15).then_some(Self { mode, inverted, cycle, frame, info, corrected })
+    }
+}
+
 /// What a [`Receiver`] found.
 pub enum Event<'a> {
     /// A frame's sync part was read; its blocks follow at [`Receiver::rate`].
@@ -200,14 +209,16 @@ impl<const P: usize, const N: usize, const ONLY_1600: bool> Receiver<P, N, ONLY_
 
     /// The frame information word, as received: i4 to i7 the cycle, i8 to i14 the frame.
     fn frame_info(&mut self, word: u32, found: &mut impl FnMut(Event)) -> State {
-        let Some((info, corrected)) = code::correct(word) else { return State::Hunt };
-        let (cycle, frame) = (((info >> 4) & 0xF) as u8, ((info >> 8) & 0x7F) as u8);
-        if !code::checked(info) || cycle > 14 {
-            return State::Hunt;
-        }
-        self.info = FrameInfo { cycle, frame, info, corrected, ..self.info };
-        found(Event::Frame(self.info));
-        State::Sync2 { left: self.mode().baud() / 40 } // 25 ms
+        let Some(info) = FrameInfo::from_word(self.info.mode, self.info.inverted, word) else { return State::Hunt };
+        self.begin(info, found);
+        self.state
+    }
+
+    /// Continue at the first symbol following a checked frame information word.
+    pub(crate) fn begin(&mut self, info: FrameInfo, found: &mut impl FnMut(Event)) {
+        self.info = info;
+        self.state = State::Sync2 { left: self.mode().baud() / 40 };
+        found(Event::Frame(info));
     }
 
     fn mode(&self) -> Mode {

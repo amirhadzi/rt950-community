@@ -201,6 +201,29 @@ mod tests {
     use crate::fb::FrameBuffer;
 
     #[test]
+    fn operator_picture_matches_every_source_pixel() {
+        let original = include_bytes!(env!("RT950_BOOT_IMAGE"));
+        let mut fb = FrameBuffer::new();
+        for theme in [crate::theme::DARK, crate::theme::NIGHT_RED] {
+            crate::theme::set(theme);
+            crate::bootpic::draw(&mut fb);
+            let mut runs = original[32..].iter().copied();
+            let mut written = 0;
+            while let Some(header) = runs.next() {
+                let count = if header < 16 { 16 + usize::from(runs.next().unwrap()) }
+                            else { usize::from(header >> 4) };
+                let i = 2 * usize::from(header & 15);
+                let rgb = u16::from_le_bytes([original[i], original[i + 1]]);
+                let expected = if theme == crate::theme::NIGHT_RED { crate::theme::graded(rgb) } else { rgb };
+                assert!(fb.px[written..written + count].iter().all(|&pixel| pixel == expected),
+                        "picture differs at run starting at pixel {written}");
+                written += count;
+            }
+            assert_eq!(written, fb.px.len());
+        }
+    }
+
+    #[test]
     fn operator_picture_keeps_the_status_footer_and_saved_owner_card() {
         crate::theme::set(crate::theme::DARK);
         let info = BootInfo { version: "test", callsign: Some(b"TEST/1"), line: None,

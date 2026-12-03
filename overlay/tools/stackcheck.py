@@ -17,8 +17,9 @@ never run together, a ceiling. It prints each task's deepest path and the stack'
 --nested adds the interrupt levels up (the review of Nov 29, 2026): every NVIC level preempts the ones below it
 at any depth, all on the one stack, so the worst case is the UI task's deepest path plus each level's (Radio 7,
 DSP 6 with a decoder being set up, input and the audio DMA 5, the time driver 4, the UARTs 3), an exception
-frame per level, against the room less a margin; it fails when the sum is over. Not yet part of the image build:
-the sum is over today, and the paths need cutting first.
+frame per level, against the room less a margin; it fails when the sum is over. The image build runs this check.
+It remains a static estimate with an indirect-call margin, not a substitute for physical stack high-water
+measurements while receiving, changing modes and exercising the UI.
 """
 import os, re, subprocess, sys
 
@@ -55,7 +56,13 @@ NESTED_MARGIN = 64 + 1024
 # recording replays into `band_rec` only after its drawing. Without these the UI's sum counts three 3.75 KB
 # buffers on one path that holds at most two.
 BANDS = ("6canvas8band_out", "6canvas9band_over", "6canvas8band_rec", "6canvas5fresh")
-NOT_UNDER = {"6canvas5fresh": BANDS[:2], **{b: BANDS for b in BANDS[:3]}}
+# App::render_texts has one firmware caller: uistate::line_all's Listener. That panel's offscreen()
+# always returns true (crates/ferrite-app/src/uistate.rs); canvas::direct forwards it through Band.
+# region/over therefore draw through the listener; their pixel-band and recorded-replay functions are not entered.
+# Do not exclude fresh itself: if a future text path calls it, its prologue still reserves its recording buffer.
+# Keep this exclusion under that entry point only; ordinary display drawing still includes its buffers.
+# Revisit this invariant if another firmware caller of render_texts is added (the other callers are tests).
+NOT_UNDER = {"6canvas5fresh": BANDS[:2], "3App12render_texts": BANDS[:3], **{b: BANDS for b in BANDS[:3]}}
 
 HDR = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 

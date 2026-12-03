@@ -13,6 +13,7 @@ extern crate std;
 pub mod acars;
 pub mod acarsrx;
 pub mod acc;
+pub mod adcquality;
 pub mod airlines;
 pub mod audio;
 pub mod audioout;
@@ -93,6 +94,7 @@ pub mod txtest;
 pub mod uid;
 pub mod vox;
 pub mod watch;
+pub mod survey;
 pub mod xb;
 pub mod pulse;
 

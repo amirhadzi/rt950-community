@@ -25,6 +25,8 @@ use ferrite_ui::text::Buf;
 use ferrite_ui::widgets as w;
 use ufmt::uwrite;
 
+mod survey;
+
 /// The trace: columns, how long each is, and its box.
 const COLS: usize = 60;
 const COL_MS: u32 = 250;
@@ -47,6 +49,10 @@ const NOT_READ: i16 = -121;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Signals {
+    /// Bounded channel survey, entered with 6 from Levels.
+    pub survey: bool,
+    /// Full survey counters instead of the channel waterfall; # switches without stopping acquisition.
+    pub survey_details: bool,
     /// The Morse reader's page.
     pub morse: bool,
     /// The pulse analyser page.
@@ -66,6 +72,7 @@ impl Default for State {
 
 /// What the screen knows, kept while it is closed (until the frequency changes).
 pub struct State {
+    survey: survey::Session,
     /// The screen is up (the watch paused).
     open: bool,
     /// The slot and frequency the lists are for.
@@ -96,6 +103,7 @@ pub struct State {
 impl State {
     pub const fn new() -> Self {
         State {
+            survey: survey::Session::new(),
             open: false,
             on: (0, 0),
             bursts: Bursts::new(),
@@ -175,11 +183,13 @@ impl App {
     /// watch pauses then: [`App::watch_mask`].)
     #[inline(never)] // a frame of its own, off the UI task's
     pub(crate) fn signals_tick(&mut self, live: &LiveAll) {
+        self.survey_tick(live);
         let up = matches!(self.screen, Screen::Signals(_));
         let (a, now) = (self.active, self.now);
         let on = (a, self.slots[a as usize].freq());
         let pulse = self.signals_pulses().then(|| (a, self.tuned_cfg(a).rx_of(self.tuned_freq(a))));
         let digital = self.slot_digital_config().map(DigitalSource::Slot);
+        let surveying = matches!(self.screen, Screen::Signals(Signals { survey: true, .. }));
         let Some(s) = self.signals.as_deref_mut() else { return };
         s.digital_text.forget_changed_slot(digital);
         let turned = up != s.open;
@@ -200,7 +210,7 @@ impl App {
                 s.restart(now);
             }
             let v = live.slots[a as usize].rssi_raw;
-            s.level(now, (v != NOT_READ).then_some(v));
+            if !surveying { s.level(now, (v != NOT_READ).then_some(v)); }
         }
         if turned || moved {
             self.out.push(RadioCmd::Watch(self.watch_mask()));
@@ -534,8 +544,18 @@ impl View for Signals {
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
+        if self.survey {
+            survey::key(app, self, e);
+            return;
+        }
         use Press::*;
         match (e.key, e.press) {
+            (Key::Digit(7), Short) if !self.pulses && !self.morse && self.digital == HfDigital::Off => {
+                app.open(super::nav::Dest::RxQuality);
+            }
+            (Key::Digit(6), Short) if !self.pulses && !self.morse && self.digital == HfDigital::Off => {
+                app.screen = Screen::Signals(Signals { survey: true, ..Signals::default() });
+            }
             (Key::Up | Key::Down, Short | Repeat) => self.knob(app, if e.key == Key::Up { -1 } else { 1 }, store),
             (Key::Digit(5), Short) if !self.pulses && !self.morse => {
                 let digital = match self.digital {
@@ -568,6 +588,10 @@ impl View for Signals {
     }
 
     fn knob(self, app: &mut App, d: i32, _: &impl ChannelStore) {
+        if self.survey {
+            survey::knob(app, self, d);
+            return;
+        }
         if !self.morse && !self.pulses && self.digital == HfDigital::Off {
             let max = (app.sig().bursts.list().len() as i32 - VIS as i32).max(0);
             app.screen = Screen::Signals(Signals { top: (self.top as i32 + d).clamp(0, max) as u8, ..self });
@@ -575,6 +599,10 @@ impl View for Signals {
     }
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+        if self.survey {
+            survey::render(app, self, lcd);
+            return;
+        }
         // An empty page's note and its results share their place, so each gets a fresh content area.
         let st = app.sig();
         let empty = if self.digital != HfDigital::Off {
@@ -593,8 +621,14 @@ impl View for Signals {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(if self.digital == HfDigital::Rtty {
+    fn hints(self, app: &App) -> Hints {
+        Hints::new(if self.survey {
+            if app.survey_running() {
+                if self.survey_details { &[("MENU", "Stop"), ("#", "Waterfall"), ("BACK", "Levels")] }
+                else { &[("MENU", "Stop"), ("#", "Stats"), ("BACK", "Levels")] }
+            } else if self.survey_details { &[("MENU", "Start"), ("#", "Waterfall"), ("BACK", "Levels")] }
+            else { &[("MENU", "Start"), ("#", "Stats"), ("BACK", "Levels")] }
+        } else if self.digital == HfDigital::Rtty {
             &[("5", "PSK31"), ("*", "Reverse"), ("#", "Clear")]
         } else if self.digital == HfDigital::Psk31 {
             &[("5", "Levels"), ("#", "Clear"), ("BACK", "Back")]
@@ -603,7 +637,7 @@ impl View for Signals {
         } else if self.morse {
             &[("*", "Levels"), ("#", "Clear"), ("BACK", "Back")]
         } else {
-            &[("MENU", "Pulses"), ("*", "Morse"), ("5", "RTTY")]
+            &[("MENU", "Pulses"), ("6", "Survey"), ("*", "Morse")]
         })
     }
 }
@@ -611,6 +645,15 @@ impl View for Signals {
 /// The readback's lines: levels and bursts, Morse overs, or the pulse result.
 #[inline(never)]
 pub(crate) fn lines(app: &App, s: Signals, put: &mut dyn FnMut(&[u8])) {
+    if s.survey {
+        let mut line = crate::term::cmd::Line::new();
+        for i in 0..=ferrite_core::survey::MAX_CHANNELS {
+            if !app.survey_line(i, &mut line) { break; }
+            put(line.as_bytes());
+            line.clear();
+        }
+        return;
+    }
     let mut b = Buf::<64>::new();
     let st = app.sig();
     if s.digital != HfDigital::Off {

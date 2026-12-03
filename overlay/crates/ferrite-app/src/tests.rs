@@ -177,7 +177,9 @@ fn ram_is_small() {
     // 2392; an ACARS scan's state (ACARS-12, decision 490: its place and frequency, the frame count and three
     // times, 20 bytes) and your own ACARS frequency picked (ACARS-3.2: 4 bytes; the list stays in flash), 24, to 2416
     // a personal build's Signals state is kept outside, its reference 4 bytes (8 with padding) on top (`hacker`)
-    assert!(n <= 2416 + if cfg!(feature = "hacker") { 8 } else { 0 }, "App is {n} bytes");
+    // The optional game has a separately checked <=320-byte state, no heap or frame buffer.
+    let game = if cfg!(feature = "radio-game") { 320 } else { 0 };
+    assert!(n <= 2416 + if cfg!(feature = "hacker") { 8 } else { 0 } + game, "App is {n} bytes");
     let s = core::mem::size_of::<crate::settings::Settings>();
     std::println!("Settings: {s} bytes");
     assert!(s <= 512, "Settings is {s} bytes");
@@ -699,7 +701,13 @@ fn every_destination_draws() {
         }
     }
     let ids: std::collections::BTreeSet<_> = ALL.iter().map(|d| d.info().2).collect();
-    assert_eq!(ids.len(), 68 + cfg!(feature = "hacker") as usize, "one inventory ID per destination (B26 ACARS: decision 454; B25 SSTV: decision 403; B11 FM broadcast: decision 352; groups and lists share D3; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57)");
+    assert_eq!(ids.len(), 69 + 2 * cfg!(feature = "hacker") as usize, "inventory includes RX quality and hacker's Signals / Repeater finder; groups and lists share D3");
+    assert!(ids.contains("C1Q"), "RX quality is a destination in every build");
+    #[cfg(feature = "hacker")]
+    for dest in [Dest::Signals, Dest::Repeaters] {
+        assert!(ALL.contains(&dest), "{dest:?} is in the optional destination inventory");
+        assert!(MENU0.iter().any(|(_, d)| *d == dest), "{dest:?} is reachable from MENU 0");
+    }
 }
 
 mod group_a;

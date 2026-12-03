@@ -1410,7 +1410,8 @@ fn regs(r: DebugReq) -> DebugAns {
         DebugReq::Fsk(a) => DebugAns::Fsk(fsk_answer(a)),
         #[cfg(feature = "bench")]
         DebugReq::PagerStats => DebugAns::PagerStats { chip: Some(0), freq: 15_302_500, baud: 1200, armed: true, syncs: 2, words: 32, queued: 1, dropped: 0,
-            adc_frames: 3, adc_pages: 1, adc_drops: 0, replay: "passed" },
+            adc_frames: 3, adc_pages: 1, adc_drops: 0,
+            health: ferrite_core::pagerrx::Health { blocks: 100, skipped: 4, restarts: 2, adc_late: 3, fifo_interrupts: 1 }, replay: "passed" },
         #[cfg(feature = "bench")]
         DebugReq::PagerAudioTest => DebugAns::PagerAudioTest,
         #[cfg(feature = "bench")]
@@ -1652,10 +1653,12 @@ fn pager_bench_commands() {
         assert_eq!(r.term.debug_req(), None);
     }
     r.cmd("fsk pager stats");
-    assert_eq!(r.serve(6, regs), vec![DebugReq::PagerStats]);
+    assert_eq!(r.serve(8, regs), vec![DebugReq::PagerStats]);
     assert!(r.raw().contains("153.02500 MHz, 1200 baud, chip 0, armed"));
     assert!(r.raw().contains("RF since boot: syncs 2, FIFO words 32, pages queued 1, queue drops 0"));
     assert!(r.raw().contains("Live audio: FLEX headers 3, pages queued 1, queue drops 0"));
+    assert!(r.raw().contains("Audio health: blocks 100, skipped 4, restarts 2"));
+    assert!(r.raw().contains("Capture overruns (all modes) 3, FIFO interruptions 1"));
     assert!(r.raw().contains("Synthetic audio test: passed"));
 
     r.send(b"\r");
@@ -2632,7 +2635,8 @@ fn colour_is_optional() {
 /// menu path's value and default flag in three states (the sample radio, a changed one, one with out-of-range
 /// stored values), the dump and the changed list, `get` on every path, the knob's steps and # on every path with
 /// what each sends the Radio task, and `set` with a value that isn't one (its "one of" list walks every value).
-/// Bless a deliberate change with FERRITE_BLESS=1. The user build's menu: bench builds add Cable log (TERM-28).
+/// Bless a deliberate change with FERRITE_BLESS=1 and --features hacker. Explicitly marked lines for
+/// hacker-only pages share the snapshot; the user build's menu otherwise (bench adds Cable log, TERM-28).
 #[test]
 #[cfg(not(feature = "bench"))]
 fn settings_golden() {
@@ -2782,9 +2786,10 @@ fn settings_golden() {
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/term/settings.golden");
     if std::env::var("FERRITE_BLESS").is_ok() {
-        std::fs::write(&path, &out).unwrap();
+        assert!(cfg!(feature = "hacker"), "bless with --features hacker to retain its optional menu paths");
+        std::fs::write(&path, mark_settings_golden(&out)).unwrap();
     }
-    let want = std::fs::read_to_string(&path).unwrap_or_default();
+    let want = settings_golden_for(&std::fs::read_to_string(&path).unwrap_or_default(), cfg!(feature = "hacker"));
     if want != out {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/golden-diff");
         let _ = std::fs::create_dir_all(&dir);
@@ -2793,6 +2798,70 @@ fn settings_golden() {
         let line = want.lines().zip(out.lines()).position(|(a, b)| a != b).unwrap_or(0);
         panic!("settings differ from {} at line {} (written: {})", path.display(), line + 1, new.display());
     }
+}
+
+// Only these two pages are optional. RX quality and every other row are unconditional. The marker is
+// part of the checked-in fixture, never applied to actual output before comparison or used to drop it.
+const HACKER_GOLDEN: &str = "# hacker-only: ";
+
+fn hacker_settings_line(line: &str) -> bool {
+    [([2, 7], "0 2 7"), ([3, 9], "0 3 9")].iter().any(|(p, menu)| {
+        line.starts_with(&std::format!("wired {p:?}: "))
+            || line.starts_with(&std::format!("change {p:?} "))
+            || line.starts_with(&std::format!("reset {p:?}: "))
+            || line.starts_with(&std::format!(":_ :get {menu}_ "))
+    })
+}
+
+fn mark_settings_golden(actual: &str) -> String {
+    let mut marked = String::new();
+    for line in actual.lines() {
+        if hacker_settings_line(line) {
+            marked.push_str(HACKER_GOLDEN);
+        }
+        marked.push_str(line);
+        marked.push('\n');
+    }
+    marked
+}
+
+fn settings_golden_for(marked: &str, hacker: bool) -> String {
+    let mut expected = String::new();
+    for line in marked.lines() {
+        let line = if let Some(optional) = line.strip_prefix(HACKER_GOLDEN) {
+            assert!(hacker_settings_line(optional), "unrecognised hacker-only snapshot row: {optional}");
+            if !hacker {
+                continue;
+            }
+            optional
+        } else {
+            line
+        };
+        expected.push_str(line);
+        expected.push('\n');
+    }
+    expected
+}
+
+#[test]
+fn settings_snapshot_keeps_common_and_unexpected_rows() {
+    let common = "wired [4, 2, 7]: None \n";
+    let optional = "wired [2, 7]: None \n";
+    let actual = std::format!("{common}{optional}");
+    let marked = mark_settings_golden(&actual);
+    assert_eq!(settings_golden_for(&marked, true), actual);
+    assert_eq!(settings_golden_for(&marked, false), common);
+    assert_ne!(settings_golden_for(&marked, true), common, "missing optional output fails");
+    assert_ne!(settings_golden_for(&marked, false), "", "missing common output fails");
+    let unexpected = "wired [2, 8]: None \n";
+    assert_ne!(settings_golden_for(&marked, false), std::format!("{common}{unexpected}"), "unexpected actual output fails");
+    assert_eq!(mark_settings_golden(unexpected), unexpected, "nearby paths are not optional");
+}
+
+#[test]
+#[should_panic(expected = "unrecognised hacker-only snapshot row")]
+fn settings_snapshot_rejects_hiding_an_unrelated_row() {
+    settings_golden_for("# hacker-only: wired [4, 2, 7]: None \n", false);
 }
 
 /// CHAN-2, TERM-12: a channel's position over the terminal: `ch N pos=lat,lon` (degrees), a grid square, or none;
@@ -3065,4 +3134,29 @@ fn acars_tune_overrides_the_frequency() {
     r.send(b"\r");
     r.cmd("acars tune");
     assert!(r.bottom().contains("acars tune FREQ"), "{}", r.bottom());
+}
+
+#[cfg(feature = "bench")]
+#[test]
+fn acars_feed_clear_and_refeed_reset_the_log() {
+    let mut r = Rig::main();
+    r.cmd("acars clear");
+    assert!(r.raw().contains("ACARS: cleared"));
+    r.send(b"\r");
+    r.cmd("acars feed");
+    assert!(r.raw().contains("ACARS: 11 sample frames fed, 10 messages"));
+    let live = r.store.data().acars().unwrap();
+    assert_eq!((live.len(), live.counts()), (10, (11, 1, 0)));
+    let version = live.version();
+    r.send(b"\r");
+    r.cmd("acars clear");
+    let live = r.store.data().acars().unwrap();
+    assert!(live.is_empty());
+    assert_eq!(live.counts(), (0, 0, 0));
+    assert_eq!(live.version(), version.wrapping_add(1));
+    r.send(b"\r");
+    r.cmd("acars feed 3");
+    assert!(r.raw().contains("ACARS: 3 sample frames fed, 3 messages"));
+    let live = r.store.data().acars().unwrap();
+    assert_eq!((live.len(), live.counts()), (3, (3, 0, 0)));
 }

@@ -6,6 +6,7 @@ use crate::screens::nav::Dest;
 use crate::screens::signals::Signals;
 use ferrite_core::morse::Over;
 use ferrite_core::pulse::{Pattern, Summary};
+use ferrite_ui::gfx::DIM;
 use std::string::String;
 use std::vec::Vec;
 
@@ -17,6 +18,32 @@ struct S {
 }
 
 impl S {
+    fn survey_step(&mut self, dbm: i16, fresh: bool) {
+        while let Some(cmd) = self.app.pop_cmd() {
+            match cmd {
+                RadioCmd::TuneSlot { slot, freq } => {
+                    self.live.slots[slot as usize].freq = freq;
+                    self.live.slots[slot as usize].rssi_freq = freq;
+                }
+                RadioCmd::Transmit { on: true, .. } | RadioCmd::TransmitData { on: true, .. } => panic!("survey transmitted"),
+                _ => {}
+            }
+        }
+        self.t += 50;
+        if fresh {
+            let s = &mut self.live.slots[0];
+            s.rssi_at = self.t;
+            s.rssi_valid = true;
+            s.rssi_raw = dbm;
+        }
+        self.app.tick(self.t, &self.live, &self.s);
+    }
+
+    fn survey_record(&self, i: usize) -> String {
+        let mut line = crate::term::cmd::Line::new();
+        assert!(self.app.survey_line(i, &mut line));
+        String::from_utf8(line.as_bytes().to_vec()).unwrap()
+    }
     fn new() -> Self {
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
         app.signals_attach(std::boxed::Box::leak(std::boxed::Box::default()));
@@ -84,6 +111,201 @@ impl S {
             })
             .last()
     }
+}
+
+fn survey_number(record: &str, name: &str) -> u32 {
+    record.split(&std::format!("\"{name}\":")).nth(1).unwrap()
+        .split([',', '}']).next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn survey_counts_only_fresh_rf_exposure_and_restores_configured_slot() {
+    let mut a = S::opened();
+    let original = a.app.tuned_freq(0);
+    let cfg = a.app.tuned_cfg(0);
+    let plan = [original, original + 1250];
+    a.app.survey_start(&plan, 1000, -100).unwrap();
+    for _ in 0..55 { a.survey_step(-80, true); }
+    for i in 1..=2 {
+        let row = a.survey_record(i);
+        assert!(survey_number(&row, "observed_ms") >= 700, "{row}");
+        assert_eq!(survey_number(&row, "busy_ms"), survey_number(&row, "observed_ms"));
+        assert!(row.ends_with('}'));
+    }
+    assert_eq!(a.app.tuned_freq(0), original, "survey never edits the VFO");
+    assert_eq!(a.app.tuned_cfg(0), cfg);
+    a.app.survey_stop();
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::TuneSlot { slot: 0, freq: original }));
+    assert!(!a.app.survey_running());
+}
+
+#[test]
+fn survey_stale_meter_and_wrong_frequency_do_not_create_observations() {
+    let mut a = S::opened();
+    let original = a.app.tuned_freq(0);
+    a.app.survey_start(&[original], 2000, -100).unwrap();
+    for _ in 0..12 { a.survey_step(-80, true); }
+    let before = survey_number(&a.survey_record(1), "observed_ms");
+    let history = a.app.survey_history().version();
+    for _ in 0..12 { a.survey_step(-80, false); }
+    assert_eq!(survey_number(&a.survey_record(1), "observed_ms"), before);
+    assert_eq!(a.app.survey_history().version(), history, "stale UI polls cannot paint the waterfall");
+    a.live.slots[0].rssi_freq = original + 1250;
+    for _ in 0..8 { a.survey_step(-80, true); }
+    assert_eq!(survey_number(&a.survey_record(1), "observed_ms"), before);
+    assert_eq!(a.app.survey_history().version(), history, "wrong-frequency readings cannot paint the waterfall");
+}
+
+#[test]
+fn survey_waterfall_partial_pass_has_distinct_unseen_quiet_and_busy_pixels() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    a.app.survey_start(&[f, f + 1250, f + 2500], 1000, -100).unwrap();
+    for _ in 0..29 { a.survey_step(-110, true); }
+    for _ in 0..5 { a.survey_step(-70, true); }
+    assert_eq!(a.app.survey_history().len(), 1);
+    assert_eq!(a.app.survey_history().level(0, 0), Some(0));
+    assert!(a.app.survey_history().level(0, 1).unwrap() > 0);
+    assert_eq!(a.app.survey_history().level(0, 2), None);
+    let fb = a.render();
+    let width = 224usize / 3;
+    let at = |channel: usize| fb.px[111 * 240 + 8 + channel * width + width / 2];
+    assert_eq!(at(0), ferrite_ui::gfx::rgb565(35, 69, 99));
+    assert_ne!(at(1), at(0));
+    assert_eq!(at(2), DIM, "unseen is a dash, distinct from a quiet sample");
+    assert_ne!(at(1), DIM);
+}
+
+#[test]
+fn survey_waterfall_incremental_render_selection_stats_and_stopped_age() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    let plan: [Freq10; 16] = core::array::from_fn(|i| f + i as u32 * 1250);
+    a.app.survey_start(&plan, 250, -100).unwrap();
+    let mut fb = a.render();
+    for step in 0..7000 {
+        let channel = a.live.slots[0].rssi_freq.saturating_sub(f) / 1250;
+        let level = match (channel + step / 160) % 7 { 0 => -180, 1 => -115, n => -112 + n as i16 * 11 };
+        a.survey_step(level, true);
+        if step % 233 == 0 {
+            a.draw(&mut fb);
+            a.app.redraw_all();
+            assert!(fb.px == a.render().px, "history redraw at step {step}");
+        }
+    }
+    assert_eq!(a.app.survey_history().len(), ferrite_core::survey::HISTORY_ROWS);
+    a.app.knob(15, a.t, &a.s);
+    assert_eq!(a.up().top, 15);
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "selected channel 16 and two-digit headings fit");
+    a.tap(Key::Hash);
+    assert!(a.up().survey_details && a.app.survey_running());
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "full counters are still available while surveying");
+    a.tap(Key::Hash);
+    assert!(!a.up().survey_details && a.app.survey_running());
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "returning to waterfall keeps its history");
+    a.app.survey_stop();
+    a.draw(&mut fb);
+    let version = a.app.survey_history().version();
+    let age_row = fb.px[41 * 240..64 * 240].to_vec();
+    a.level(5000, -80);
+    a.draw(&mut fb);
+    assert_eq!(a.app.survey_history().version(), version, "stop retains history without adding samples");
+    assert_ne!(age_row, fb.px[41 * 240..64 * 240], "sample age continues to advance when stopped");
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px);
+    // Optional private/local review artifact: synthetic samples only, using the real screen renderer.
+    if let Ok(path) = std::env::var("RT950_SURVEY_PREVIEW") { fb.write_ppm(std::path::Path::new(&path)).unwrap(); }
+    assert_eq!(core::mem::size_of::<ferrite_core::survey::History>(), 392);
+}
+
+#[test]
+fn survey_rejects_mixed_paths_and_interfering_decoders_before_tuning() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    while a.app.pop_cmd().is_some() {}
+    assert!(a.app.survey_start(&[f, mhz(433)], 1000, -100).is_err());
+    assert!(!a.app.survey_running());
+    assert!(a.app.pop_cmd().is_none());
+    a.app.set.pocsag_on = true;
+    assert!(a.app.survey_start(&[f], 1000, -100).is_err());
+}
+
+#[test]
+fn survey_stops_on_exit_and_refuses_transmit_during_the_session() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    a.app.survey_start(&[f], 1000, -100).unwrap();
+    assert_eq!(crate::screens::transmit::ptt_refusal(&a.app, 0), Some(ferrite_core::txplan::Refusal::ReceiveOnlyHere));
+    a.app.go_home();
+    assert!(!a.app.survey_running());
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::TuneSlot { slot: 0, freq: f }));
+}
+
+#[test]
+fn survey_terminal_parses_atomically_and_read_is_read_only() {
+    use crate::term::cmd::{self, Done, List};
+    let mut a = S::opened();
+    let dev = Device::default();
+    assert!(!cmd::writes(b"survey"));
+    assert!(cmd::writes(b"survey stop"));
+    assert!(cmd::writes(b"survey start 1000 -100 146.52 146.5325"));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"survey start 1000 -100 146.52 invalid", false).is_err());
+    assert!(!a.app.survey_running());
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"survey start 1000 -100 146.52 146.5325", false), Ok(Done::List(List::Survey))));
+    assert_eq!(survey_number(&a.survey_record(0), "channels"), 2);
+    assert!(a.app.slot_tune(0, crate::slotctl::Tune::Scan(true), &a.s).is_err());
+    assert!(a.app.slot_apply(0, &crate::slotctl::SlotChange { freq: Some(mhz(147)), ..Default::default() }, &a.s).is_err());
+    assert!(a.app.survey_running(), "refused competing commands leave the survey intact");
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"survey stop trailing", false).is_err());
+    assert!(a.app.survey_running());
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"survey stop", false).is_ok());
+    assert!(!a.app.survey_running());
+}
+
+#[test]
+fn survey_cancellation_preserves_a_new_reverse_setting_and_clarifier() {
+    let mut a = S::opened();
+    let f = a.app.tuned_freq(0);
+    a.app.survey_start(&[f, f + 1250], 1000, -100).unwrap();
+    a.survey_step(-80, true);
+    let mut cfg = a.app.tuned_cfg(0);
+    cfg.reverse = true;
+    cfg.offset = 60_000;
+    a.app.set_vfo_cfg(0, cfg);
+    while a.app.pop_cmd().is_some() {} // the changed setting's sync already reached the RF task
+    a.app.slots[0].clar = 2;
+    a.t += 50;
+    a.app.tick(a.t, &a.live, &a.s);
+    assert!(!a.app.survey_running());
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::TuneSlot { slot: 0, freq: f + 60_000 }));
+    assert!(cmds.contains(&RadioCmd::SlotParam { slot: 0, param: Param::Clarifier, value: 200 }));
+    assert!(!cmds.contains(&RadioCmd::TuneSlot { slot: 0, freq: f }));
+}
+
+#[test]
+fn survey_page_draws_inside_content_and_has_no_observation_until_measured() {
+    let mut a = S::opened();
+    a.tap(Key::Digit(6));
+    assert!(a.up().survey);
+    a.render();
+    let f = a.app.tuned_freq(0);
+    a.app.survey_start(&[f], 1000, -100).unwrap();
+    let row = a.survey_record(1);
+    assert!(row.contains("\"peak_dbm\":null"));
+    assert_eq!(survey_number(&row, "observed_ms"), 0);
+    a.render();
+    a.tap(Key::Exit);
+    assert!(!a.up().survey);
+    assert!(!a.app.survey_running());
 }
 
 #[test]

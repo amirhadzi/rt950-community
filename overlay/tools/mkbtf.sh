@@ -59,8 +59,9 @@ if [ "$elf" = ferrite ]; then
     # The fast-flash audit must pass: its last line, or the whole report and a stop when it fails.
     check=$(python3 tools/slowcheck.py) || { echo "$check"; exit 1; }
     echo "$check" | tail -1
-    # SAFE-8.3 (ferrite#73): the interrupt tasks' stack budgets, the same way.
-    check=$(python3 tools/stackcheck.py 2>&1) || { echo "$check"; exit 1; }
+    # Include the thread-mode UI and nested interrupt levels in the stack gate.
+    # Individual task budgets alone do not establish that they fit together.
+    check=$(python3 tools/stackcheck.py --nested 2>&1) || { echo "$check"; exit 1; }
     echo "$check" | tail -1
 fi
 bin=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin

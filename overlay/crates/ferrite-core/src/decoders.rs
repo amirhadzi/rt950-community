@@ -6,6 +6,9 @@
 use udsc::Receiver as Dsc;
 use uafsk::Demodulator as Afsk;
 
+#[path = "pager_flex_calibration.rs"]
+mod pager_flex_calibration;
+
 /// Audio rate the DSP task feeds the decoders.
 pub const RATE_HZ: u32 = 24_000;
 
@@ -28,7 +31,7 @@ pub enum Decoder {
     /// Marine DSC, channel 70.
     Dsc(Dsc),
     /// Software paging from the tuned chip's demodulated FM audio.
-    Flex(uflex::Demodulator<1, PAGE_TEXT, true>, crate::pagerrx::Coupling),
+    Flex(FlexRx, crate::pagerrx::Coupling),
     Pocsag(upocsag::Receiver<80>, crate::pagerrx::Coupling),
     /// SSTV pictures (chapter 27a), while the SSTV screen is open.
     Sstv(usstv::Decoder),
@@ -40,6 +43,49 @@ pub enum Decoder {
     Rtty(crate::rtty::Rtty, u16, bool),
     #[cfg(feature = "hf-digital")]
     Psk31(crate::psk31::Rx, u16),
+}
+
+/// The original transition-tracking modem and the board-calibrated 1600/2 modem
+/// see the same ADC input. Both deliver into the normal pager channel.
+pub struct FlexRx {
+    primary: uflex::Demodulator<1, PAGE_TEXT, true>,
+    calibrated: uflex::stream::Receiver,
+    resampler: crate::rawaudio::Resamp,
+    seen: FlexReports,
+}
+
+// A physical address slot occurs only once per frame. Both modems can recover it a few
+// samples apart. Expire the identity after two frame periods even on an idle channel.
+struct FlexReports {
+    id: u16,
+    remaining: u16,
+    slots: [u32; 3],
+}
+
+impl FlexReports {
+    fn frame(&mut self, cycle: u8, number: u8, found: &mut PagerSink<'_>) {
+        let id = u16::from(cycle) * 128 + u16::from(number);
+        if self.remaining == 0 || self.id != id {
+            self.id = id;
+            self.slots = [0; 3];
+            found.send(Found::PagerFrame);
+        }
+        self.remaining = 60_000;
+    }
+
+    fn page(&mut self, m: &uflex::Page<'_>, found: &mut PagerSink<'_>) {
+        let Some(page) = Page::flex(m) else {
+            found.send(Found::FlexStage(FlexStage::Rejected(1)));
+            return;
+        };
+        self.frame(m.at.cycle, m.at.frame, found);
+        let index = usize::from(m.word_index);
+        let mask = 1 << (index % 32);
+        if self.slots[index / 32] & mask == 0 {
+            self.slots[index / 32] |= mask;
+            found.send(Found::Page(page));
+        }
+    }
 }
 
 /// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11).
@@ -57,8 +103,10 @@ pub enum Claim {
 
 /// What a decoder found, handed to the event bus.
 pub enum Found<'a> {
-    /// A FLEX 1600/2 header with a valid frame information word.
+    /// A deduplicated FLEX frame identity from either demodulator; not a validated page.
     PagerFrame,
+    /// Passive stage evidence. Both demodulators may report the same RF frame.
+    FlexStage(FlexStage),
     Page(Page),
     Frame(&'a [u8]),
     /// An FX.25 block, collected but not corrected (APRS-44): too slow for the DSP task, so the APRS task
@@ -77,6 +125,18 @@ pub enum Found<'a> {
     Over(&'a crate::morse::Over),
     /// One character from the HF decoder and the tuning session it belongs to.
     HfByte(u16, u8),
+}
+
+/// Content-free diagnostic events; never an additional message-acceptance path.
+#[derive(Clone, Copy)]
+pub enum FlexStage {
+    /// Primary demodulator read a valid FIW; its payload may still be incomplete.
+    PrimaryFiw,
+    /// Calibrated demodulator collected a whole frame, before parsing its phase.
+    CalibratedFrame,
+    Phase(uflex::Summary),
+    /// Parser page attempts withheld by existing filters; excludes deduplication.
+    Rejected(u8),
 }
 
 /// The SSTV decoder's lines, to the slot's caller.
@@ -136,7 +196,7 @@ impl Decoder {
         match (claim, kind) {
             (Claim::Sstv, _) => set_sstv(self),
             (Claim::Acars, _) => set_acars(self),
-            (Claim::Morse, _) => *self = Decoder::Morse(crate::morse::Morse::new()),
+            (Claim::Morse, _) => set_morse(self),
             #[cfg(feature = "hf-digital")]
             (Claim::Rtty { run, reverse }, _) => set_rtty(self, run, reverse),
             #[cfg(feature = "hf-digital")]
@@ -179,18 +239,38 @@ impl Decoder {
     /// adds to whatever it preempts.
     #[inline]
     pub fn push(&mut self, block: &[i16], mut found: impl FnMut(Found)) {
+        if let Decoder::Sstv(d) = self {
+            push_sstv(d, block, &mut found);
+        } else {
+            self.push_other(block, &mut found);
+        }
+    }
+
+    /// Feed audio with a separate handler for SSTV's start, lines and end. Its pixel decoder has a larger
+    /// stack frame than the packet decoders: keeping its callback separate prevents unrelated packet queue
+    /// copies from nesting under that frame. Both handlers are synchronous and called only for their events.
+    #[inline]
+    pub fn push_split_sstv(&mut self, block: &[i16], mut found: impl FnMut(Found), mut picture: impl FnMut(Found)) {
+        if let Decoder::Sstv(d) = self {
+            push_sstv(d, block, &mut picture);
+        } else {
+            self.push_other(block, &mut found);
+        }
+    }
+
+    #[inline]
+    fn push_other(&mut self, block: &[i16], found: &mut impl FnMut(Found)) {
         match self {
-            Decoder::Off => {}
-            Decoder::Afsk(d) => push_afsk(d, block, &mut found),
-            Decoder::Dsc(d) => push_dsc(d, block, &mut found),
-            Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, &mut found),
-            Decoder::Sstv(d) => push_sstv(d, block, &mut found),
-            Decoder::Acars(d) => push_acars(d, block, &mut found),
-            Decoder::Morse(d) => push_morse(d, block, &mut found),
+            Decoder::Off | Decoder::Sstv(_) => {}
+            Decoder::Afsk(d) => push_afsk(d, block, found),
+            Decoder::Dsc(d) => push_dsc(d, block, found),
+            Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, found),
+            Decoder::Acars(d) => push_acars(d, block, found),
+            Decoder::Morse(d) => push_morse(d, block, found),
             #[cfg(feature = "hf-digital")]
-            Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, &mut found),
+            Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, found),
             #[cfg(feature = "hf-digital")]
-            Decoder::Psk31(d, run) => push_psk31(d, *run, block, &mut found),
+            Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
         }
     }
 
@@ -199,6 +279,16 @@ impl Decoder {
     #[inline]
     pub fn push_pager<F: FnMut(Found)>(&mut self, block: &[i16], found: &mut F) {
         self.pager_block(block, PagerSink::new(found));
+    }
+
+    /// Feed demodulated 16 kHz PCM captured at the board resampler output. This uses
+    /// the same acquisition, protected-word checks and page construction as live FLEX.
+    #[cfg(any(feature = "bench", test))]
+    pub fn push_flex_pcm16<F: FnMut(Found)>(&mut self, pcm: &[i16], found: &mut F) {
+        if let Self::Flex(d, _) = self {
+            let mut sink = PagerSink::new(found);
+            for &x in pcm { d.calibrated_sample(x, &mut sink); }
+        }
     }
 
     /// Select the input response immediately after arming a new pager decoder. EARO is
@@ -246,12 +336,27 @@ impl<'a> PagerSink<'a> {
 
 #[inline(never)]
 fn set_sstv(d: &mut Decoder) {
-    *d = Decoder::sstv();
+    // A read-only initial value avoids the whole decoder on the interrupt stack.
+    // Keep the inline const: calling dormant() normally can create that temporary.
+    *d = const { Decoder::Sstv(usstv::Decoder::dormant()) };
+    if let Decoder::Sstv(sstv) = d {
+        sstv.arm(RATE_HZ);
+    }
 }
 
 #[inline(never)]
 fn set_flex(slot: &mut Decoder) {
-    *slot = Decoder::Flex(uflex::Demodulator::new(RATE_HZ), crate::pagerrx::Coupling::normal());
+    const { assert!(RATE_HZ == 24_000) };
+    const { assert!(pager_flex_calibration::NORMAL.valid()) };
+    *slot = Decoder::Flex(FlexRx {
+        primary: uflex::Demodulator::new(RATE_HZ),
+        calibrated: uflex::stream::Receiver::dormant(),
+        resampler: crate::rawaudio::Resamp::new(crate::rawaudio::MODE_16K),
+        seen: FlexReports { id: 0, remaining: 0, slots: [0; 3] },
+    }, crate::pagerrx::Coupling::normal());
+    if let Decoder::Flex(d, _) = slot {
+        d.calibrated.arm(&pager_flex_calibration::NORMAL);
+    }
 }
 
 #[inline(never)]
@@ -260,17 +365,44 @@ fn set_pocsag(slot: &mut Decoder, baud: u16) {
 }
 
 #[inline(never)]
-fn push_flex(d: &mut uflex::Demodulator<1, PAGE_TEXT, true>, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
+fn push_flex(d: &mut FlexRx, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
     for &x in block {
-        d.push(eq.sample(x), |e| match e {
-            uflex::Event::Frame(_) => found.send(Found::PagerFrame),
-            uflex::Event::Page(p) => {
-                if let Some(page) = Page::flex(p) {
-                    found.send(Found::Page(page));
-                }
+        d.primary.push(eq.sample(x), |e| match e {
+            uflex::Event::Frame(f) => {
+                found.send(Found::FlexStage(FlexStage::PrimaryFiw));
+                d.seen.frame(f.cycle, f.frame, &mut found);
             }
-            _ => {}
+            uflex::Event::Page(p) => d.seen.page(p, &mut found),
+            uflex::Event::Phase(summary) => found.send(Found::FlexStage(FlexStage::Phase(summary))),
         });
+        if let Some(pcm) = d.resample(x) {
+            d.calibrated_sample(pcm, &mut found);
+        }
+    }
+}
+
+impl FlexRx {
+    #[inline]
+    fn resample(&mut self, x: i16) -> Option<i16> {
+        // LINK-13.9 mode 3 rounds and clips to 12 bits before the host aligns it to i16.
+        self.resampler.push(x).map(|acc| crate::rawaudio::to12(acc).0 << 4)
+    }
+
+    #[inline]
+    fn calibrated_sample(&mut self, x: i16, found: &mut PagerSink<'_>) {
+        self.seen.remaining = self.seen.remaining.saturating_sub(1);
+        if let Some(frame) = self.calibrated.push(x) {
+            found.send(Found::FlexStage(FlexStage::CalibratedFrame));
+            self.seen.frame(frame.cycle, frame.number, found);
+            let mut passed = 0u8;
+            let summary = frame.pages(&mut [0; PAGE_TEXT], |p| {
+                passed += 1;
+                self.seen.page(p, found);
+            });
+            found.send(Found::FlexStage(FlexStage::Phase(summary)));
+            let withheld = summary.pages.saturating_sub(passed);
+            if withheld != 0 { found.send(Found::FlexStage(FlexStage::Rejected(withheld))); }
+        }
     }
 }
 
@@ -293,8 +425,16 @@ fn set_acars(d: &mut Decoder) {
 }
 
 #[inline(never)]
+fn set_morse(d: &mut Decoder) {
+    // Keep Morse's construction temporary off the shared setup frame: that frame also
+    // remains live while the larger ACARS/FLEX setup helper runs on the interrupt stack.
+    *d = Decoder::Morse(crate::morse::Morse::new());
+}
+
+#[inline(never)]
 fn set_afsk(d: &mut Decoder) {
-    *d = Decoder::afsk();
+    // Fully initialized at compile time: no modem-sized runtime temporary.
+    *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) };
 }
 
 #[inline(never)]
@@ -455,6 +595,108 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_sstv_preserves_every_event_and_pixel() {
+        use std::vec::Vec;
+        #[derive(Debug, PartialEq)]
+        enum PictureEvent {
+            Start(u8),
+            Line(u16, [u16; usstv::mode::WIDTH]),
+            End(bool),
+        }
+        fn take(event: Found<'_>, out: &mut Vec<PictureEvent>) {
+            out.push(match event {
+                Found::SstvStart(vis) => PictureEvent::Start(vis),
+                Found::SstvLine(y, pixels) => PictureEvent::Line(y, *pixels),
+                Found::SstvEnd(whole) => PictureEvent::End(whole),
+                _ => panic!("non-picture event from SSTV"),
+            });
+        }
+        struct Card;
+        impl usstv::Picture for Card {
+            fn rgb(&mut self, x: usize, y: usize) -> (u8, u8, u8) {
+                ((x * 255 / usstv::mode::WIDTH) as u8, y as u8, 128)
+            }
+        }
+        let mode = &usstv::mode::ROBOT36;
+        let mut encoder = usstv::Encoder::new(mode, RATE_HZ, 8000);
+        let mut card = Card;
+        let mut audio = std::vec![0; RATE_HZ as usize / 2];
+        while let Some(sample) = encoder.next(&mut card) { audio.push(sample); }
+        audio.extend([0; RATE_HZ as usize / 2]);
+        let (mut ordinary, mut split) = (Decoder::sstv(), Decoder::sstv());
+        let (mut expected, mut actual) = (Vec::new(), Vec::new());
+        for block in audio.chunks(192) {
+            ordinary.push(block, |event| take(event, &mut expected));
+            split.push_split_sstv(block, |_| panic!("SSTV reached packet handler"), |event| take(event, &mut actual));
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(actual.first(), Some(&PictureEvent::Start(mode.vis)));
+        assert_eq!(actual.last(), Some(&PictureEvent::End(true)));
+        assert_eq!(actual.iter().filter(|e| matches!(e, PictureEvent::Line(..))).count(), mode.lines as usize);
+    }
+
+    #[test]
+    fn flex_standalone_input_matches_packed_raw_audio_sample_for_sample() {
+        use crate::{audio::Decim, rawaudio::{unpack2, Packer, BLOCK, MODE_16K}};
+        use std::vec::Vec;
+        let mut slot = Decoder::Off;
+        slot.set(Claim::None, crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX));
+        let Decoder::Flex(rx, _) = &mut slot else { panic!("FLEX not armed") };
+        let mut decimator = Decim::wide();
+        let mut cable = Packer::new(MODE_16K);
+        let (mut standalone, mut recorded) = (Vec::new(), Vec::new());
+        let mut seed = 1u32;
+        for i in 0..3 * BLOCK * 32 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let adc = match i % 128 {
+                0..=15 => 0,
+                16..=31 => 4095,
+                _ => (seed >> 20) as u16,
+            };
+            decimator.push(adc, |x| {
+                standalone.extend(rx.resample(x));
+                cable.push(x, |block| {
+                    for pair in block.bytes.chunks_exact(3) {
+                        let (a, b) = unpack2(pair);
+                        recorded.extend_from_slice(&[a << 4, b << 4]);
+                    }
+                });
+            });
+        }
+        assert_eq!(standalone.len(), BLOCK * 32);
+        assert_eq!(standalone, recorded);
+    }
+
+    #[test]
+    fn flex_route_restart_discards_partial_page_and_accepts_next_whole_frame() {
+        use uflex::encode::{frame, phase, Content, Msg};
+        let message = Msg { address: uflex::Address::from_capcode(12345).unwrap(), content: Content::alpha(b"ROUTE TEST") };
+        let words = phase(&[message]).unwrap();
+        let mut pcm = std::vec![0; 600];
+        frame(uflex::Mode::S1600L2, 5, 17, &[words], |level| {
+            pcm.extend([if level >= 2 { 8_000 } else { -8_000 }; 15]);
+        });
+        pcm.extend([0; 600]);
+        let kind = crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX);
+        let mut slot = Decoder::Off;
+        slot.set(Claim::None, kind);
+        slot.set_pager_coupled(false);
+        let (head, tail) = pcm.split_at(pcm.len() / 2);
+        let reject = |f: Found<'_>| assert!(!matches!(f, Found::Page(_)), "partial frame reached inbox");
+        for chunk in head.chunks(192) { slot.push(chunk, reject); }
+        slot.set(Claim::None, kind);
+        slot.set_pager_coupled(false);
+        for chunk in tail.chunks(192) { slot.push(chunk, reject); }
+        let mut pages = std::vec::Vec::new();
+        for chunk in pcm.chunks(192) {
+            slot.push_split_sstv(chunk, |f| { if let Found::Page(page) = f { pages.push(page); } },
+                |_| panic!("pager reached picture handler"));
+        }
+        assert_eq!(pages.len(), 1);
+        assert_eq!((pages[0].capcode, pages[0].text()), (12345, &b"ROUTE TEST"[..]));
+    }
+
+    #[test]
     fn flex_pager_checks_the_entire_message_before_truncating_for_display() {
         use uflex::encode::{frame, phase, Content, Msg};
         let message = [b'A'; PAGE_TEXT + 24];
@@ -474,9 +716,11 @@ mod tests {
             slot.set_pager_coupled(false); // the frame generator supplies flat discriminator levels
             let mut got = None;
             let mut frames = 0;
+            let mut stages = crate::msg::FlexStages::ZERO;
             let mut take = |event: Found<'_>| match event {
-                Found::Page(page) => got = Some(page),
+                Found::Page(page) => assert!(got.replace(page).is_none(), "both paths delivered the same page"),
                 Found::PagerFrame => frames += 1,
+                Found::FlexStage(stage) => stages.record(stage),
                 _ => {}
             };
             frame(uflex::Mode::S1600L2, 5, 17, &[words], |level| {
@@ -485,6 +729,9 @@ mod tests {
             });
             slot.push(&[0; 192], take);
             assert_eq!(frames, 1);
+            assert_eq!(stages.primary_fiw, 1, "FIW detection is counted before frame deduplication");
+            assert!(stages.read > 0, "the completed phase summary is observable");
+            assert_eq!(stages.rejected > 0, !valid, "the existing checksum gate explains rejected attempts");
             assert_eq!(got.is_some(), valid);
             if let Some(page) = got {
                 assert_eq!(page.capcode, 12345);
@@ -495,13 +742,52 @@ mod tests {
         for (number, more, display) in [(3, true, false), (0, false, false), (3, false, true)] {
             let message = uflex::Page {
                 at: uflex::At { mode: uflex::Mode::S1600L2, cycle: 5, frame: 17, phase: uflex::Phase::A },
-                address: uflex::Address::from_capcode(12345).unwrap(), priority: false,
+                address: uflex::Address::from_capcode(12345).unwrap(), word_index: 1, priority: false,
                 kind: uflex::Kind::Alpha, vector: 5, text: b"TEST",
                 fragment: Some(uflex::Fragment { number, more, message: 1 }),
                 number: None, checked: Some(true), errors: 0, truncated: false,
             };
             assert_eq!(Page::flex(&message).is_some(), display);
         }
+    }
+
+    #[test]
+    fn flex_stage_calibrated_attempts_preserve_dedup_and_rejections() {
+        use uflex::encode::{frame, phase, Content, Msg};
+        let address = uflex::Address::from_capcode(12345).unwrap();
+        let words = phase(&[
+            Msg { address, content: Content::alpha(b"VALID STAGE TEST") },
+            Msg { address, content: Content::Tone }, // existing calibrated filter withholds checksumless tone
+            Msg { address, content: Content::Alpha { text: b"FRAGMENT", fragment: 3, more: true, number: 1 } },
+        ]).unwrap();
+        let mut pcm = std::vec![0; 361];
+        frame(uflex::Mode::S1600L2, 4, 12, &[words], |level| {
+            pcm.extend([if level != 0 { 20_000 } else { -20_000 }; 10]);
+        });
+        pcm.extend([0; 80]);
+        let mut slot = Decoder::Off;
+        slot.set(Claim::None, crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX));
+        let Decoder::Flex(rx, _) = &mut slot else { unreachable!() };
+        let mut taps = [0; 33];
+        taps[16] = 64;
+        rx.calibrated.arm(&uflex::stream::Calibration { taps_q7: taps, bias: 0, samples_per_symbol_q16: 10 << 16 });
+        let mut stages = crate::msg::FlexStages::ZERO;
+        let (mut headers, mut pages) = (0, 0);
+        let mut take = |event: Found<'_>| match event {
+            Found::FlexStage(stage) => stages.record(stage),
+            Found::PagerFrame => headers += 1,
+            Found::Page(page) => { pages += 1; assert_eq!(page.text(), b"VALID STAGE TEST"); }
+            _ => {}
+        };
+        let mut sink = PagerSink::new(&mut take);
+        // Model the primary FIW arriving before the calibrated receiver's complete frame.
+        sink.send(Found::FlexStage(FlexStage::PrimaryFiw));
+        rx.seen.frame(4, 12, &mut sink);
+        for _ in 0..2 { for &sample in &pcm { rx.calibrated_sample(sample, &mut sink); } }
+        assert_eq!((headers, pages), (1, 1), "stage attempts must not change existing deduplication");
+        assert_eq!((stages.primary_fiw, stages.calibrated_frames, stages.read), (1, 2, 2));
+        assert_eq!(stages.rejected, 4, "two existing withheld page attempts per calibrated frame, not duplicate valid pages");
+        assert_eq!((stages.bad_words, stages.lost_entries, stages.unreadable), (0, 0, 0));
     }
 
     /// A page through the codec and back, as both kinds.

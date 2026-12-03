@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 
-from prepare import ROOT, UPSTREAM, prepare
+from prepare import REVISION, ROOT, UPSTREAM, prepare
+from boot_asset import verify_boot_asset
+from repeater_asset import verify_repeater_asset
 
 
 def read_profile(path):
@@ -19,13 +21,13 @@ def read_profile(path):
         return "community", {}
     path = path.resolve()
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    if not isinstance(data, dict) or set(data) - {"name", "callsign", "boot_image", "palette", "repeaters", "backup"}:
+    if not isinstance(data, dict) or set(data) - {"name", "callsign", "boot_image", "palette", "repeaters", "backup", "game_level"}:
         raise ValueError("Profile has unknown fields or is not an object")
     name = data.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", name) or name == "community":
         raise ValueError("Choose a profile name of 1–40 lowercase letters, numbers, underscores or hyphens; community is reserved")
     settings = {}
-    for key, envkey in (("boot_image", "RT950_BOOT_IMAGE"), ("repeaters", "FERRITE_REPEATERS"), ("backup", "RT950_BACKUP")):
+    for key, envkey in (("boot_image", "RT950_BOOT_IMAGE"), ("repeaters", "FERRITE_REPEATERS"), ("backup", "RT950_BACKUP"), ("game_level", "RT950_DOOM_LEVEL")):
         if key in data:
             p = (path.parent / data[key]).resolve(strict=True)
             if not p.is_file():
@@ -44,24 +46,56 @@ def read_profile(path):
     return name, settings
 
 
+def build_id(tree, kind, settings, features="hacker"):
+    inputs = {"format": "rt950-community-build-v1", "upstream": REVISION,
+              "tree": tree, "kind": kind, "features": features,
+              "callsign": settings.get("RT950_CALLSIGN", ""),
+              "palette": settings.get("RT950_PALETTE", "default")}
+    for field, variable in (("art", "RT950_BOOT_IMAGE"), ("repeaters", "FERRITE_REPEATERS"), ("game", "RT950_DOOM_LEVEL")):
+        if variable in settings:
+            inputs[field] = hashlib.sha256(Path(settings[variable]).read_bytes()).hexdigest()
+    encoded = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def build_environment(tree, kind, settings, features="hacker"):
+    env = os.environ.copy()
+    for key in ("RT950_CALLSIGN", "RT950_BOOT_IMAGE", "RT950_PALETTE", "RT950_BACKUP",
+                "FERRITE_REPEATERS", "RT950_DOOM_LEVEL", "CARGO_TARGET_DIR", "FERRITE_OFFICIAL"):
+        env.pop(key, None)
+    env.update(settings)
+    env["FERRITE_FEATURES"] = features
+    env["FERRITE_COMMIT"] = build_id(tree, kind, settings, features)
+    return env
+
+
 def verify_build(args):
     import fcntl
     name, settings = read_profile(args.profile)
+    if "RT950_DOOM_LEVEL" in settings and not args.game:
+        raise ValueError("A game_level profile requires --game")
     source = prepare(args.upstream)
-    env = os.environ.copy()
-    for key in ("RT950_CALLSIGN", "RT950_BOOT_IMAGE", "RT950_PALETTE", "RT950_BACKUP", "FERRITE_REPEATERS", "CARGO_TARGET_DIR"):
-        env.pop(key, None)
-    env.update(settings)
-    env["FERRITE_FEATURES"] = "hacker"
-    out = ROOT / "out" / name / args.kind
+    tree = (source / ".git" / "rt950-tree").read_text(encoding="ascii").strip()
+    features = "hacker,radio-game" if args.game else "hacker"
+    env = build_environment(tree, args.kind, settings, features)
+    env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
+    # UI golden fixtures describe the community defaults, not arbitrary operator artwork
+    # or theme names. Verify those defaults consistently, then check the selected profile
+    # separately and build/package with its exact inputs below.
+    test_env = build_environment(tree, args.kind, {}, features)
+    test_env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
+    test_features = "hacker,bench,radio-game" if args.game else "hacker,bench"
+    app_features = features + (",bench" if args.kind == "tx-bench" else "")
+    variant = args.kind + ("-game" if args.game else "")
+    out = ROOT / "out" / name / variant
     out.mkdir(parents=True, exist_ok=True)
     with (source / ".git" / "rt950-build.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with (out / "verification.log").open("w", encoding="utf-8") as log:
-            def run(*command):
+            def run(*command, image_inputs=False):
                 print("$", " ".join(map(str, command)), file=log, flush=True)
                 results = []
-                with subprocess.Popen(command, cwd=source, env=env, stdout=subprocess.PIPE,
+                with subprocess.Popen(command, cwd=source, env=env if image_inputs else test_env, stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
                     for line in proc.stdout:
                         print(line, end="", flush=True)
@@ -74,35 +108,62 @@ def verify_build(args):
                 if command[:2] == ("cargo", "test") and (not results or not all(results)):
                     raise RuntimeError(f"No passing tests in one or more selected suites: {command}")
             run("cargo", "test", "--locked", "-p", "upocsag", "-p", "uflex", "--test", "codec")
-            for selector in ("pagerrx::", "decoders::tests::flex_", "psk31::", "rtty::"):
+            run("cargo", "test", "--locked", "--release", "-p", "uflex", "--test", "stream")
+            run("cargo", "test", "--locked", "--release", "-p", "usstv", "--lib", "initialization_tests")
+            run("cargo", "test", "--locked", "--release", "-p", "usstv", "--test", "roundtrip")
+            run("cargo", "test", "--locked", "--release", "-p", "uafsk", "--lib", "--test", "modem")
+            run("cargo", "test", "--locked", "--release", "-p", "udsc", "--test", "units")
+            run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_survey.py")
+            run(sys.executable, str(ROOT / "tools" / "test_build_identity.py"))
+            run(sys.executable, str(ROOT / "tools" / "test_repeater_asset.py"))
+            run(sys.executable, "tools/test_stackcheck.py")
+            if args.game:
+                run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_import_doom.py")
+            for selector in ("pagerrx::", "decoders::tests::", "morse::", "psk31::", "rtty::", "survey::", "msg::tests::", "rxaudio", "rawaudio", "rxlevel", "adcquality::"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
-            for selector in ("screens::cov::hf::", "pager"):
-                run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", "hacker,bench", "--lib", selector)
+            run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", app_features, "--lib")
+            if args.kind == "tx-bench":
+                # The menu snapshot intentionally excludes bench-only commands.
+                run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", features, "--lib", "settings_golden")
+            run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "survey")
+            run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "signals_views")
             run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital", "--test", "decoder_blocks", "vhf_")
-            run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", "hacker,bench", "--test", "journeys_ui", "vhf_uhf_digital")
-            run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", "hacker,bench", "--test", "journeys", "pager")
-            run("cargo", "test", "--locked", "-p", "ferrite-store", "--test", "operator_profile")
-            run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std", "--lib", "boot::tests")
-            run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std", "--lib", "logo::tests")
+            run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "journeys_ui", "vhf_uhf_digital")
+            run("cargo", "test", "--locked", "-p", "ferrite-sim", "--features", test_features, "--test", "journeys", "pager")
+            run("cargo", "test", "--locked", "-p", "ferrite-store", "--test", "operator_profile", image_inputs=True)
+            run("cargo", "test", "--locked", "-p", "ferrite-store", "--features", "ferrite-app/line-cmds", "--test", "deferred_driver")
+            run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std,clipcheck", "--lib")
             upstream_names = {"rx": "ferrite", "tx": "ferrite-tx", "tx-bench": "ferrite-txbench"}
-            run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]))
+            run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]), image_inputs=True)
             built = source / "target" / (upstream_names[args.kind] + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
-            run(sys.executable, "tools/flash.py", "--dry-run", "-", str(built), "--dev-unsigned", *backup)
+            run(sys.executable, "tools/flash.py", "--dry-run", "-", str(built), "--dev-unsigned", *backup, image_inputs=True)
             sys.path.insert(0, str(source / "tools"))
             import btf
             import ffw
-            _, entries, _ = ffw.check(str(built), dev_unsigned=True)
+            manifest, entries, _ = ffw.check(str(built), dev_unsigned=True)
             image, _ = btf.unpack(entries["firmware.btf"])
+            expected_id = build_id(tree, args.kind, settings, features)
+            if expected_id != manifest["build"] or expected_id.encode("ascii") not in image:
+                raise ValueError("Packaged build ID differs from the selected firmware inputs")
+            print(f"Verified unofficial build ID {expected_id}", file=log)
+            if "RT950_DOOM_LEVEL" in settings:
+                level = Path(settings["RT950_DOOM_LEVEL"]).read_bytes()
+                if not level or image.count(level) != 1:
+                    raise ValueError("Game level does not occur exactly once in the packaged image")
+                print(f"Verified private game asset: {len(level)} bytes, SHA-256 {hashlib.sha256(level).hexdigest()}", file=log)
             if "FERRITE_REPEATERS" in settings:
                 record = Path(settings["FERRITE_REPEATERS"]).read_bytes()
                 rows = record[4:]
-                if record[:4] != b"RPT1" or len(rows) % 26 or (rows and image.count(rows) != 1):
+                if record[:4] != b"RPT1":
                     raise ValueError("Repeater data failed the packaged image check")
+                verify_repeater_asset(image, rows)
                 print(f"Verified {len(rows) // 26} repeater records", file=log)
-            if "RT950_BOOT_IMAGE" in settings and Path(settings["RT950_BOOT_IMAGE"]).read_bytes() not in image:
-                raise ValueError("Custom boot art missing from the verified image")
-            final = out / f"rt950-{name}-{args.kind}-unsigned.ffw"
+            if "RT950_BOOT_IMAGE" in settings:
+                original = Path(settings["RT950_BOOT_IMAGE"]).read_bytes()
+                verify_boot_asset(image, original)
+                print(f"Verified all {len(original)} original boot picture bytes", file=log)
+            final = out / f"rt950-{name}-{variant}-unsigned.ffw"
             with tempfile.NamedTemporaryFile(dir=out, delete=False) as stage:
                 with built.open("rb") as src:
                     shutil.copyfileobj(src, stage)
@@ -116,6 +177,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kind", choices=("rx", "tx", "tx-bench"), default="tx-bench")
     parser.add_argument("--profile", type=Path)
+    parser.add_argument("--game", action="store_true", help="Include the optional game; game_level assets remain private profile inputs")
     parser.add_argument("--upstream", default=os.environ.get("RT950_UPSTREAM", UPSTREAM))
     if sys.platform != "linux":
         parser.exit(2, "Run this build tool in Ubuntu or Ubuntu under WSL.\n")

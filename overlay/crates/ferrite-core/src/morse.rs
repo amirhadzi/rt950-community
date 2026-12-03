@@ -339,6 +339,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn slot_setup_after_other_claims_decodes_a_fresh_over() {
+        use crate::decoders::{Claim, Decoder, Found};
+        let audio = send("GB3XX GB3XX", 20.0, 700.0, 500.0, 20.0);
+        let mut slot = Decoder::Off;
+        for previous in [Claim::Acars, Claim::Morse, Claim::None] {
+            slot.set(previous, crate::msg::DecoderKind::Off);
+            slot.push(&audio[..26_000], |_| {}); // leave a partial prior tone
+            slot.set(Claim::Morse, crate::msg::DecoderKind::Off);
+            assert_eq!(slot.claim(), Claim::Morse);
+            assert_eq!(slot.tone(), Some((500, false)), "fresh acquisition after {previous:?}");
+            let mut got = Vec::new();
+            for block in audio.chunks(152) {
+                slot.push(block, |event| if let Found::Over(over) = event { got.push(over.text().to_vec()); });
+            }
+            assert_eq!(got, [b"GB3XX GB3XX".to_vec()], "after {previous:?}");
+        }
+    }
+
     /// A tone as strong as noise of its own level (about 0 dB in the whole band) still reads.
     #[test]
     fn in_noise() {

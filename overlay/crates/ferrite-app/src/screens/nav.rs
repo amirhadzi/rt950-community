@@ -131,6 +131,8 @@ pub enum Dest {
     EventDetail,
     /// DEC-22: Pages, the event log on its POCSAG filter (MENU 0 4 2 1).
     Pages,
+    /// Passive receive-health counters (MENU 0 4 2 7).
+    RxQuality,
     /// C3: APRS heard (MENU 0 5 1).
     AprsHeard,
     /// C4: one APRS station.
@@ -250,6 +252,7 @@ impl Dest {
             EventLog => ("Event log", "24", "C1"),
             EventDetail => ("Event detail", "27", "C2"),
             Pages => ("Pages", "27", "C1"),
+            RxQuality => ("RX quality", "27d", "C1Q"),
             AprsHeard => ("APRS heard", "25", "C3"),
             AprsStation => ("APRS station", "25", "C4"),
             AprsSent => ("APRS sent", "25", "C3a"),
@@ -323,7 +326,7 @@ impl Dest {
 }
 
 /// Every destination once (groups and lists by one example each), for tests and the screen inventory.
-pub const ALL: [Dest; 72 + 2 * cfg!(feature = "hacker") as usize] = {
+pub const ALL: [Dest; 73 + 2 * cfg!(feature = "hacker") as usize] = {
     use Dest::*;
     [
         Entry(1), ChannelEdit, Value(Item::Squelch), Tones, Text(super::text::TextFor::Callsign), PositionEntry, SaveChannel, AddRepeater, RangePreset,
@@ -338,12 +341,13 @@ pub const ALL: [Dest; 72 + 2 * cfg!(feature = "hacker") as usize] = {
         Signals,
         #[cfg(feature = "hacker")]
         Repeaters,
+        RxQuality,
     ]
 };
 
 /// MENU 0 paths that open a screen or a third-level list (manual Appendix A). Every other path
 /// is a plain value, edited in its group's list.
-pub const MENU0: [(&[u8], Dest); 57 + 2 * cfg!(feature = "hacker") as usize] = [
+pub const MENU0: [(&[u8], Dest); 58 + 2 * cfg!(feature = "hacker") as usize] = [
     (&[1, 6], Dest::Sub(1, 6)),
     (&[1, 4], Dest::RangePresets),
     (&[1, 5], Dest::SkipList),
@@ -367,6 +371,7 @@ pub const MENU0: [(&[u8], Dest); 57 + 2 * cfg!(feature = "hacker") as usize] = [
     (&[4, 1], Dest::EventLog),
     (&[4, 2], Dest::Sub(4, 2)),
     (&[4, 2, 1], Dest::Pages), // DEC-22
+    (&[4, 2, 7], Dest::RxQuality),
     (&[4, 5], Dest::Sub(4, 5)),
     (&[4, 5, 2], Dest::LocationCodes),
     (&[5, 9, 9], Dest::AutoReply),
@@ -451,6 +456,7 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         // Group C: lists and data
         Dest::EventLog => Screen::Log(super::log::Log::new()),
         Dest::Pages => Screen::Log(super::log::Log::pages()), // DEC-22: the log on its pager filter
+        Dest::RxQuality => super::rxquality::open(),
         Dest::EventDetail => Screen::Log(super::log::Log { detail: true, ..super::log::Log::new() }),
         Dest::AprsHeard => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: false, call: 0 }),
         Dest::AprsStation => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: true, call: 0 }),

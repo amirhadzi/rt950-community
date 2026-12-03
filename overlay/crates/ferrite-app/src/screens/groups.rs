@@ -200,6 +200,7 @@ pub(crate) const SUBS: [((u8, u8), &[Entry]); 22] = [
         Entry(concat!("Capcode filter|None|", txtc!("Only this capcode: OK types it, # clears it."))),
         Entry(concat!("POCSAG speed|1200|", txtc!("The POCSAG channel's baud. Ham paging uses 1200."))),
         Entry(concat!("Protocol|POCSAG|", txtc!("Receive POCSAG or two-level FLEX at 1600 baud."))),
+        Entry(concat!("RX quality||", txtc!("Read ADC, audio and pager counters without changing reception."))),
     ]),
     ((4, 5), &[
         Entry(concat!("SAME|On|", txtc!("Decode weather alerts."))),

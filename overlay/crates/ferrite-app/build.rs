@@ -10,10 +10,17 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+#[path = "src/screens/repeater_table.rs"]
+#[allow(dead_code)] // This same decoder also supplies the firmware's table accessor.
+mod repeater_table;
+mod repeaterpack;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/term/pages.vt");
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var_os("CARGO_FEATURE_RADIO_GAME").is_some() {
+        game_assets();
+    }
     texts();
     if std::env::var_os("CARGO_FEATURE_HACKER").is_some() {
         repeaters();
@@ -40,10 +47,24 @@ fn main() {
     std::fs::write(out.join("vt_pack.bin"), &pack).unwrap();
 }
 
+fn game_assets() {
+    use std::{env, fs, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=RT950_DOOM_LEVEL");
+    let path = env::var_os("RT950_DOOM_LEVEL").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("src/doom/demo.r95"));
+    println!("cargo:rerun-if-changed={}", path.display());
+    let bytes = fs::read(&path).expect("read private radio game pack or original demo");
+    assert!(bytes.len() >= 64 && bytes.len() <= 180_000 && &bytes[..4] == b"R95A", "invalid radio game pack header/size");
+    // Full structural/index validation is performed once when the player opens.
+    fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("radio-game.r95"), bytes).unwrap();
+}
+
 fn repeaters() {
     use std::{env, fs, path::PathBuf};
 
     println!("cargo:rerun-if-env-changed=FERRITE_REPEATERS");
+    println!("cargo:rerun-if-changed=repeaterpack.rs");
+    println!("cargo:rerun-if-changed=src/screens/repeater_table.rs");
     let table = match env::var_os("FERRITE_REPEATERS").map(PathBuf::from) {
         Some(path) => {
             println!("cargo:rerun-if-changed={}", path.display());
@@ -54,7 +75,7 @@ fn repeaters() {
     let rows = table.strip_prefix(b"RPT1").filter(|rows| rows.len() % 26 == 0 && rows.len() <= 26 * 1024)
         .expect("invalid repeater table (RPT1, up to 1024 rows)");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::write(out.join("repeaters.bin"), rows).unwrap();
+    fs::write(out.join("repeaters.bin"), repeaterpack::pack(rows)).unwrap();
 }
 
 /// The opcodes (`term/tpl.rs` matches on these names).
