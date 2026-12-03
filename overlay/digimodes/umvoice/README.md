@@ -5,6 +5,9 @@ The default build has no C compiler dependency and includes no codec. Enable
 the `codec` feature to build the retained ISC-licensed mbelib subset. It uses
 fixed storage, no allocator and no global decoder or random state.
 
+Firmware distributions using this crate and the ARM maths/runtime libraries
+also retain the [optional C4FM component notices](../../../notices/C4FM-NATIVE.md).
+
 This crate accepts 49 unpacked bits, not discriminator audio or complete
 radio frames. Demodulation, FICH checking, V/D2 deinterleaving/repetition
 correction, quality gating, buffering and DAC playback belong to the caller.
