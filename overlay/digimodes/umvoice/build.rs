@@ -36,9 +36,12 @@ fn main() {
     for file in ["ambe2450", "synthesis", "bridge"] {
         let object = output.join(format!("{file}.o"));
         let mut command = Command::new(&cc);
+        // The per-sample oscillator loops need inlining and loop optimization
+        // on Cortex-M4F. Keep the parameter decoder and bridge size-optimized.
+        // Host tests use the same policy; neither path enables fast-math.
+        command.arg(if file == "synthesis" { "-O3" } else { "-Os" });
         command.args([
             "-std=c11",
-            "-Os",
             "-ffunction-sections",
             "-fdata-sections",
             "-fno-common",

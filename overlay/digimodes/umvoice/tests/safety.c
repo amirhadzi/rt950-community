@@ -9,6 +9,30 @@ static void pitch(uint8_t bits[49], int value) {
     const int positions[7]={39,38,37,3,2,1,0};
     for(int i=0;i<7;++i) bits[positions[i]]=(value>>i)&1;
 }
+
+static void synthesis_boundaries(void) {
+    const int harmonics[]={9,30,56};
+    /* Explicitly cover maximum-L unvoiced work and both V/UV transitions.
+     * Generated bit streams alone need not visit every synthesis branch. */
+    for(unsigned c=0;c<3;++c) for(unsigned p=0;p<3;++p)
+    for(int old_voice=0;old_voice<2;++old_voice)
+    for(int new_voice=0;new_voice<2;++new_voice) {
+        umvoice_parms current={0}, previous={0};
+        current.L=harmonics[c]; previous.L=harmonics[p];
+        current.w0=3.14159265358979323846f/(current.L+0.5f);
+        previous.w0=3.14159265358979323846f/(previous.L+0.5f);
+        for(int i=0;i<57;++i) {
+            current.Vl[i]=new_voice; previous.Vl[i]=old_voice;
+            current.Ml[i]=0.1f*(i+1); previous.Ml[i]=0.12f*(i+1);
+            current.PSIl[i]=0.02f*i; previous.PSIl[i]=0.03f*i;
+        }
+        float pcm[160];
+        uint32_t rng=UINT32_C(0x950);
+        umvoice_mbe_synthesizeSpeechf(pcm,&current,&previous,&rng);
+        for(int i=0;i<160;++i) assert(isfinite(pcm[i]));
+    }
+}
+
 int main(void) {
     umvoice_state state;
     float pcm[160];
@@ -38,6 +62,7 @@ int main(void) {
     bits[48]=255;
     assert(umvoice_decode_float(&state,bits,pcm)==3);
     for(int i=0;i<160;++i) assert(pcm[i]==0.0f);
+    synthesis_boundaries();
     puts("umvoice ASan/UBSan generated-bit checks passed");
     return 0;
 }

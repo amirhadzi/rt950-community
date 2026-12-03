@@ -17,7 +17,10 @@ Changes by the RT-950 community project, December 2026:
 2. Prefix functions with `umvoice_`; make codebooks/window private read-only
    arrays. Preserve their original values.
 3. Use single-precision constants, `logf` and `expf`. Fixed unvoiced quality is
-   three; there is no runtime quality setting or error-print/abort path.
+   one in both host and ARM builds of this crate; there is no runtime quality
+   setting or error-print/abort path. This reduces each unvoiced harmonic from
+   three oscillators to one, changing its waveform and the subsequent RNG
+   sequence. The separate host reference renderer retains quality three.
 4. Replace per-sample synthesis trigonometry with 160-sample oscillator
    recurrence. Original `cosf`/`sinf` initialize phase/step for each oscillator.
    Random-number calls retain their order. Phases still follow upstream's
@@ -35,6 +38,10 @@ Changes by the RT-950 community project, December 2026:
    and erasure frames, and clear history on failure. The bridge returns finite
    clipped PCM. Its limits are defensive bounds, not received error-rate
    estimates. A valid parameter vector does not prove an uncorrupted voice unit.
+8. Compile only `synthesis.c` with `-O3` to inline oscillator/RNG helpers and
+   optimize its sample loops. Parameter decoding and the bridge retain `-Os`.
+   No fast-math or timing-limit relaxation is used. Host checks follow the same
+   compiler policy; native timing still requires measurement on the handset.
 
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

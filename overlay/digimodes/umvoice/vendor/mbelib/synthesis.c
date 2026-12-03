@@ -162,7 +162,7 @@ umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_
 {
 
   int i, l, n, maxl;
-  const int uvquality = 3;
+  enum { uvquality = 1 };
   float *Ss, loguvquality;
   float C1, C2, C3, C4;
   float deltaphil, deltawl, thetaln, aln;
@@ -171,8 +171,8 @@ umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_
   float uvsine, uvrand, uvthreshold, uvthresholdf;
   float uvstep, uvoffset;
   float qfactor;
-  float rphase[3], rphase2[3];
-  umvoice_mbe_osc voiced_old, voiced_new, unvoiced_old[3], unvoiced_new[3];
+  float rphase[uvquality], rphase2[uvquality];
+  umvoice_mbe_osc voiced_old, voiced_new, unvoiced_old[uvquality], unvoiced_new[uvquality];
 
   const int N = 160;
 
@@ -183,7 +183,8 @@ umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_
   uvsine = (float) 1.3591409f *M_E;
   uvrand = (float) 2.0f;
 
-  // Fixed quality three; no runtime configuration or error I/O.
+  // One unvoiced oscillator per harmonic bounds native synthesis work.
+  // Host tests use the same policy; no runtime configuration or error I/O.
   // calculate loguvquality
   if (uvquality == 1)
     {
