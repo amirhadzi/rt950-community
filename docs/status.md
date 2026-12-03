@@ -29,9 +29,9 @@ It has 26 KiB free application flash. The earlier
 [Signals build](signals-verification.md) and its 29 KiB margin are historical.
 
 The current development branch includes the active-memory APRS routing fix and
-[a recorded APRS field comparison](aprs-field-validation.md). Four live frames
-were received with squelch open; two saved packets were independently decoded
-from the same receiver audio. Normal squelch acquisition still needs a controlled
+[a recorded APRS field comparison](aprs-field-validation.md). Six live frames
+were received with squelch open; three packets were independently decoded
+from two recordings of the same receiver. Normal squelch acquisition still needs a controlled
 comparison using the same transmitted packet.
 
 [Optional D-STAR and C4FM receivers](digital-metadata.md) add CRC-checked radio
