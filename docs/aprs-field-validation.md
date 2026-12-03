@@ -26,6 +26,10 @@ the USB audio recordings over a Silex virtual USB connection.
 | NFM, squelch 0, USB audio | 90 s | 2 | 2 | One station appeared; one additional failed-frame event. Ten USB audio sequence gaps. |
 | FM, squelch 0, USB audio | 90 s | 0 | 0 | Four USB audio sequence gaps. |
 | NFM, squelch 0, no USB audio | 120 s | 0 | Not recorded | ADC capture remained active without streaming. |
+| NFM, squelch 0, no USB audio | 300 s | 2 | Not recorded | One failed-frame event; zero decoder queue drops. |
+
+The longer passive observation confirms live APRS decoding with USB audio off.
+Streaming is therefore not required for successful reception with squelch open.
 
 The short windows contain different transmissions. They do not establish that
 NFM is better than FM, or prove squelch caused the earlier missing packets.
