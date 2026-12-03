@@ -886,6 +886,8 @@ pub fn device_at(secs: u64) -> Device {
         adc_raw: Default::default(), // synthetic UI snapshots never masquerade as physical samples
         flex_stages: Default::default(),
         decode: [0; 18],
+        #[cfg(feature = "c4fm-speech")]
+        voice: [0; 11], // no physical voice playback or timing measurements in the simulator
         restart: [0; 2],
         spkmic: false,
         tx_built: true, // the fake radio transmits (into nothing)
