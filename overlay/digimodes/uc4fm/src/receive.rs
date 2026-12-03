@@ -54,6 +54,18 @@ impl Lane {
         }
     }
 
+    fn reset(&mut self) {
+        self.history.fill(0);
+        self.at = 0;
+        self.filled = 0;
+        self.sum = 0;
+        self.energy = 0;
+        self.active = false;
+        self.ready = false;
+        // Acquisition replaces scale/offset, and all 100 levels must arrive
+        // before the candidate is read. No large temporary is needed.
+    }
+
     /// Called at 4800 Hz for each of five possible sample phases.
     fn symbol(&mut self, sample: i16, search: bool) -> bool {
         let x = i32::from(sample);
@@ -181,7 +193,15 @@ impl Receiver {
 
     /// Clear acquisition, partial frames and counters, for a retune or gap.
     pub fn reset(&mut self) {
-        *self = Self::new();
+        self.filter.fill(0);
+        self.filter_at = 0;
+        self.phase = 0;
+        for lane in &mut self.lanes {
+            lane.reset();
+        }
+        self.decoder.reset();
+        self.holdoff = 0;
+        self.stats = Stats::default();
     }
 
     pub fn stats(&self) -> Stats {
@@ -248,3 +268,5 @@ impl Receiver {
         }
     }
 }
+
+const _: () = assert!(core::mem::size_of::<Receiver>() <= 2048);

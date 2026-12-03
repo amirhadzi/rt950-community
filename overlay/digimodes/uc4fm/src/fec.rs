@@ -110,7 +110,8 @@ impl Decoder {
             metric: [0; 16],
             words: [0; 4],
             data: [0; 4],
-            stage: 106,
+            // Idle is zero so a constant receiver can reside in BSS.
+            stage: 0,
             corrected: 0,
             inverted: false,
             errors: 0,
@@ -118,7 +119,12 @@ impl Decoder {
     }
 
     pub(crate) fn idle(&self) -> bool {
-        self.stage == 106
+        self.stage == 0
+    }
+
+    pub(crate) fn reset(&mut self) {
+        // start() replaces everything needed before the next decode.
+        self.stage = 0;
     }
 
     pub(crate) fn start(&mut self, levels: &[i8; 100], inverted: bool, errors: u8) {
@@ -129,11 +135,14 @@ impl Decoder {
         self.corrected = 0;
         self.inverted = inverted;
         self.errors = errors;
-        self.stage = 0;
+        self.stage = 1;
     }
 
     pub(crate) fn step(&mut self) -> Option<Result<Header, Failure>> {
-        let t = usize::from(self.stage);
+        if self.idle() {
+            return None;
+        }
+        let t = usize::from(self.stage - 1);
         if t < 100 {
             // Figure 4-26: rows of five dibits written left-to-right, read
             // down twenty rows. Each convolution output pair stays together.
@@ -176,11 +185,11 @@ impl Decoder {
                 self.data[word] = data;
                 self.corrected += corrected;
             } else {
-                self.stage = 106;
+                self.stage = 0;
                 return Some(Err(Failure::Golay));
             }
         } else if t == 105 {
-            self.stage = 106;
+            self.stage = 0;
             let [a, b, c, d] = self.data;
             let raw = [
                 (a >> 4) as u8,

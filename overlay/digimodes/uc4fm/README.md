@@ -14,7 +14,8 @@ let counters = receiver.stats();
 ```
 
 Input must be continuous discriminator samples at 24,000 samples/s. Call
-`reset()` after retuning, changing modes or dropping samples. Speaker audio
+`reset()` after retuning, changing modes or dropping samples. Reset operates in
+place, without constructing a large temporary. Speaker audio
 processing, de-emphasis and closed squelch can prevent reception. The receiver
 does not control the radio or infer whether a particular audio path preserves
 C4FM. Both discriminator polarities and wide/narrow signal levels are acquired
@@ -56,7 +57,8 @@ rejection of every arbitrary corruption; CRC is the final integrity check.
 ## Resource bounds
 
 `Receiver` occupies 1,384 bytes on the tested x86_64 host. A test limits it to
-2 KiB; target layout may be smaller. All histories, candidates and FEC work
+2 KiB; a compile-time assertion also checks target layout. A constant idle
+receiver is zero-initialized so it can reside in BSS. All histories, candidates and FEC work
 buffers are members of the receiver. There is no allocation or recursion.
 
 Each input sample runs 31 FIR taps, at most 20 sync-correlation terms, and at
