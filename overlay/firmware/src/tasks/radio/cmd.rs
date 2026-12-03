@@ -83,6 +83,27 @@ impl Radio {
                     (0..SLOTS as u8).filter(|s| changed & 1 << s != 0).for_each(|s| self.retune(s));
                 }
             }
+            #[cfg(feature = "dv-metadata")]
+            RadioCmd::DigitalRx(source) => {
+                if self.digital_rx != source {
+                    crate::tasks::hf_digital::set_source(None);
+                    let old = self.digital_rx;
+                    self.digital_rx = source;
+                    if self.path.keyed().is_none() {
+                        // Reapply the existing receive recipe. On exit the slot's APRS/voice
+                        // filters are restored without changing its stored settings.
+                        for slot in 0..SLOTS as u8 {
+                            let freq = self.slots[slot as usize].rx_freq();
+                            let id = ferrite_core::audioout::slot_source(slot, freq);
+                            if id == old || id == source { self.retune(slot); }
+                        }
+                        if source != 0 {
+                            let wake = self.save.activity(now_ms());
+                            self.apply(wake).await;
+                        }
+                    }
+                }
+            }
             RadioCmd::PauseWatch(secs) => self.watcher.pause(now, secs),
             RadioCmd::Scan { slot, on } => self.scan(slot, on),
             RadioCmd::ScanRangeSet { slot, what, f } => self.scan_range_set(slot, what, f),

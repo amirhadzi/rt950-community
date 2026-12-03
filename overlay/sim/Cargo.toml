@@ -33,6 +33,7 @@ bench = ["ferrite-core/bench", "ferrite-app/bench"]
 # A personal build's look (ferrite-ui's `hacker`), for its shots and its SPI parts.
 hacker = ["ferrite-app/hacker", "ferrite-ui/hacker"]
 radio-game = ["ferrite-app/radio-game"]
+dv-metadata = ["hacker", "ferrite-app/dv-metadata", "ferrite-core/dv-metadata"]
 
 [dependencies]
 ferrite-core.workspace = true

@@ -21,6 +21,33 @@ pub enum HfDigital {
     Off,
     Rtty,
     Psk31,
+    #[cfg(feature = "dv-metadata")]
+    Dstar,
+    #[cfg(feature = "dv-metadata")]
+    C4fm,
+}
+
+impl HfDigital {
+    pub const fn next_slot(self) -> Self {
+        match self {
+            Self::Off => Self::Rtty,
+            Self::Rtty => Self::Psk31,
+            #[cfg(not(feature = "dv-metadata"))]
+            Self::Psk31 => Self::Off,
+            #[cfg(feature = "dv-metadata")]
+            Self::Psk31 => Self::Dstar,
+            #[cfg(feature = "dv-metadata")]
+            Self::Dstar => Self::C4fm,
+            #[cfg(feature = "dv-metadata")]
+            Self::C4fm => Self::Off,
+        }
+    }
+
+    pub const fn metadata(self) -> bool {
+        #[cfg(feature = "dv-metadata")]
+        if matches!(self, Self::Dstar | Self::C4fm) { return true; }
+        false
+    }
 }
 
 #[allow(clippy::large_enum_variant)] // the slot is as large as its largest decoder by design
@@ -43,6 +70,10 @@ pub enum Decoder {
     Rtty(crate::rtty::Rtty, u16, bool),
     #[cfg(feature = "hf-digital")]
     Psk31(crate::psk31::Rx, u16),
+    #[cfg(feature = "dv-metadata")]
+    Dstar(udstar::Receiver, u16),
+    #[cfg(feature = "dv-metadata")]
+    C4fm(uc4fm::Receiver, u16),
 }
 
 /// The original transition-tracking modem and the board-calibrated 1600/2 modem
@@ -99,6 +130,10 @@ pub enum Claim {
     Rtty { run: u16, reverse: bool },
     #[cfg(feature = "hf-digital")]
     Psk31(u16),
+    #[cfg(feature = "dv-metadata")]
+    Dstar(u16),
+    #[cfg(feature = "dv-metadata")]
+    C4fm(u16),
 }
 
 /// What a decoder found, handed to the event bus.
@@ -125,6 +160,9 @@ pub enum Found<'a> {
     Over(&'a crate::morse::Over),
     /// One character from the HF decoder and the tuning session it belongs to.
     HfByte(u16, u8),
+    /// A whole CRC-validated metadata record. Queue overflow drops the whole record.
+    #[cfg(feature = "dv-metadata")]
+    Digital(u16, crate::digital::Metadata),
 }
 
 /// Content-free diagnostic events; never an additional message-acceptance path.
@@ -155,6 +193,17 @@ impl<F: FnMut(Found)> usstv::Sink for SstvOut<'_, F> {
 }
 
 impl Decoder {
+    /// Reset a metadata modem in place after a discontinuity, without a decoder-sized temporary.
+    #[cfg(feature = "dv-metadata")]
+    pub fn reset_metadata(&mut self) -> bool {
+        match self {
+            Self::Dstar(d, _) => d.reset(),
+            Self::C4fm(d, _) => d.reset(),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn afsk() -> Self {
         Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)))
     }
@@ -178,6 +227,10 @@ impl Decoder {
             Decoder::Rtty(_, run, reverse) => Claim::Rtty { run: *run, reverse: *reverse },
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(_, run) => Claim::Psk31(*run),
+            #[cfg(feature = "dv-metadata")]
+            Decoder::Dstar(_, run) => Claim::Dstar(*run),
+            #[cfg(feature = "dv-metadata")]
+            Decoder::C4fm(_, run) => Claim::C4fm(*run),
             _ => Claim::None,
         }
     }
@@ -201,6 +254,10 @@ impl Decoder {
             (Claim::Rtty { run, reverse }, _) => set_rtty(self, run, reverse),
             #[cfg(feature = "hf-digital")]
             (Claim::Psk31(run), _) => set_psk31(self, run),
+            #[cfg(feature = "dv-metadata")]
+            (Claim::Dstar(run), _) => set_dstar(self, run),
+            #[cfg(feature = "dv-metadata")]
+            (Claim::C4fm(run), _) => set_c4fm(self, run),
             (Claim::None, DecoderKind::Off) => {}
             (Claim::None, DecoderKind::Afsk) => set_afsk(self),
             (Claim::None, DecoderKind::Dsc) => set_dsc(self),
@@ -271,6 +328,10 @@ impl Decoder {
             Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, found),
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
+            #[cfg(feature = "dv-metadata")]
+            Decoder::Dstar(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::Dstar(header)))),
+            #[cfg(feature = "dv-metadata")]
+            Decoder::C4fm(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
         }
     }
 
@@ -308,6 +369,18 @@ impl Decoder {
             _ => {}
         }
     }
+}
+
+#[cfg(feature = "dv-metadata")]
+#[inline(never)]
+fn set_dstar(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::Dstar(const { udstar::Receiver::new() }, run);
+}
+
+#[cfg(feature = "dv-metadata")]
+#[inline(never)]
+fn set_c4fm(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::C4fm(const { uc4fm::Receiver::new() }, run);
 }
 
 /// The live receiver and the ADC replay share the pager modem code. A direct function pointer

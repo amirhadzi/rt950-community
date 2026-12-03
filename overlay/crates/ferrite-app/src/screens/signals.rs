@@ -98,6 +98,8 @@ pub struct State {
     pulse_ready: bool,
     pulse_summary: Option<Summary>,
     pub(crate) digital_text: DigitalText,
+    #[cfg(feature = "dv-metadata")]
+    digital_route: u32,
 }
 
 impl State {
@@ -121,6 +123,8 @@ impl State {
             pulse_ready: false,
             pulse_summary: None,
             digital_text: DigitalText::new(),
+            #[cfg(feature = "dv-metadata")]
+            digital_route: 0,
         }
     }
 
@@ -189,9 +193,18 @@ impl App {
         let on = (a, self.slots[a as usize].freq());
         let pulse = self.signals_pulses().then(|| (a, self.tuned_cfg(a).rx_of(self.tuned_freq(a))));
         let digital = self.slot_digital_config().map(DigitalSource::Slot);
+        #[cfg(feature = "dv-metadata")]
+        let route = self.slot_digital_config().filter(|c| c.0.metadata())
+            .filter(|_| matches!(live.mode, ferrite_core::msg::ModeLive::Off) && !live.tx.keyed)
+            .map_or(0, |(_, slot, freq, _)| ferrite_core::audioout::slot_source(slot, freq));
         let surveying = matches!(self.screen, Screen::Signals(Signals { survey: true, .. }));
         let Some(s) = self.signals.as_deref_mut() else { return };
         s.digital_text.forget_changed_slot(digital);
+        #[cfg(feature = "dv-metadata")]
+        if route != s.digital_route {
+            s.digital_route = route;
+            self.out.push(RadioCmd::DigitalRx(route));
+        }
         let turned = up != s.open;
         // the watch is this slot alone while the screen is up: told again when another slot becomes active
         let moved = up && s.open && on.0 != s.on.0;
@@ -242,6 +255,11 @@ impl App {
         if s.digital == HfDigital::Off || self.slot_off(self.active) || self.radio.keyed.is_some() || self.radio.data_keyed {
             return None;
         }
+        // The metadata receiver never enables APRS, scheduled beacons, KISS or paging.
+        // Ask the operator to leave those modes first; preserve every stored setting.
+        if s.digital.metadata() && (self.set.aprs_mode || self.set.tracker || self.set.kiss_on() || self.set.pocsag_on || self.low_power()) {
+            return None;
+        }
         let cfg = self.tuned_cfg(self.active);
         let freq = self.signals_rx_freq();
         (matches!(cfg.mode, 0 | 1) && freq >= mhz(30)).then_some((s.digital, self.active, freq, s.reverse))
@@ -250,6 +268,7 @@ impl App {
     /// A byte returned for the current slot decoding session.
     pub fn slot_decoded_byte(&mut self, byte: u8) {
         if let Some(config) = self.slot_digital_config() {
+            if config.0.metadata() { return; }
             if let Some(s) = self.signals.as_deref_mut() {
                 s.digital_text.push(DigitalSource::Slot(config), byte);
             }
@@ -259,6 +278,44 @@ impl App {
     fn slot_decoded_lines(&self) -> impl Iterator<Item = &[u8]> {
         let config = self.slot_digital_config().map(DigitalSource::Slot);
         (0..DIGITAL_ROWS).map(move |row| self.sig().digital_text.row(config, row))
+    }
+
+    /// One complete CRC-validated header from the current receive session. The firmware
+    /// checks the session and route generation before calling; the app checks the mode again.
+    #[cfg(feature = "dv-metadata")]
+    pub fn slot_decoded_metadata(&mut self, metadata: ferrite_core::digital::Metadata) {
+        use ferrite_core::digital::Metadata;
+        let Some(config) = self.slot_digital_config().filter(|c| c.0 == metadata.mode()) else { return };
+        let Some(s) = self.signals.as_deref_mut() else { return };
+        let source = DigitalSource::Slot(config);
+        s.digital_text.clear();
+        let mut put = |bytes: &[u8]| {
+            for &b in bytes {
+                s.digital_text.push(source, if matches!(b, b' '..=b'~' | b'\n') { b } else { b'?' });
+            }
+        };
+        match metadata {
+            Metadata::Dstar(header) => {
+                // Fixed-width fields are data, not text controls. Never allow a received
+                // newline or escape to change the layout or the terminal readback.
+                let safe = |b: u8| if matches!(b, b' '..=b'~') { b } else { b'?' };
+                put(b"SRC "); put(&header.source.map(safe)); put(b"/"); put(&header.suffix.map(safe));
+                put(b"\nDST "); put(&header.destination.map(safe));
+                put(b"\nR1 "); put(&header.rpt1.map(safe));
+                put(b"\nR2 "); put(&header.rpt2.map(safe));
+            }
+            Metadata::C4fm(header) => {
+                let mut b = Buf::<96>::new();
+                let _ = uwrite!(b, "FICH ");
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                put(b.as_bytes());
+                for value in header.raw { put(&[HEX[(value >> 4) as usize], HEX[(value & 15) as usize]]); }
+                b.clear();
+                let _ = uwrite!(b, "\nFI {} DT {} CM {}\nFN {}/{} BN {}/{}\nSQL {}", header.frame_type, header.data_type, header.call_mode,
+                    header.frame_number, header.frame_total, header.block_number, header.block_total, header.squelch_code);
+                put(b.as_bytes());
+            }
+        }
     }
 
     /// The amplitude pulse measurement page is up.
@@ -467,14 +524,22 @@ impl Signals {
             HfDigital::Rtty if self.reverse => b"2295/2125 Hz",
             HfDigital::Rtty => b"2125/2295 Hz",
             HfDigital::Psk31 => b"1500 Hz",
+            #[cfg(feature = "dv-metadata")]
+            HfDigital::Dstar => b"D-STAR header",
+            #[cfg(feature = "dv-metadata")]
+            HfDigital::C4fm => b"C4FM FICH",
             HfDigital::Off => return,
         };
-        let label: &[u8] = if self.digital == HfDigital::Rtty { b"Mark / space" } else { b"Audio tone" };
+        let label: &[u8] = if self.digital.metadata() { b"CRC checked" } else if self.digital == HfDigital::Rtty { b"Mark / space" } else { b"Audio tone" };
         app.row1(lcd, 0, label, tone, false, false, false);
         if app.slot_digital_config().is_none() {
-            app.empty(lcd, b"Receiver unavailable", b"Use an active VHF/UHF FM slot");
+            app.empty(lcd, b"Receiver unavailable", if self.digital.metadata() { b"FM slot; APRS / KISS off" } else { b"Use an active VHF/UHF FM slot" });
         } else if app.slot_decoded_lines().all(|line| line.is_empty()) {
-            app.empty(lcd, b"Waiting for text", b"Listening for tones in FM audio");
+            if self.digital.metadata() {
+                app.empty(lcd, b"Waiting for a valid header", b"Metadata only; no voice audio");
+            } else {
+                app.empty(lcd, b"Waiting for text", b"Listening for tones in FM audio");
+            }
         } else {
             let version = app.sig().digital_text.version;
             if app.dirty(R_ROW + 1, Mix::new().n(version).get()) {
@@ -558,11 +623,7 @@ impl View for Signals {
             }
             (Key::Up | Key::Down, Short | Repeat) => self.knob(app, if e.key == Key::Up { -1 } else { 1 }, store),
             (Key::Digit(5), Short) if !self.pulses && !self.morse => {
-                let digital = match self.digital {
-                    HfDigital::Off => HfDigital::Rtty,
-                    HfDigital::Rtty => HfDigital::Psk31,
-                    HfDigital::Psk31 => HfDigital::Off,
-                };
+                let digital = self.digital.next_slot();
                 app.screen = Screen::Signals(Signals { digital, ..Signals::default() });
             }
             (Key::Star, Short) if self.digital == HfDigital::Rtty => app.screen = Screen::Signals(Signals { reverse: !self.reverse, ..self }),
@@ -631,7 +692,10 @@ impl View for Signals {
         } else if self.digital == HfDigital::Rtty {
             &[("5", "PSK31"), ("*", "Reverse"), ("#", "Clear")]
         } else if self.digital == HfDigital::Psk31 {
-            &[("5", "Levels"), ("#", "Clear"), ("BACK", "Back")]
+            if cfg!(feature = "dv-metadata") { &[("5", "D-STAR"), ("#", "Clear"), ("BACK", "Back")] }
+            else { &[("5", "Levels"), ("#", "Clear"), ("BACK", "Back")] }
+        } else if self.digital.metadata() {
+            &[("5", "Next"), ("#", "Clear"), ("BACK", "Back")]
         } else if self.pulses {
             &[("MENU", "Levels"), ("#", "Clear"), ("BACK", "Back")]
         } else if self.morse {

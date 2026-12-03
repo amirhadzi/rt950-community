@@ -259,6 +259,8 @@ struct Radio {
     /// APRS-55 (decision 309): each chip's REG_28 noise gate and REG_73 AFC as last set (true: off, the APRS slot's
     /// data set-up); None after a sleep, so the next tune writes them.
     data_rx: [Option<bool>; 2],
+    #[cfg(feature = "dv-metadata")]
+    digital_rx: u32,
     /// When the battery was last read (PWR-20).
     bat_at: Option<u32>,
     si: Si4732<SiBus>,
@@ -854,6 +856,8 @@ pub async fn task() {
         tone_hold: [ferrite_core::softsq::ToneHold::DEFAULT; 2],
         open_fast: [None; 2],
         data_rx: [None; 2],
+        #[cfg(feature = "dv-metadata")]
+        digital_rx: 0,
         path: Path::new(),
         muted: false,
         si_used: false,

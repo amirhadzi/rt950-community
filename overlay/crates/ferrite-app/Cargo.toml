@@ -24,6 +24,7 @@ line-cmds = []
 hacker = ["ferrite-ui/hacker", "ferrite-core/hf-digital"]
 # Optional original compact Doom-map player; assets are supplied privately.
 radio-game = []
+dv-metadata = ["hacker", "ferrite-core/dv-metadata"]
 
 [dependencies]
 ufmt.workspace = true

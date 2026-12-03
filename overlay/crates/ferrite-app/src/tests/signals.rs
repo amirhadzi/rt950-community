@@ -454,6 +454,8 @@ fn digital_text_on_fm_vfos_and_channels_follows_the_slot_and_tuning() {
     a.app.redraw_all();
     assert!(fb.px == a.render().px);
     assert_eq!(a.lines()[1], "text \"B\"");
+    #[cfg(feature = "dv-metadata")]
+    { a.tap(Key::Digit(5)); a.tap(Key::Digit(5)); }
     a.tap(Key::Digit(5));
     assert_eq!(a.app.slot_digital_config(), None);
     assert!(a.lines()[0].starts_with("signals page=levels "));
@@ -480,6 +482,94 @@ fn digital_text_rejects_other_demodulators_and_a_disabled_slot() {
     assert_eq!(a.app.slot_digital_config(), None);
     a.app.off = 0;
     a.app.radio.keyed = Some(0);
+    assert_eq!(a.app.slot_digital_config(), None);
+}
+
+#[cfg(feature = "dv-metadata")]
+fn checked_test_header() -> ferrite_core::digital::Metadata {
+    use ferrite_core::digital::{DstarHeader, Metadata};
+    Metadata::Dstar(DstarHeader { source: *b"N0TEST  ", destination: *b"CQCQCQ  ", rpt1: *b"TEST   B", rpt2: *b"TEST   G",
+        flags: [0; 3], suffix: *b"DEMO", corrected_bits: 0, inverted: false })
+}
+
+#[cfg(feature = "dv-metadata")]
+#[test]
+fn digital_metadata_selection_records_whole_headers_and_restores_route() {
+    use ferrite_core::audioout::slot_source;
+    use ferrite_core::decoders::HfDigital;
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    while a.app.pop_cmd().is_some() {}
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(HfDigital::Dstar));
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::DigitalRx(slot_source(0, ferrite_core::freq::mhz(145)))));
+    assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
+    a.app.slot_decoded_byte(b'!');
+    assert_eq!(a.lines().len(), 1, "byte events cannot fabricate a metadata record");
+    a.app.slot_decoded_metadata(checked_test_header());
+    assert_eq!(&a.lines()[1..], ["text \"SRC N0TEST  /DEMO\"", "text \"DST CQCQCQ  \"", "text \"R1 TEST   B\"", "text \"R2 TEST   G\""]);
+    let mut fb = a.render();
+    let ferrite_core::digital::Metadata::Dstar(mut header) = checked_test_header() else { unreachable!() };
+    header.source = [0, 10, 13, 27, 255, b'A', b'B', b'C'];
+    a.app.slot_decoded_metadata(ferrite_core::digital::Metadata::Dstar(header));
+    assert_eq!(a.lines()[1], "text \"SRC ?????ABC/DEMO\"");
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px);
+    a.app.set_vfo(0, ferrite_core::freq::mhz(146));
+    a.level(50, -105);
+    assert_eq!(a.lines().len(), 1, "retuning removes the old station");
+    a.tap(Key::Digit(5));
+    assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(HfDigital::C4fm));
+    a.app.slot_decoded_metadata(checked_test_header());
+    assert_eq!(a.lines().len(), 1, "a late D-STAR event cannot appear as C4FM");
+    a.app.slot_decoded_metadata(ferrite_core::digital::Metadata::C4fm(ferrite_core::digital::C4fmHeader {
+        raw: [0x40, 0x13, 0x02, 0], frame_type: 1, data_type: 2, frame_number: 2, frame_total: 3,
+        block_number: 0, block_total: 0, callsign_type: 0, call_mode: 0, narrow: false, routing: 0,
+        internet: false, squelch_enabled: true, squelch_code: 0, inverted: false, sync_errors: 0,
+        convolution_cost: 0, golay_corrected: 0,
+    }));
+    assert_eq!(&a.lines()[1..], ["text \"FICH 40130200\"", "text \"FI 1 DT 2 CM 0\"", "text \"FN 2/3 BN 0/0\"", "text \"SQL 0\""]);
+    a.render();
+    a.tap(Key::Exit);
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::DigitalRx(0)), "leaving restores the receive route");
+    assert!(!a.app.set.aprs_mode && !a.app.set.tracker);
+    assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
+}
+
+#[cfg(feature = "dv-metadata")]
+#[test]
+fn digital_metadata_rejects_background_transmit_modes_and_non_fm() {
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    assert!(a.app.slot_digital_config().is_some());
+    for setting in 0..3 {
+        a.app.set.aprs_mode = setting == 0;
+        a.app.set.tracker = setting == 1;
+        a.app.set.pocsag_on = setting == 2;
+        a.level(50, -105);
+        assert_eq!(a.app.slot_digital_config(), None);
+        a.app.slot_decoded_metadata(checked_test_header());
+        assert_eq!(a.lines().len(), 1);
+    }
+    a.app.set.pocsag_on = false;
+    for mode in [2, crate::slot::NAM, crate::slot::WFM] {
+        a.app.slots[0].cfg.mode = mode;
+        assert_eq!(a.app.slot_digital_config(), None);
+    }
+    a.app.slots[0].cfg.mode = 1;
+    a.app.radio.data_keyed = true;
     assert_eq!(a.app.slot_digital_config(), None);
 }
 

@@ -669,6 +669,10 @@ pub(crate) const fn decoder_name(mode: HfDigital) -> &'static [u8] {
         HfDigital::Off => b"Off",
         HfDigital::Rtty => b"RTTY",
         HfDigital::Psk31 => b"PSK31",
+        #[cfg(feature = "dv-metadata")]
+        HfDigital::Dstar => b"D-STAR",
+        #[cfg(feature = "dv-metadata")]
+        HfDigital::C4fm => b"C4FM",
     }
 }
 
@@ -808,7 +812,7 @@ fn draw_decoder(app: &mut App, lcd: &mut impl Panel, config: DigitalConfig, bw: 
     let (tone, narrow) = match mode {
         HfDigital::Rtty => (&b"2125/2295 Hz"[..], bw % 4 != 0),
         HfDigital::Psk31 => (&b"1500 Hz"[..], bw % 4 >= 2),
-        HfDigital::Off => return,
+        _ => return,
     };
     ferrite_ui::canvas::banded(lcd, 0, 204, 240, 92, BG, |lcd| {
         lcd.text4(12, 222, decoder_name(mode), &UI_12B, TEXT, BG);

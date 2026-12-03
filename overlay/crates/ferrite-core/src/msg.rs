@@ -47,6 +47,9 @@ pub enum RadioCmd {
     /// The APRS slot, a bit per slot (C while APRS mode, KISS or beacons hold it): its squelch listens with the
     /// open delay at 0 (SQL-17, decision 181).
     AprsSlot(u8),
+    /// Receive-only discriminator route for one exact slot/frequency; zero restores its normal filters.
+    #[cfg(feature = "dv-metadata")]
+    DigitalRx(u32),
     /// Start or stop scanning in a slot.
     Scan { slot: u8, on: bool },
     /// SCAN-27 (ferrite#83): a range preset for the slot's next scan, a part at a time (a command is 8 bytes):

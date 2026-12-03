@@ -38,6 +38,12 @@ pub(crate) use pagerbench::{pager_diagnostics, request_pager_replay};
 #[cfg(feature = "hacker")]
 pub(super) static HF_TEXT: Channel<M, (u16, u8), 32> = Channel::new();
 
+/// Whole checked headers only. A full queue discards one complete event, never a prefix.
+#[cfg(feature = "dv-metadata")]
+pub(super) static DIGITAL_HEADERS: Channel<M, ferrite_core::digital::Event, 2> = Channel::new();
+#[cfg(feature = "dv-metadata")]
+pub(super) static DIGITAL_DROPPED: AtomicU32 = AtomicU32::new(0);
+
 /// An AX.25 frame without its FCS, as the demodulator gives it and the modulator takes it.
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -484,6 +490,13 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::HfByte(run, byte) => drop(HF_TEXT.try_send((run, byte))),
         #[cfg(not(feature = "hacker"))]
         Found::HfByte(..) => {}
+        #[cfg(feature = "dv-metadata")]
+        Found::Digital(run, metadata) => {
+            let generation = super::hf_digital::source().1;
+            if DIGITAL_HEADERS.try_send(ferrite_core::digital::Event { run, generation, metadata }).is_err() {
+                DIGITAL_DROPPED.fetch_add(1, Relaxed);
+            }
+        }
     }, sstv_found);
     let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
     if let Some(s) = since_cap {
@@ -586,6 +599,8 @@ pub async fn task() {
     let mut hf_claim = Claim::None;
     #[cfg(feature = "hacker")]
     let (mut text_source, mut text_generation) = (0, None);
+    #[cfg(feature = "dv-metadata")]
+    let mut digital_generation = None;
     #[cfg(not(feature = "hacker"))]
     let hf_claim = Claim::None;
     // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
@@ -630,10 +645,16 @@ pub async fn task() {
                     DspCmd::HfDigital { mode, run, reverse, source } => {
                         text_source = source;
                         text_generation = None;
+                        #[cfg(feature = "dv-metadata")]
+                        { digital_generation = None; }
                         hf_claim = match mode {
                             HfDigital::Off => Claim::None,
                             HfDigital::Rtty => Claim::Rtty { run, reverse },
                             HfDigital::Psk31 => Claim::Psk31(run),
+                            #[cfg(feature = "dv-metadata")]
+                            HfDigital::Dstar => Claim::Dstar(run),
+                            #[cfg(feature = "dv-metadata")]
+                            HfDigital::C4fm => Claim::C4fm(run),
                         };
                     }
                     DspCmd::Decoder(k) => aprs = k,
@@ -645,6 +666,10 @@ pub async fn task() {
                         if mode != listen {
                             stream.set(mode);
                             if !was_flex { dec = decim(mode, running); }
+                            // Starting/stopping a capture changes the resampler state. A
+                            // metadata frame cannot span that discontinuity.
+                            #[cfg(feature = "dv-metadata")]
+                            { digital_generation = None; }
                         }
                         listen = mode;
                     }
@@ -691,6 +716,9 @@ pub async fn task() {
                     adc::init();
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                     if running == DecoderKind::Afsk {
                         CAPTURES.fetch_add(1, Relaxed);
@@ -746,6 +774,9 @@ pub async fn task() {
                     clock::for_audio().await;
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                     continue;
                 }
@@ -813,13 +844,29 @@ pub async fn task() {
                     Stream::Raw(r) => r.chunk(&out[..n]),
                 }
                 #[cfg(feature = "hacker")]
-                let accept = if text_source != 0 && matches!(slot, Decoder::Psk31(..) | Decoder::Rtty(..)) {
+                let accept = if text_source != 0 && hf_claim != Claim::None && slot.claim() == hf_claim {
                     use ferrite_core::audioout::{text_block, TextBlock};
                     let (route, generation) = super::hf_digital::source();
-                    match text_block(&mut text_generation, text_source, route.map_or(0, |(_, src)| src), generation) {
+                    #[cfg(feature = "dv-metadata")]
+                    let flat = matches!(hf_claim, Claim::Dstar(_) | Claim::C4fm(_));
+                    #[cfg(not(feature = "dv-metadata"))]
+                    let flat = false;
+                    let actual = route.filter(|&(_, _, discriminator)| discriminator == flat).map_or(0, |(_, src, _)| src);
+                    #[cfg(feature = "dv-metadata")]
+                    let block = if matches!(hf_claim, Claim::Dstar(_) | Claim::C4fm(_)) {
+                        ferrite_core::digital::audio_block(&mut digital_generation, text_source, actual, generation, audio::ADC_LATE.load(Relaxed))
+                    } else { text_block(&mut text_generation, text_source, actual, generation) };
+                    #[cfg(not(feature = "dv-metadata"))]
+                    let block = text_block(&mut text_generation, text_source, actual, generation);
+                    match block {
                         TextBlock::Skip => false,
                         TextBlock::Restart => {
-                            slot.set(hf_claim, DecoderKind::Off);
+                            #[cfg(feature = "dv-metadata")]
+                            let reset = slot.reset_metadata();
+                            #[cfg(not(feature = "dv-metadata"))]
+                            let reset = false;
+                            if !reset { slot.set(hf_claim, DecoderKind::Off); }
+                            if reset { dec = decim(listen, running); }
                             false
                         }
                         TextBlock::Feed => true,
@@ -878,6 +925,9 @@ pub async fn task() {
                     clock::for_audio().await;
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                 }
             }
@@ -892,6 +942,9 @@ pub async fn task() {
                     adc::init();
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                 }
                 SSTV_DONE.signal(whole);
@@ -915,6 +968,9 @@ pub async fn task() {
                     }
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                 }
                 capturing = want;

@@ -12,7 +12,7 @@ use ferrite_core::msg::{DspCmd, LiveAll, ModeLive};
 
 // The radio task publishes PA2's actual source and a counter of route changes together. The DSP
 // task uses the counter to discard a half-buffer even if PA2 left and returned within 8 ms.
-type Route = Option<(u8, u32)>; // BK4829 chip number, packed slot and actual receive frequency
+type Route = Option<(u8, u32, bool)>; // chip, packed slot/frequency, discriminator route
 static PA2: Mutex<CriticalSectionRawMutex, Cell<(Route, u32)>> = Mutex::new(Cell::new((None, 0)));
 
 pub(super) fn set_source(source: Route) {
@@ -30,7 +30,7 @@ pub(super) fn source() -> (Route, u32) {
 
 /// Only the radio task changes PA2's route. A retune on the other chip leaves this audio continuous.
 pub(super) fn retuning(chip: u8) {
-    if source().0.is_some_and(|(n, _)| n == chip) {
+    if source().0.is_some_and(|(n, _, _)| n == chip) {
         set_source(None);
     }
 }
@@ -79,6 +79,16 @@ impl Receiver {
                     Some(Tuning::Hf(..)) => app.hf_decoded_byte(byte),
                     Some(Tuning::Slot(..)) => app.slot_decoded_byte(byte),
                     None => {}
+                }
+            }
+        }
+        #[cfg(feature = "dv-metadata")]
+        while let Ok(event) = super::dsp::DIGITAL_HEADERS.try_receive() {
+            let (route, generation) = source();
+            if let Some(Tuning::Slot(mode, slot, freq, _)) = want.filter(|_| want == self.tuning) {
+                if route.is_some_and(|(_, actual, flat)| flat && actual == slot_source(slot, freq))
+                    && event.belongs_to(self.run, generation, mode) {
+                    app.slot_decoded_metadata(event.metadata);
                 }
             }
         }

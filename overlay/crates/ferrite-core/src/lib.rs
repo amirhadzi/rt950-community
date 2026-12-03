@@ -30,6 +30,8 @@ pub mod ssb;
 pub mod stuck;
 pub mod dcs;
 pub mod decoders;
+#[cfg(feature = "dv-metadata")]
+pub mod digital;
 pub mod dtmfrx;
 #[cfg(feature = "bench")]
 pub mod fskbench;
