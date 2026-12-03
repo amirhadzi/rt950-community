@@ -69,7 +69,8 @@ test('BLE FFE0/FFE1 writes at most 20 bytes with 25 ms spacing including between
   const fake = fakeBle(); let requested;
   const bluetooth = { requestDevice: async options => { requested = options; return fake.device; } };
   const transport = await BleTransport.request({ bluetooth, sleep: fake.wait });
-  assert.deepEqual(requested.filters, [{ services: [BLE_SERVICE] }]);
+  assert.deepEqual(requested.filters, [{ services: [BLE_SERVICE] }, { namePrefix: 'walkie-talkie' }]);
+  assert.deepEqual(requested.optionalServices, [BLE_SERVICE]);
   assert.deepEqual(fake.services, [BLE_SERVICE]); assert.deepEqual(fake.characteristics, [BLE_CHARACTERISTIC]);
   await Promise.all([transport.write(new Uint8Array(41).fill(9)), transport.write(Uint8Array.of(7))]);
   assert.deepEqual(fake.writes.map(w => w.data.length), [20, 20, 1, 1]);
@@ -96,4 +97,23 @@ test('BLE response fallback remains paced and stalled writes fail with an unknow
 test('unsupported browser capabilities fail without attempting device access', async () => {
   await assert.rejects(SerialTransport.request({ serial: null }), /Web Serial is unavailable/);
   await assert.rejects(BleTransport.request({ bluetooth: null }), /Web Bluetooth is unavailable/);
+});
+
+test('name-selected BLE devices must provide FFE0 and FFE1 before any bytes are written', async () => {
+  for (const missing of ['service', 'characteristic']) {
+    const fake = fakeBle(); fake.device.name = 'walkie-talkie synthetic';
+    fake.device.gatt.getPrimaryService = async id => {
+      assert.equal(id, BLE_SERVICE);
+      if (missing === 'service') throw new Error('Synthetic missing FFE0');
+      return { async getCharacteristic(id) {
+        assert.equal(id, BLE_CHARACTERISTIC); throw new Error('Synthetic missing FFE1');
+      } };
+    };
+    const bluetooth = { requestDevice: async options => {
+      assert.ok(options.filters.some(filter => fake.device.name.startsWith(filter.namePrefix ?? '\u0000')));
+      assert.deepEqual(options.optionalServices, [BLE_SERVICE]); return fake.device;
+    } };
+    await assert.rejects(BleTransport.request({ bluetooth, sleep: fake.wait }), /Synthetic missing FFE[01]/);
+    assert.equal(fake.device.gatt.connected, false); assert.equal(fake.writes.length, 0);
+  }
 });

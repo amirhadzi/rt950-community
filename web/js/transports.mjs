@@ -122,7 +122,9 @@ export class BleTransport {
   }
   static async request({ bluetooth = globalThis.navigator?.bluetooth, ...options } = {}) {
     if (!bluetooth) throw new Error('Web Bluetooth is unavailable. Use a supported browser over HTTPS or localhost.');
-    const device = await bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }], optionalServices: [BLE_SERVICE] });
+    // Some BT513 advertisements expose the name without advertising the service.
+    // Either advertisement may be selected; open() still requires FFE0/FFE1.
+    const device = await bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }, { namePrefix: 'walkie-talkie' }], optionalServices: [BLE_SERVICE] });
     const transport = new BleTransport(device, options); await transport.open(); return transport;
   }
   async open() {
