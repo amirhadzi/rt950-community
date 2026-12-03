@@ -12,6 +12,12 @@ once per ADC half, with a cumulative 480-sample deadline. The existing DAC DMA
 buffer plays 8 kHz PCM after two frames are ready and Radio grants the route.
 The ADC continues running. PC12 remains low and Radio retains speaker control.
 
+The native codec uses one unvoiced oscillator per harmonic, with its synthesis
+file compiled at `-O3`. Its parameter decoder and validation bridge retain
+`-Os`; fast-math is disabled. This setting changes the synthesized waveform
+from quality three. The separate host reference renderer remains unchanged.
+Build and listening results are recorded in [verification](c4fm-speech-verification.md).
+
 Retuning, a changed source, PTT, muting and a DAC takeover revoke playback.
 An interrupted payload or queue shortage clears interpolation history without
 resetting the modem's in-progress acquisition. The final partial DAC half is
@@ -19,6 +25,10 @@ padded with silence and drained. A terminator lets the buffered voice finish.
 The timing cutoff stops speech if one synthesis exceeds 4 ms or work including
 ADC wake latency exceeds 6.5 ms. ADC and DAC late counters also revoke playback.
 These are safeguards for the experiment, not evidence that its deadline is met.
+Below 120 MHz, speech refuses the unit before entering the codec and latches
+the same budget cutoff. It does not override the clock policy. An unattempted
+unit does not increase `max_us`; an explicit new session or test is required
+before retrying, including after the clock returns to normal.
 
 The speech feature uses a 240 KiB fast-flash tripwire. Other profiles retain
 212 KiB. The physical application limit remains 244 KiB and the linker's hard
