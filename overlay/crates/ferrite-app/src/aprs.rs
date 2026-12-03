@@ -660,11 +660,24 @@ impl App {
         self.aprs_st = self.aprs_st & !HELD | Holder::bits(self.aprs_holder());
     }
 
-    /// The APRS-slot commands for the Radio task: C kept awake with receive priority (APRS mode, KISS:
-    /// APRS-21.1), and C as the APRS slot (any holder: its squelch's open delay 0, SQL-17).
+    /// The Radio task uses this mask to open the AFSK capture path when the data slot's squelch opens.
+    fn aprs_receive_mask(&self) -> u8 {
+        if self.aprs_c() {
+            1 << APRS_SLOT
+        } else if self.set.aprs_select() == 0 && self.aprs_flag_decode() {
+            1 << self.active()
+        } else {
+            0
+        }
+    }
+
+    /// The APRS-slot commands for the Radio task. An APRS-flagged memory gets the receive path
+    /// while global APRS is Off. Only dedicated APRS mode and KISS grant C the APRS receive priority
+    /// (APRS-21.1); Pager keeps its existing priority.
     pub(crate) fn send_aprs_slot(&mut self) {
         self.out.push(RadioCmd::Awake((self.aprs_prio() as u8) << APRS_SLOT));
-        self.out.push(RadioCmd::AprsSlot((self.aprs_c() as u8) << APRS_SLOT));
+        self.aprs_receive_slots = self.aprs_receive_mask();
+        self.out.push(RadioCmd::AprsSlot(self.aprs_receive_slots));
     }
 
     /// C becomes the APRS slot or goes back, or what holds it changes (APRS-15, APRS-16, KISS-9, APRS-29): it
@@ -1000,6 +1013,11 @@ impl App {
                 Some(h) => self.show_toast(b"Slot C held by", h.name().as_bytes(), false),
                 None => self.show_toast(b"Slot C", b"restored", false),
             }
+        }
+        let receive_slots = self.aprs_receive_mask();
+        if self.aprs_receive_slots != receive_slots {
+            self.aprs_receive_slots = receive_slots;
+            self.out.push(RadioCmd::AprsSlot(receive_slots));
         }
         if self.aprs_st & DIRTY != 0 {
             data.request(crate::data::Op::AprsCfg(self.aprs)); // NoData (the radio until the APRS store): kept in RAM

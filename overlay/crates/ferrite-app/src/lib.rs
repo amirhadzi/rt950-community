@@ -421,6 +421,8 @@ pub struct App {
     /// The APRS settings from the APRS store ([`aprs`]), and whether they were loaded and need writing back.
     aprs: aprs::AprsCfg,
     aprs_st: u8,
+    /// Last APRS receive-slot mask queued for the Radio task.
+    aprs_receive_slots: u8,
     /// APRS-29.2: 0 5 6 1's mode before Tracker started its own beacons (it was off or manual), put back when 0 5 3
     /// leaves Tracker unless 0 5 6 1 changed meanwhile, so stepping through Tracker to On leaves no beacons behind.
     tracker_was: Option<u8>,
@@ -594,6 +596,7 @@ impl App {
             lit: 0,
             aprs: aprs::AprsCfg::DEFAULT,
             aprs_st: 0,
+            aprs_receive_slots: 0,
             tracker_was: None,
             pager_was: None,
             pager_mute_was: None,
