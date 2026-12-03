@@ -408,13 +408,16 @@ impl<'a> PagerSink<'a> {
 }
 
 // Whole-enum const assignments become anonymous templates after LTO. Keep these
-// templates named and in fast rodata: initialization runs on the DSP interrupt,
-// and adding a larger decoder must not silently move its initializer to slow flash.
+// templates named and in fast rodata when metadata increases the enum size.
+// Other builds retain their existing, audited initialization and flash budget.
+#[cfg(feature = "dv-metadata")]
 #[link_section = ".rodata.decoder_initializers"]
 static INITIAL_AFSK: Decoder = Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)));
+#[cfg(feature = "dv-metadata")]
 #[link_section = ".rodata.decoder_initializers"]
 static INITIAL_SSTV: Decoder = Decoder::Sstv(usstv::Decoder::dormant());
 
+#[cfg(feature = "dv-metadata")]
 #[inline]
 fn initialize(d: &mut Decoder, initial: &'static Decoder) {
     const { assert!(!core::mem::needs_drop::<Decoder>()) };
@@ -429,7 +432,10 @@ fn initialize(d: &mut Decoder, initial: &'static Decoder) {
 
 #[inline(never)]
 fn set_sstv(d: &mut Decoder) {
+    #[cfg(feature = "dv-metadata")]
     initialize(d, &INITIAL_SSTV);
+    #[cfg(not(feature = "dv-metadata"))]
+    { *d = const { Decoder::Sstv(usstv::Decoder::dormant()) }; }
     if let Decoder::Sstv(sstv) = d {
         sstv.arm(RATE_HZ);
     }
@@ -524,7 +530,10 @@ fn set_morse(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_afsk(d: &mut Decoder) {
+    #[cfg(feature = "dv-metadata")]
     initialize(d, &INITIAL_AFSK);
+    #[cfg(not(feature = "dv-metadata"))]
+    { *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) }; }
 }
 
 #[inline(never)]
