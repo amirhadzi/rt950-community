@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'uk.g0hvr.radiodeck'
+    compileSdk 37
+    defaultConfig {
+        applicationId 'uk.g0hvr.radiodeck'
+        minSdk 26
+        targetSdk 37
+        versionCode 3
+        versionName '0.1.2'
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+def shared = tasks.register('copyRadioProtocol', Sync) {
+    from('../../remote-console') { include 'link.mjs', 'data.mjs', 'demo.mjs' }
+    into(layout.buildDirectory.dir('generated/protocolAssets/shared'))
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/protocolAssets'))
+tasks.named('preBuild').configure { dependsOn shared }
