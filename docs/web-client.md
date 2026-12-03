@@ -140,6 +140,15 @@ credential is put in the client. Build-time downloads use the
 [GitHub release asset API](https://docs.github.com/en/rest/releases/assets).
 The API token is not forwarded to redirected binary-storage hosts.
 
+The Pages workflow normally reads firmware releases from its own repository.
+To use a separate firmware repository, set the optional Actions repository
+variable `WEB_FIRMWARE_REPOSITORY` to `OWNER/REPOSITORY` in the repository that
+deploys the web client. The workflow passes it to the build in a quoted environment
+variable. Leaving it unset or empty preserves the default of `github.repository`.
+The separate firmware repository and the releases offered to users must be public;
+this workflow does not grant access to another private repository. Do not add a
+personal access token to the browser or published files.
+
 Each firmware release must be published, with these attached assets:
 
 - `manifest.json` in the existing release-bundle format, including
@@ -216,8 +225,9 @@ Once enabled, deployment triggers are:
 - A manual **Web client** run with a reviewed `ref`, `deploy: true` and an explicit
   `stable` or `experimental` channel. The default manual run only tests and builds.
 - A push to `main` changing the web client, its workflow, this guide or notices.
-- A published release. This rebuilds the current default-branch client, so an old
-  firmware tag need not contain the web application.
+- A published release in the repository running this workflow. This rebuilds the
+  current default-branch client, so an old firmware tag need not contain the web
+  application.
 
 Automatic runs use `WEB_RELEASE_CHANNEL`, defaulting to `stable`. Release
 publication, not a draft or an untracked local build, adds a downloadable image.
@@ -225,6 +235,31 @@ Deleting or editing a release is not itself a deployment trigger; run a manual
 deployment to refresh a removed or changed catalog entry. Repository privacy does
 not imply that a configured Pages website is private: review the intended audience
 before enabling it.
+
+### Refreshing releases from another repository
+
+When `WEB_FIRMWARE_REPOSITORY` points elsewhere, a release in that other repository
+does **not** trigger this workflow automatically. The deployed catalog and firmware
+downloads are built into the Pages artifact; the browser does not query GitHub for
+new releases on each visit.
+
+1. Publish the reviewed firmware release in the public firmware repository with
+   the manifest, checksums and neutral package assets described above. Drafts are
+   excluded, and a prerelease requires the `experimental` channel.
+2. In the web client's repository, set `WEB_FIRMWARE_REPOSITORY` to that public
+   `OWNER/REPOSITORY`. Use `WEB_RELEASE_CHANNEL` for the desired channel on automatic
+   builds. Changing either variable does not itself rebuild the site.
+3. Open **Actions → Web client → Run workflow** in the web client's repository.
+   Select a reviewed client `ref`, set `deploy` to `true`, and explicitly choose
+   `stable` or `experimental`. A manual run uses this channel choice rather than
+   `WEB_RELEASE_CHANNEL`.
+4. Wait for both checks and deployment to succeed, reload the client, and verify
+   the release tag, profile and package SHA-256 offered under **Firmware**.
+
+Repeat the manual deployment after publishing, editing or removing an external
+firmware release. **Refresh releases** in the client rereads the already deployed
+catalog; it does not build a new one. The workflow uses its short-lived GitHub
+token only during the build and keeps firmware downloads on the Pages origin.
 
 With the owner's approval, the allowlisted client was published separately in
 [rt950-web](https://github.com/amirhadzi/rt950-web) and deployed to
