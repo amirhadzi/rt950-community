@@ -21,6 +21,10 @@ impl Radio {
         let now = now_ms() as u32;
         // The single-receiver command is the active slot's tune.
         let c = if let RadioCmd::Tune(freq) = c { RadioCmd::TuneSlot { slot: self.active, freq } } else { c };
+        #[cfg(feature = "rx-audio-probe")]
+        if !ferrite_core::rxprobe::compatible(&c, self.digital_rx) {
+            self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
+        }
         self.lease.note(&c, now); // MODE-3
         // Channel scans: the set, priorities, resume rule, start, and the frequencies the UI answers with; one
         // a stopped scan waited for is tuned now.
@@ -30,6 +34,8 @@ impl Radio {
             self.scan_look(i); // SCAN-28
         }
         match c {
+            #[cfg(feature = "rx-audio-probe")]
+            RadioCmd::RxAudioProbe(command) => self.rxprobe_command(command),
             RadioCmd::ScanChans { slot, .. } => {
                 self.chans_start(slot as usize % SLOTS); // SCAN-28
                 let sl = &mut self.live.slots[slot as usize % SLOTS];

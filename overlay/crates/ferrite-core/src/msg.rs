@@ -50,6 +50,9 @@ pub enum RadioCmd {
     /// Receive-only discriminator route for one exact slot/frequency; zero restores its normal filters.
     #[cfg(feature = "dv-metadata")]
     DigitalRx(u32),
+    /// Bounded DAC/speaker experiment on the already selected receive-only flat route.
+    #[cfg(feature = "rx-audio-probe")]
+    RxAudioProbe(crate::rxprobe::Command),
     /// Start or stop scanning in a slot.
     Scan { slot: u8, on: bool },
     /// SCAN-27 (ferrite#83): a range preset for the slot's next scan, a part at a time (a command is 8 bytes):
@@ -525,6 +528,8 @@ impl FlexStages {
 /// All three slots, published by the Radio task as one snapshot; [`Live`] stays the single-receiver view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiveAll {
+    #[cfg(feature = "rx-audio-probe")]
+    pub rx_probe: crate::rxprobe::Status,
     pub slots: [SlotLive; SLOTS],
     pub rx_asleep: bool,
     pub chips: u8,

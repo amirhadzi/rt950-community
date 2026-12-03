@@ -270,6 +270,50 @@ fn survey_terminal_parses_atomically_and_read_is_read_only() {
     assert!(!a.app.survey_running());
 }
 
+#[cfg(feature = "rx-audio-probe")]
+#[test]
+fn rxprobe_parses_before_queueing_and_read_is_read_only() {
+    use crate::term::cmd::{self, Done, List};
+    use ferrite_core::rxprobe::Command;
+    let mut a = S::opened();
+    let dev = Device::default();
+    while a.app.pop_cmd().is_some() {}
+    assert!(!cmd::writes(b"rxprobe"));
+    assert!(cmd::writes(b"rxprobe start"));
+    assert!(cmd::writes(b"rxprobe stop"));
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"rxprobe", false), Ok(Done::List(List::Ui))));
+    for line in [b"rxprobe start trailing".as_slice(), b"rxprobe stop trailing", b"rxprobe forever"] {
+        assert!(cmd::run(&mut a.app, &a.s, &dev, line, false).is_err());
+        assert!(a.app.pop_cmd().is_none());
+        assert!(!a.app.rx_probe_keys);
+    }
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"rxprobe start", false).is_ok());
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Start)));
+    assert!(a.app.rx_probe_keys);
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"rxprobe stop", false).is_ok());
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Stop)));
+}
+
+#[cfg(feature = "rx-audio-probe")]
+#[test]
+fn rxprobe_cancels_before_key_actions_even_before_a_snapshot() {
+    use ferrite_core::rxprobe::Command;
+    let mut a = S::opened();
+    a.app.rx_probe_keys = true;
+    while a.app.pop_cmd().is_some() {}
+    a.app.key_down(Key::Ptt(0), a.t, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::PttDown)));
+    while a.app.pop_cmd().is_some() {}
+    a.app.key_up(Key::Ptt(0), a.t + 20, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::PttUp)));
+    while a.app.pop_cmd().is_some() {}
+    a.app.key_down(Key::Exit, a.t + 30, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Key)));
+    while a.app.pop_cmd().is_some() {}
+    a.app.knob(1, a.t + 40, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Key)));
+}
+
 #[test]
 fn survey_cancellation_preserves_a_new_reverse_setting_and_clarifier() {
     let mut a = S::opened();

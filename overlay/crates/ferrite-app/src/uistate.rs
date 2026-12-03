@@ -437,6 +437,19 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
         // View paints a `t` line's `-` (the screen's own background) and its own parts in the radio's colours
         kn(l, "theme", ferrite_ui::theme::get() as u32);
     }
+    #[cfg(feature = "rx-audio-probe")]
+    if let Some(l) = d.ln() {
+        let s = cx.live.rx_probe;
+        l.push(b"rxprobe");
+        kn(l, "phase", s.phase as u32);
+        kn(l, "stop", s.stop as u32);
+        kn(l, "source", s.source);
+        kn(l, "start", s.started);
+        kn(l, "dac", s.dac_at);
+        kn(l, "speaker", s.speaker_at);
+        kn(l, "end", s.ended);
+        kn(l, "txblock", s.tx_blocked as u32);
+    }
     // LINK-13.4: receive audio's blocks made, dropped in the radio's queue, and the times one waited for room in the
     // cable's ring (decision 290; once any).
     // TERM-32.1, LINK-13.8 (decision 294): PA2's counts at a rail, the last second's peak and the stream's gain.

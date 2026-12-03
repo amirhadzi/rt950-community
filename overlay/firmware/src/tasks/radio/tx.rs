@@ -119,6 +119,11 @@ impl Radio {
             self.unkeyed();
             return;
         }
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rxprobe_refuse_tx() {
+            self.tx.plan = None;
+            return self.refuse(slot, Refusal::RxOnlyChannel);
+        }
         self.tx.end_heard.key_up(); // TONE-8.1: nothing from an earlier transmission plays after this one
         if let Some(c) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = c;

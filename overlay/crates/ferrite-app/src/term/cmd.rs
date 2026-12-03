@@ -1596,6 +1596,8 @@ pub fn writes(line: &[u8]) -> bool {
     // `bk settle` alone only shows the waits (TERM-31).
     let shows = shows || same(c, b"slot") && rest <= 1; // TERM-35: `slot`, `slot A`
     let shows = shows || same(c, b"survey") && rest == 0;
+    #[cfg(feature = "rx-audio-probe")]
+    let shows = shows || same(c, b"rxprobe") && rest == 0;
     let shows = shows || same(c, b"xb") && rest == 0; // XB-20: `xb` alone shows the state
     let shows = shows || same(c, b"bk") && rest == 1 && second.is_some_and(|w| same(w, b"settle") || same(w, b"save") || cfg!(feature = "bench") && (same(w, b"turns") || same(w, b"rxaf") || same(w, b"rxif") || same(w, b"hold") || same(w, b"swap") || same(w, b"spi")));
     let shows = shows || same(c, b"fsk") && rest == 0; // TERM-43: `fsk` alone shows the counts
@@ -1610,6 +1612,8 @@ pub fn writes(line: &[u8]) -> bool {
 /// What a command is, by [`CMDS`]: the first five are the lines a dump holds (`load` takes only those).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum C {
+    #[cfg(feature = "rx-audio-probe")]
+    RxProbe,
     #[cfg(feature = "hacker")]
     Survey,
     Set,
@@ -1642,6 +1646,8 @@ enum C {
 
 /// The commands by name (TERM-12): one table, looked up once; the arguments are each command's.
 const CMDS: &[(&str, C)] = &[
+    #[cfg(feature = "rx-audio-probe")]
+    ("rxprobe", C::RxProbe),
     #[cfg(feature = "hacker")]
     ("survey", C::Survey),
     ("set", C::Set),
@@ -1730,6 +1736,19 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
         _ => return Err(no!(t, "{}: no such command; help lists them", Bytes(c))),
     };
     match cmd {
+        #[cfg(feature = "rx-audio-probe")]
+        C::RxProbe => {
+            let command = match t.next()? {
+                None => return Ok(Done::List(List::Ui)),
+                Some(Tok::Word(w)) if same(w, b"start") => ferrite_core::rxprobe::Command::Start,
+                Some(Tok::Word(w)) if same(w, b"stop") => ferrite_core::rxprobe::Command::Stop,
+                _ => return Err(t.say_t(txt!("rxprobe [start|stop]"))),
+            };
+            if t.next()?.is_some() { return Err(t.say_t(txt!("rxprobe [start|stop]"))); }
+            if command == ferrite_core::rxprobe::Command::Start { app.rx_probe_keys = true; }
+            app.out.push(ferrite_core::msg::RadioCmd::RxAudioProbe(command));
+            Ok(Done::Said(msg!("RX probe command queued; ui reports acceptance and phase.")))
+        }
         #[cfg(feature = "hacker")]
         C::Survey => survey(app, t),
         C::Set => set(app, dev, t, loading),

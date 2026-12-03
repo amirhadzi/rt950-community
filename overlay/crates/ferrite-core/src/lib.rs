@@ -32,6 +32,8 @@ pub mod dcs;
 pub mod decoders;
 #[cfg(feature = "dv-metadata")]
 pub mod digital;
+#[cfg(feature = "rx-audio-probe")]
+pub mod rxprobe;
 pub mod dtmfrx;
 #[cfg(feature = "bench")]
 pub mod fskbench;

@@ -54,6 +54,8 @@ impl Radio {
         if self.path.rx_now() == want {
             return;
         }
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
         crate::tasks::dsp::set_pager_route(None);
         let mut s = Steps::default();
         let _ = self.path.rx(want, cause, now_ms() as u32, &mut s); // refused: stays as it is
@@ -99,6 +101,8 @@ impl Radio {
         if !self.has(n) || self.tuned[n as usize] == want && (want.is_some() || asleep || kept) {
             return None;
         }
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
         // The next completed home audio decision acknowledges which tuned chip feeds PA2 after this change.
         crate::tasks::dsp::pager_retuning(n);
         #[cfg(feature = "hacker")]
@@ -358,6 +362,8 @@ impl Radio {
 
     /// Something running that keeps the engines ticking fast: a slot sharing the chips, or a scan.
     pub(super) fn busy(&self) -> bool {
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rx_probe.active() { return true; }
         let set = self.watch_set | 1 << self.active;
         let xb = {
             #[cfg(feature = "tx")]
@@ -437,6 +443,8 @@ impl Radio {
 
     /// Whichever chip has `slot` tunes it again on the next tick.
     pub(super) fn retune(&mut self, slot: u8) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
         for t in &mut self.tuned {
             if t.is_some_and(|(s, _)| s == slot) {
                 *t = Some((slot, 0)); // a frequency no slot has: the next tick's tune_chip sees a change

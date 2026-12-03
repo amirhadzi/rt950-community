@@ -4,6 +4,8 @@ use super::*;
 
 impl Radio {
     fn mute_for_notes(&mut self) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
         crate::tasks::dsp::set_pager_route(None);
         #[cfg(feature = "hacker")]
         crate::tasks::hf_digital::set_source(None);
@@ -19,6 +21,8 @@ impl Radio {
     /// receive tick: no chip's mode, tone register or modem is touched (SND-11.1), so no decoder needs setting up
     /// again after it. Never while keyed. The task waits through it (at most `tonegen::BEEP_MAX_MS`).
     pub(super) async fn beep(&mut self, hz: u16, ms: u16) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
         let playing = SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed);
         if !ferrite_core::audioout::beep_plays(self.path.keyed().is_some(), playing, hz, ferrite_app::ALERT_HZ) {
             return;
@@ -77,6 +81,8 @@ impl Radio {
     /// back after (SND-13). `packet`: APRS-6.1's fake 1200 Bd burst first. The caller checks it isn't keyed.
     #[inline(never)]
     pub(super) async fn dac_notes(&mut self, notes: &[tonegen::Step], level: u8, packet: bool) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
         let playing = SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed);
         self.mute_for_notes();
         let si_playing = playing && self.si.mode().is_some() && self.hf.map_or(self.si_heard, |h| h.si);
@@ -126,6 +132,8 @@ impl Radio {
     /// Nothing over audio already playing, and never while keyed. The task waits through it (at most about 1.5 s,
     /// once, at power-on): commands queue meanwhile.
     pub(super) async fn boot_sound(&mut self, at: u32) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
         let since = || (now_ms() as u32).wrapping_sub(at);
         let end = tonegen::boot_sound_end();
         let playing = SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed);

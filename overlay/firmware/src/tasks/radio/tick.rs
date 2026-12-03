@@ -65,6 +65,8 @@ impl Radio {
     }
 
     pub(super) async fn tick(&mut self) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_tick();
         for slot in &mut self.live.slots {
             slot.rssi_valid = false;
         }
@@ -78,6 +80,8 @@ impl Radio {
         // SQL-1: the calibration's squelch tables, once the UI task has read them: every tuned chip again; with
         // a factory crystal trim (CAL-12), its frequency too.
         if let Some(c) = crate::chan::SQ_CAL.try_take() {
+            #[cfg(feature = "rx-audio-probe")]
+            self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
             let retune = c.trim() != self.sqcal.trim();
             self.sqcal = c;
             for n in 0..2u8 {

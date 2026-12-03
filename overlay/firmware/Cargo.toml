@@ -57,6 +57,8 @@ clock-240 = []
 hacker = ["ferrite-app/hacker", "ferrite-core/hf-digital", "ferrite-ui/hacker", "line-cmds"]
 radio-game = ["ferrite-app/radio-game"]
 dv-metadata = ["hacker", "ferrite-app/dv-metadata", "ferrite-core/dv-metadata"]
+# Private, bounded RX audio isolation experiment. Not part of release profiles.
+rx-audio-probe = ["dv-metadata", "ferrite-app/rx-audio-probe", "ferrite-core/rx-audio-probe"]
 
 [dependencies]
 ferrite-core.workspace = true

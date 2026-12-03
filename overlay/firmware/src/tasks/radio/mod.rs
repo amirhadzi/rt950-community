@@ -77,6 +77,8 @@ use ferrite_core::{
 };
 
 mod cmd;
+#[cfg(feature = "rx-audio-probe")]
+mod rxprobe;
 #[cfg(feature = "bench")]
 mod debug;
 #[cfg(feature = "bench")]
@@ -261,6 +263,8 @@ struct Radio {
     data_rx: [Option<bool>; 2],
     #[cfg(feature = "dv-metadata")]
     digital_rx: u32,
+    #[cfg(feature = "rx-audio-probe")]
+    rx_probe: ferrite_core::rxprobe::Probe,
     /// When the battery was last read (PWR-20).
     bat_at: Option<u32>,
     si: Si4732<SiBus>,
@@ -858,6 +862,8 @@ pub async fn task() {
         data_rx: [None; 2],
         #[cfg(feature = "dv-metadata")]
         digital_rx: 0,
+        #[cfg(feature = "rx-audio-probe")]
+        rx_probe: ferrite_core::rxprobe::Probe::default(),
         path: Path::new(),
         muted: false,
         si_used: false,
@@ -1016,6 +1022,12 @@ pub async fn task() {
         });
         if let Some(t) = tick_at {
             at = at.min(t);
+        }
+        #[cfg(feature = "rx-audio-probe")]
+        if let Some(d) = r.rx_probe.deadline() {
+            let now = now_ms();
+            let left = d.wrapping_sub(now as u32);
+            at = at.min(now + if left > u32::MAX / 2 { 0 } else { left as u64 });
         }
         // MODE-3: a held exclusive mode is checked by its lease's end at the latest.
         r.lease_check().await;
