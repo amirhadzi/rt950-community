@@ -48,8 +48,8 @@ fn hex(bytes: &[u8]) -> String {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().collect();
-    if args.len() != 3 || !matches!(args[1].as_str(), "dstar" | "c4fm") {
-        return Err("usage: rt950-digital-replay dstar|c4fm INPUT.wav (24 kHz mono PCM)".into());
+    if args.len() != 3 || !matches!(args[1].as_str(), "dstar" | "c4fm" | "c4fm-vd2") {
+        return Err("usage: rt950-digital-replay dstar|c4fm|c4fm-vd2 INPUT.wav (24 kHz mono PCM)".into());
     }
     let samples = pcm(&fs::read(&args[2])?)?;
     let mut frames = 0u64;
@@ -65,6 +65,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
         eprintln!("D-STAR receiver: {:?}", rx.stats());
+    } else if args[1] == "c4fm-vd2" {
+        let mut rx = uc4fm::Receiver::new();
+        let mut voice_units = 0u64;
+        for (block, audio) in samples.chunks(48).enumerate() {
+            rx.push_frames(audio, |frame| {
+                frames += 1;
+                for index in 0..5 {
+                    if let Some(voice) = frame.vd2_voice(index) {
+                        let bits: String = voice.bits.iter().map(|b| char::from(b'0' + *b)).collect();
+                        voice_units += 1;
+                        println!("{{\"protocol\":\"c4fm-vd2\",\"crc_valid_fich\":true,\"frame_end_sample\":{},\"unit\":{},\"bits\":\"{}\",\"corrected\":{},\"padding_ok\":{}}}",
+                            block * 48 + audio.len(), index, bits, voice.corrected, voice.pad_ok);
+                    }
+                }
+            });
+        }
+        eprintln!("C4FM receiver: {:?}; {voice_units} V/D2 voice units (codec not included)", rx.stats());
     } else {
         let mut rx = uc4fm::Receiver::new();
         for (block, audio) in samples.chunks(48).enumerate() {
@@ -76,7 +93,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         eprintln!("C4FM receiver: {:?}", rx.stats());
     }
-    eprintln!("{} samples, {} validated headers; experimental metadata only, no voice", samples.len(), frames);
+    eprintln!("{} samples, {} validated records; speech synthesis is a separate step", samples.len(), frames);
     Ok(())
 }
 

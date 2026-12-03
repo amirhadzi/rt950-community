@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 udstar = { path = "../../overlay/digimodes/udstar" }
-uc4fm = { path = "../../overlay/digimodes/uc4fm" }
+uc4fm = { path = "../../overlay/digimodes/uc4fm", features = ["payload"] }
 
 [profile.release]
 opt-level = 3
