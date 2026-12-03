@@ -101,10 +101,6 @@ impl Lane {
             }
             return false;
         }
-        #[cfg(feature = "payload")]
-        if was_collecting {
-            return false;
-        }
         if self.ready || !search || self.filled < 20 {
             return false;
         }
@@ -291,11 +287,19 @@ impl Receiver {
             // with full-scale input, offset and filter overshoot.
             let x = (filtered / (16384 * 8)) as i16;
             let search = self.holdoff == 0;
-            #[cfg(feature = "payload")]
-            let search = search && self.pending_frame.is_none();
             self.holdoff = self.holdoff.saturating_sub(1);
             if self.lanes[self.phase].symbol(x, search) {
                 self.stats.sync_candidates = self.stats.sync_candidates.saturating_add(1);
+                #[cfg(feature = "payload")]
+                {
+                    // A new qualified sync can arrive before the preceding
+                    // frame's payload is complete. Do not hold acquisition
+                    // until the nominal 100 ms boundary or emit that partial
+                    // payload with bytes from the new frame. New metadata
+                    // still needs to pass its own FICH CRC.
+                    self.pending_frame = None;
+                    self.payload_mask = 0;
+                }
             }
             self.phase = (self.phase + 1) % 5;
 

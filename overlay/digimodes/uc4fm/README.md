@@ -29,6 +29,8 @@ Enable the `payload` Cargo feature and call `receiver.push_frames(&pcm, |frame| 
 MSB-first order, including sync and encoded FICH. Only complete 100 ms frames
 are emitted. Call `reset()` after a gap or retune, including during a payload.
 The FICH CRC does not protect voice or other payload bits.
+A newly acquired sync discards an unfinished payload, so a shortened frame
+does not hide the next frame. The new frame still requires its own valid FICH.
 
 For a V/D2 communication frame, `frame.vd2_voice(index)` returns units 0 through
 4 in chronological order. Each `Voice.bits` is 49 unpacked bytes, each zero or
@@ -126,7 +128,8 @@ not call production encoder/decoder helpers. Checks cover:
 - With `payload`: all 49 vocoder bit positions, all 81 single-bit errors in
   repetition-protected bits, unprotected-tail and double-error limitations,
   rejection of nonvoice modes, complete-frame payload recovery, all five voice
-  units in order, CRC-invalid FICH, truncation and retune during payload.
+  units in order, CRC-invalid FICH, truncation and retune during payload,
+  and reacquisition when a new sync interrupts a shortened predecessor.
 
 For a standalone test outside the firmware workspace, copy this directory to
 a temporary directory with no parent Cargo workspace and run `cargo test`.

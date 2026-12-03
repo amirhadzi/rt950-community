@@ -184,3 +184,36 @@ fn consecutive_frames_and_crc_rejection() {
     assert!(frames[2].vd2_voice(0).is_none());
     assert!(receiver.stats().crc_failures > 0);
 }
+
+#[test]
+fn shortened_predecessor_does_not_hide_the_next_sync() {
+    for fi in [0x20, 0x60] {
+        let first = payload([fi, 5, 2, 0], voices(), false);
+        // A broken stream contains a new frame before the old payload ends.
+        // Exercise several boundaries without relying on captured data.
+        for symbols_before_restart in [240, 320, 399, 440] {
+            let mut symbols = first[..symbols_before_restart].to_vec();
+            symbols.extend(payload([0x60, 5, 2, 0], voices(), false));
+            symbols.extend(payload([0x60, 0x0d, 2, 0], voices(), false));
+            let pcm = shaped(&symbols, 2400., 0., false, 0.4, 0., 0.);
+            let mut receiver = Receiver::new();
+            let mut frames = Vec::new();
+            for chunk in pcm.chunks(17) {
+                receiver.push_frames(chunk, |f| frames.push(f));
+            }
+            assert_eq!(receiver.stats().fich_valid, 3);
+            assert_eq!(
+                frames.len(),
+                2,
+                "FI {fi}, boundary {symbols_before_restart}"
+            );
+            assert_eq!(frames[0].header.raw, [0x60, 5, 2, 0]);
+            assert_eq!(frames[1].header.raw, [0x60, 0x0d, 2, 0]);
+            for frame in frames {
+                for i in 0..5 {
+                    assert_eq!(frame.vd2_voice(i).unwrap().bits, voices()[i]);
+                }
+            }
+        }
+    }
+}
