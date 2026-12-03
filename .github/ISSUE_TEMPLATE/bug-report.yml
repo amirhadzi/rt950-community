@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible firmware or client problem without private radio data.
+body:
+  - type: markdown
+    attributes:
+      value: Do not attach backups, PINs, received messages, radio identifiers, location logs or recordings. Use synthetic samples or aggregate counters. Request a private contact for security concerns without posting details here.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and profile
+      description: Firmware build ID, profile and web/client version if used.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      description: Radio model, computer OS, browser and USB or Bluetooth. Omit device serial numbers and personal location.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Describe the settings and actions needed to reproduce the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: Include the error and failed stage if applicable. Remove personal data before posting.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Checks already tried
+      description: Distinguish demo or simulated tests from physical handset tests. Give aggregate counters or a synthetic reproduction.

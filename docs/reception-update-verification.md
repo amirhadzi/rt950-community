@@ -1,13 +1,15 @@
-# Reception update build verification — 2 December 2026
+# Reception update build verification: 2 December 2026
 
 The final reception update passed the build, test, resource and packaging gates
 for the three profiles below. The two neutral firmware files also match the
 successful [GitHub CI run](https://github.com/amirhadzi/rt950-community/actions/runs/46992597397)
 byte for byte. The corresponding
 [pull-request CI run](https://github.com/amirhadzi/rt950-community/actions/runs/46992646089)
-also passed at the same implementation commit. The repository remains private and
-[pull request #4](https://github.com/amirhadzi/rt950-community/pull/4) is a draft;
-these results are not a public release or an independent live-decoding claim.
+also passed at the same implementation commit. The firmware repository remains
+private. [Pull request #4](https://github.com/amirhadzi/rt950-community/pull/4)
+has since merged, and the neutral images are published in the separate web
+repository. See [current publication status](public-release-readiness.md).
+These build results do not establish independently matched live decoding.
 
 Implementation commit: `8a0c2b86fd3b414684ced682f99d7192c10af2d4`.
 Generated source tree: `fe1991077ca8ffc0bf48c887d99483a651dde006`.
@@ -121,6 +123,6 @@ rail counts and FLEX header/phase counts have their documented acquisition and
 attempt scopes; they are not BER or unique-message counts.
 
 Public visibility, release publication and issue acceptance remain separate
-steps in [the release work item](work-items.md#final-release-matrix-and-publication--codex-root).
+steps in [the release work item](work-items.md#final-release-matrix-and-publication).
 The earlier [three-profile](verification.md) and [Signals](signals-verification.md)
 reports remain historical evidence for their own exact images.
