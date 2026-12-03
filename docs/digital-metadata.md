@@ -34,9 +34,9 @@ tests pass. The RT-950 receive path needs its own measured validation.
 The replay tool uses the same Rust receiver crates intended for the handset:
 
 ```sh
-cargo run --release --manifest-path tools/digital-replay/Cargo.toml -- \
+cargo +nightly-2026-10-01 run --release --manifest-path tools/digital-replay/Cargo.toml -- \
   dstar private/discriminator-24k.wav
-cargo run --release --manifest-path tools/digital-replay/Cargo.toml -- \
+cargo +nightly-2026-10-01 run --release --manifest-path tools/digital-replay/Cargo.toml -- \
   c4fm private/discriminator-24k.wav
 ```
 
