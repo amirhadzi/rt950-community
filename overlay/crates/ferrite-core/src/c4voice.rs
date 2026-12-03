@@ -53,7 +53,7 @@ pub struct Stats {
 
 /// Queues and cadence, separate from the codec so the scheduling contract is host-tested.
 struct Buffers {
-    units: [[u8; 49]; UNITS],
+    units: [[u8; 7]; UNITS],
     pcm: [[i16; SAMPLES]; 2],
     unit_read: u8,
     unit_len: u8,
@@ -67,7 +67,7 @@ struct Buffers {
 
 impl Buffers {
     const fn new() -> Self {
-        Self { units: [[0; 49]; UNITS], pcm: [[0; SAMPLES]; 2], unit_read: 0,
+        Self { units: [[0; 7]; UNITS], pcm: [[0; SAMPLES]; 2], unit_read: 0,
             unit_len: 0, pcm_read: 0, pcm_len: 0, pcm_at: 0, clock: 0, next: 0, scheduled: false }
     }
 
@@ -83,12 +83,27 @@ impl Buffers {
     }
 
     fn enqueue(&mut self, bits: &[u8; 49]) -> bool {
+        let mut packed = [0; 7];
+        if bits.iter().any(|b| *b > 1) { packed.fill(255); }
+        else { for (i, bit) in bits.iter().enumerate() { packed[i / 8] |= bit << (i % 8); } }
+        self.enqueue_packed(&packed)
+    }
+
+    fn enqueue_packed(&mut self, bits: &[u8; 7]) -> bool {
         if usize::from(self.unit_len) == UNITS { return false; }
         let at = (usize::from(self.unit_read) + usize::from(self.unit_len)) % UNITS;
         self.units[at] = *bits;
         self.unit_len += 1;
         if !self.scheduled { self.next = self.clock; self.scheduled = true; }
         true
+    }
+
+    fn front(&self) -> [u8; 49] {
+        let packed = &self.units[usize::from(self.unit_read)];
+        if packed[6] & 0xfe != 0 { return [255; 49]; }
+        let mut bits = [0; 49];
+        for (i, bit) in bits.iter_mut().enumerate() { *bit = (packed[i / 8] >> (i % 8)) & 1; }
+        bits
     }
 
     fn ready(&self) -> bool {
@@ -206,7 +221,7 @@ impl Voice {
         let output = (usize::from(self.buffers.pcm_read) + usize::from(self.buffers.pcm_len)) % 2;
         // SAFETY: initialized only in final storage; reset sets initialized after C returns.
         let codec = unsafe { self.codec.assume_init_mut() };
-        let status = codec.decode_pcm(&self.buffers.units[usize::from(self.buffers.unit_read)], &mut self.buffers.pcm[output]);
+        let status = codec.decode_pcm(&self.buffers.front(), &mut self.buffers.pcm[output]);
         if status == DecodeStatus::Decoded { self.stats.decoded = self.stats.decoded.saturating_add(1); }
         else { self.stats.rejected = self.stats.rejected.saturating_add(1); }
         self.buffers.filled();
@@ -236,9 +251,7 @@ impl Voice {
     #[cfg(feature = "rx-audio-probe")]
     pub fn test_unit(&mut self, packed: [u8; 7]) -> bool {
         if !self.test || packed[6] & 0xfe != 0 { return false; }
-        let mut bits = [0; 49];
-        for (i, bit) in bits.iter_mut().enumerate() { *bit = (packed[i / 8] >> (i % 8)) & 1; }
-        if self.buffers.enqueue(&bits) { self.stats.test_units = self.stats.test_units.saturating_add(1); true }
+        if self.buffers.enqueue_packed(&packed) { self.stats.test_units = self.stats.test_units.saturating_add(1); true }
         else { self.stats.overflow = self.stats.overflow.saturating_add(1); false }
     }
 }
@@ -256,6 +269,19 @@ mod tests {
         assert!(!slot.get_mut().ready());
         slot.get_mut().stats.decoded = 7;
         assert_eq!(slot.get_mut().stats().decoded, 7);
+    }
+
+    #[test]
+    fn packed_queue_retains_all_bits_and_invalid_duration_marker() {
+        let mut b = Buffers::new();
+        let mut bits = [0; 49];
+        for i in [0, 7, 8, 32, 48] { bits[i] = 1; }
+        assert!(b.enqueue(&bits));
+        assert_eq!(b.units[0], [0x81, 1, 0, 0, 1, 0, 1]);
+        assert_eq!(b.front(), bits);
+        b.clear();
+        assert!(b.enqueue(&[255; 49]));
+        assert_eq!(b.front(), [255; 49]);
     }
 
     #[test]
