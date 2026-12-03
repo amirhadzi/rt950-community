@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000602">
+  <title>RT-950 Pro Remote</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="identity">
+      <span class="brand-icon" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+      <div><h1>RT-950 Pro Remote</h1><div id="device-detail" class="muted">Radio controls and decoders</div></div>
+    </div>
+    <div class="connection">
+      <span id="connection-state" class="status" role="status">Starting demo</span>
+      <button id="usb" class="primary" type="button">Connect USB</button>
+      <button id="ble" type="button">Connect Bluetooth</button>
+      <button id="reconnect" type="button" hidden>Reconnect Bluetooth</button>
+      <button id="disconnect" type="button" hidden>Disconnect</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="left">
+      <section class="panel transport" aria-labelledby="link-title">
+        <h2 id="link-title">Connection</h2>
+        <dl class="link-values"><dt>Transport</dt><dd id="transport">Demo</dd><dt>Link rate</dt><dd id="speed">—</dd><dt>Throughput</dt><dd id="throughput">—</dd></dl>
+        <label class="check"><input type="checkbox" id="fast"> Try fast BLE</label>
+        <button class="subtle" id="demo" type="button">Run demo</button>
+      </section>
+      <nav class="tools" aria-label="Firmware tools" id="tools"></nav>
+    </aside>
+
+    <section class="center" aria-label="Radio controls">
+      <div class="panel screen-panel">
+        <div class="panel-head"><div><h2>Radio screen</h2><span class="muted" id="screen-name">Home</span></div><button class="small" id="refresh" type="button">Refresh</button></div>
+        <label class="check screen-mode" id="screen-mode" hidden><input type="checkbox" id="full-screen"> Full screen over Bluetooth</label>
+        <div class="screen" id="screen"><p class="muted">Waiting for radio data</p></div>
+        <div class="screen-actions"><button id="home" type="button">Home</button><button id="back" type="button">Back</button><button class="primary" id="ok" type="button">OK / Menu</button></div>
+      </div>
+      <details class="panel keypad-panel" open>
+        <summary>Keypad <span class="muted">Long press via Hold mode</span></summary>
+        <div class="keypad-wrap">
+          <div id="keypad" class="keypad" aria-label="Radio keypad"></div>
+          <div class="key-tools">
+            <button type="button" id="slot">Slot</button><button type="button" id="vm">V/M</button>
+            <button type="button" id="up">▲ Up</button><button type="button" id="down">▼ Down</button>
+            <button type="button" id="left">◀ Left</button><button type="button" id="right">▶ Right</button>
+            <button type="button" id="side1">Side 1</button><button type="button" id="side2">Side 2</button>
+            <button type="button" id="knob-down">Knob −</button><button type="button" id="knob-up">Knob +</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="hold"> Hold the next key</label>
+      </details>
+    </section>
+
+    <section class="panel detail" aria-labelledby="detail-title">
+      <div class="panel-head"><div><h2 id="detail-title">Receiver</h2><span class="muted" id="detail-subtitle">VFO slots</span></div></div>
+      <div id="detail-body"></div>
+    </section>
+    <section class="notice" id="notice" role="status" hidden></section>
+  </main>
+  <dialog id="pin-dialog">
+    <form method="dialog">
+      <h2>Radio PIN</h2>
+      <label for="pin">Enter the PIN set on the radio.</label>
+      <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" minlength="4" maxlength="4" pattern="[0-9]{4}" required>
+      <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="connect">Connect</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

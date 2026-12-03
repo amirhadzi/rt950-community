@@ -77,6 +77,10 @@ make that smaller. Every original row and its order are verified after
 packaging. Tables that do not benefit retain raw rows; firmware reconstructs
 only the selected row rather than holding the whole table in RAM.
 
+## Companion apps
+
+[Radio Deck for Android](companions/android/README.md) connects over Bluetooth LE. The [Chrome Remote console](companions/remote-console/README.md) connects over USB or Bluetooth. Both include a demo and a read-only Pager status panel for viewing receiver counters separately from accepted records in the event log.
+
 ## Development
 
 `overlay/` holds the editable source changes relative to upstream commit `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. To change another upstream file, copy it into `overlay/` at its original path and edit it there. The build combines the two trees in `.work/`. To inspect the complete source without building it, run `python3 tools/prepare.py`. To use an existing Git checkout as the upstream source, pass `--upstream /path/to/ferrite` to either tool. Only the pinned Git revision is read from it.

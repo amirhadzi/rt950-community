@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#050c08">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<title>Radio Deck</title><link rel="stylesheet" href="deck.css"><script type="module" src="deck.mjs"></script></head>
+<body><header><div class="brand"><i class="mark" aria-hidden="true"></i><b>RT-950<span> / </span>RADIO DECK</b></div><span id="status" class="status">OFFLINE</span></header>
+<main>
+<section id="radio" class="page">
+  <div class="title"><small>RT-950 PRO</small><h1>Receiver<span>.</span></h1></div>
+  <div class="lcd"><div class="lcd-top"><b id="slotName">VFO —</b><span id="mode">NO LINK</span></div>
+   <div class="dial"><strong id="frequency">—.—————</strong><em>MHz</em></div>
+   <div class="meter" id="meter" aria-label="Signal strength"></div><div class="scale"><span>S1</span><span>3</span><span>5</span><span>7</span><span>9</span><span>+20</span></div></div>
+  <div class="controls"><button id="connect" class="primary">Connect Bluetooth</button><button id="demo">Try demo</button><button hidden id="disconnect">Disconnect</button></div>
+  <p id="identity">Enable Bluetooth on the radio with MENU 0 9 2 1.</p>
+  <label id="fastOption"><input type="checkbox" id="fast"> Negotiate fast Bluetooth for image transfers</label>
+  <h2>VFO slots</h2><div class="list" id="cards"></div>
+  <form id="tuneForm"><label for="tuneFreq">Tune active VFO · MHz</label><div class="controls"><input id="tuneFreq" inputmode="decimal" placeholder="145.50000" required><button data-link>Tune</button></div></form>
+</section>
+<section hidden id="sstv" class="page">
+  <div class="title"><small>SLOW-SCAN TELEVISION</small><h1>Image desk<span>.</span></h1></div>
+  <div class="controls"><button id="listen" class="primary" data-link>Open SSTV receiver</button><button id="refreshSlots" data-link>Read slots</button></div>
+  <p id="sstvState">Open the receiver to decode pictures on the active radio slot.</p>
+  <h2>Radio gallery</h2><div id="gallery" class="list"></div>
+  <canvas id="received" width="320" height="256" hidden></canvas><button hidden id="savePng">Save PNG</button>
+  <h2>Outgoing picture</h2><div id="photoFrame"><canvas id="photo" width="320" height="256" hidden></canvas><span id="photoHint">Choose a phone photo to fill the send slot.</span></div>
+  <div class="controls"><button id="pick">Choose photo</button><button id="upload">Upload via BLE</button></div><input hidden id="file" type="file" accept="image/*">
+  <p id="uploadHint"></p><div id="transfer" hidden><label id="progressText" for="progress"></label><progress id="progress"></progress><button id="cancel">Cancel transfer</button></div>
+  <h2>Transmit</h2><label for="source">Radio picture</label><select id="source"><option value="card">Callsign test card</option></select>
+  <label for="txMode">SSTV mode</label><select id="txMode"><option>Robot 36</option><option>Martin M1</option><option>Scottie S1</option><option>PD90</option></select>
+  <div class="controls"><button id="send" class="tx" data-link>Review transmission</button><button id="stopTx" data-link>Stop TX</button></div>
+</section>
+<section hidden id="decoders" class="page">
+  <div class="title"><small>DIGITAL MODES</small><h1>Decoders<span>.</span></h1></div>
+  <h2>Digital text</h2><p>Decode tones from the active VHF/UHF FM or NFM slot.</p>
+  <div class="controls"><button data-dec="PSK31">PSK31</button><button data-dec="RTTY">RTTY</button><button data-dec="Morse">Morse</button></div><pre id="textRead">Select a decoder to start.</pre>
+  <div class="controls"><button id="hf" data-link>Read handset HF decoder</button><button id="leaveReader" data-link>Leave reader</button></div>
+  <h2>Pager receiver</h2><p>Pager reception takes over slot C. Messages appear in the log.</p>
+  <label for="pagerMode">Protocol</label><select id="pagerMode"><option value="1200">POCSAG · 1200 baud</option><option value="2400">POCSAG · 2400 baud</option><option value="FLEX">FLEX · 1600/2</option></select>
+  <label for="pagerFreq">Receive frequency · MHz</label><input id="pagerFreq" inputmode="decimal" placeholder="Enter frequency">
+  <div class="controls"><button id="pagerOn" class="primary" data-link>Start pager</button><button id="pagerOff" data-link>Stop pager</button></div>
+  <h2>Pager status</h2><button id="pagerRefresh" data-link>Refresh pager status</button>
+  <pre id="pagerStatus" role="status"></pre>
+</section>
+<section hidden id="log" class="page">
+  <div class="title"><small>DECODED TRAFFIC</small><h1>Event log<span>.</span></h1></div>
+  <div class="controls"><button id="live" class="primary" data-link>Follow live</button><button id="latest" data-link>Read latest</button><button id="older" data-link>Load older</button></div>
+  <label for="filter">Show events</label><select id="filter"><option>All decoders</option><option>Pager</option><option>APRS</option><option>DTMF</option><option>SAME</option><option>DSC</option><option>AIS</option><option>Selcall</option><option>GPS</option></select>
+  <div id="events" class="list"></div><button id="export">Export JSON</button>
+</section>
+</main><aside role="status" hidden id="notice"></aside>
+<nav aria-label="Radio tools"><button data-page="radio" aria-current="page"><i>▥</i>Receiver</button><button data-page="sstv"><i>▧</i>SSTV</button><button data-page="decoders"><i>⌁</i>Decoders</button><button data-page="log"><i>≡</i>Log</button></nav>
+<dialog id="prompt"><form method="dialog"><h2 id="promptTitle"></h2><p id="promptText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" hidden><div class="controls"><button value="cancel" formnovalidate>Cancel</button><button id="approve" value="ok" class="primary">Continue</button></div></form></dialog>
+</body></html>
