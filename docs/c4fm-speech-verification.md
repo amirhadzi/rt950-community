@@ -80,6 +80,42 @@ and discard queued speech when the source changes or PTT is pressed.
 
 A known-payload USB test can establish the handset codec, scheduling and speaker
 path. It must report test input separately from RF input. It cannot establish
-over-the-air reception. The installed metadata firmware and its earlier field
-results remain recorded under their original build ID until a verified speech
-image is installed and measured.
+over-the-air reception. Earlier metadata field results remain attached to their
+original build ID.
+
+## Installed isolation probe, 3 December 2026
+
+Private build `40470fdbffbf2111` adds the bounded audio probe to the metadata
+firmware. It does not contain native speech. Its full verification completed
+32 Rust suites with 1,582 passing test executions and 45 Python tests, followed
+by ARM, flash-placement, nested-stack, package and backup-aware dry-run checks.
+The package SHA-256 is
+`94b0b84164cde9f4988f7c9b7ef12fa91d6e1b812086e6c1eedd1d1f531aec6e`.
+
+| Resource | Probe build |
+| --- | ---: |
+| Packaged application image | 996,352 bytes |
+| Application flash remaining | 39,936 bytes |
+| Fast flash | 205,288 of 217,088 bytes |
+| Static RAM | 72,064 bytes |
+| Stack region | 26,240 bytes |
+| Nested stack bound | 24,364 bytes |
+| Reserve / additional margin | 1,088 / 788 bytes |
+
+Installation and readback succeeded. All 424 settings bytes, the saved channel
+and APRS settings matched their pre-installation records, and theme 3 remained
+selected. Package checks retained all 24,499 original boot-picture bytes and
+704 repeater records. This is asset verification, not a fresh visual inspection
+of the boot animation.
+
+Three receive-only probe runs lasted 800, 800 and 801 ms. Their USB recordings
+had zero lost blocks or sequence discontinuities; no missed ADC halves were
+reported. Each run exercised baseline, DAC with amplifier off, and DAC with
+amplifier on. The channel and settings were restored, with the radio on Home
+and the cable closed.
+
+The low-level 1 kHz component was not consistently above neighboring noise in
+the recordings. This result does not establish isolation at speech amplitude
+or prove that the speaker output is intelligible. USB audio has stream gain,
+filtering and mu-law companding, and its sample/command bracket was 32 ms.
+Native speech timing and a controlled on-air transmission remain open checks.
