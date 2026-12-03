@@ -77,6 +77,8 @@ use ferrite_core::{
 };
 
 mod cmd;
+#[cfg(feature = "c4fm-speech")]
+mod speech;
 #[cfg(feature = "rx-audio-probe")]
 mod rxprobe;
 #[cfg(feature = "bench")]
@@ -265,6 +267,10 @@ struct Radio {
     digital_rx: u32,
     #[cfg(feature = "rx-audio-probe")]
     rx_probe: ferrite_core::rxprobe::Probe,
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    voice_test_until: u32,
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    voice_test_block: bool,
     /// When the battery was last read (PWR-20).
     bat_at: Option<u32>,
     si: Si4732<SiBus>,
@@ -864,6 +870,10 @@ pub async fn task() {
         digital_rx: 0,
         #[cfg(feature = "rx-audio-probe")]
         rx_probe: ferrite_core::rxprobe::Probe::default(),
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        voice_test_until: 0,
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        voice_test_block: false,
         path: Path::new(),
         muted: false,
         si_used: false,

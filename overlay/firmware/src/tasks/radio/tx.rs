@@ -119,6 +119,13 @@ impl Radio {
             self.unkeyed();
             return;
         }
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        if self.voice_refuse_tx() {
+            self.tx.plan = None;
+            return self.refuse(slot, Refusal::RxOnlyChannel);
+        }
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_cancel(false);
         #[cfg(feature = "rx-audio-probe")]
         if self.rxprobe_refuse_tx() {
             self.tx.plan = None;

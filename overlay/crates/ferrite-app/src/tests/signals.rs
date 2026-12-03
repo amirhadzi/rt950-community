@@ -294,6 +294,34 @@ fn rxprobe_parses_before_queueing_and_read_is_read_only() {
     assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Stop)));
 }
 
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+#[test]
+fn voice_test_validates_whole_batch_and_keeps_test_input_distinct() {
+    use crate::term::cmd::{self, Done, List};
+    let mut a = S::opened();
+    while a.app.pop_cmd().is_some() {}
+    let dev = Device::default();
+    assert!(!cmd::writes(b"voice-test"));
+    assert!(cmd::writes(b"voice-test start"));
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test", false), Ok(Done::List(List::Ui))));
+    for bad in ["voice-test start trailing", "voice-test bits 0101",
+        "voice-test batch 0000000000000000000000000000000000000000000000000000000000000000000002"] {
+        assert!(cmd::run(&mut a.app, &a.s, &dev, bad.as_bytes(), false).is_err());
+        assert!(a.app.pop_cmd().is_none());
+    }
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test start", false).is_ok());
+    assert!(a.app.rx_probe_keys);
+    assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceTest(true))));
+    let batch = b"voice-test batch 0100000000000002000000000000030000000000000400000000000005000000000000";
+    assert!(cmd::run(&mut a.app, &a.s, &dev, batch, false).is_ok());
+    for n in 1..=5 {
+        assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceBits(bits)) if bits == [n,0,0,0,0,0,0]));
+    }
+    assert!(a.app.pop_cmd().is_none());
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test stop", false).is_ok());
+    assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceTest(false))));
+}
+
 #[cfg(feature = "rx-audio-probe")]
 #[test]
 fn rxprobe_cancels_before_key_actions_even_before_a_snapshot() {

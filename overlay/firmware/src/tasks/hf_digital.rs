@@ -16,6 +16,8 @@ type Route = Option<(u8, u32, bool)>; // chip, packed slot/frequency, discrimina
 static PA2: Mutex<CriticalSectionRawMutex, Cell<(Route, u32)>> = Mutex::new(Cell::new((None, 0)));
 
 pub(super) fn set_source(source: Route) {
+    #[cfg(feature = "c4fm-speech")]
+    if PA2.lock(Cell::get).0 != source { super::speech::revoke(); }
     PA2.lock(|v| {
         let (old, generation) = v.get();
         if source != old {

@@ -21,6 +21,8 @@ impl Radio {
         let now = now_ms() as u32;
         // The single-receiver command is the active slot's tune.
         let c = if let RadioCmd::Tune(freq) = c { RadioCmd::TuneSlot { slot: self.active, freq } } else { c };
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_before_command(&c);
         #[cfg(feature = "rx-audio-probe")]
         if !ferrite_core::rxprobe::compatible(&c, self.digital_rx) {
             self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
@@ -34,6 +36,10 @@ impl Radio {
             self.scan_look(i); // SCAN-28
         }
         match c {
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            RadioCmd::VoiceTest(on) => self.voice_test(on),
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            RadioCmd::VoiceBits(bits) => self.voice_bits(bits),
             #[cfg(feature = "rx-audio-probe")]
             RadioCmd::RxAudioProbe(command) => self.rxprobe_command(command),
             RadioCmd::ScanChans { slot, .. } => {

@@ -54,6 +54,8 @@ impl Radio {
     }
 
     pub(super) fn rxprobe_command(&mut self, command: Command) {
+        #[cfg(feature = "c4fm-speech")]
+        self.voice_key(command);
         let before = self.rx_probe.status.phase;
         let now = now_ms() as u32;
         match command {

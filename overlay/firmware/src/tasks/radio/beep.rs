@@ -4,6 +4,8 @@ use super::*;
 
 impl Radio {
     fn mute_for_notes(&mut self) {
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_cancel(false);
         #[cfg(feature = "rx-audio-probe")]
         self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
         crate::tasks::dsp::set_pager_route(None);
@@ -44,9 +46,7 @@ impl Radio {
         }
         crate::hal::tone::start(hz as u32, self.beep_level);
         Timer::after_millis(30).await;
-        if !playing {
-            speaker(true);
-        }
+        speaker(true);
         Timer::after_millis(ms.min(tonegen::BEEP_MAX_MS) as u64).await;
         if !playing {
             speaker(false);
@@ -91,9 +91,7 @@ impl Radio {
         }
         crate::hal::tone::start(if packet { 1200 } else { notes[0].0.max(1) as u32 }, level);
         Timer::after_millis(30).await;
-        if !playing {
-            speaker(true);
-        }
+        speaker(true);
         if packet {
             // APRS-6.1: Packet, a fake 1200 Bd burst, the bits 1 ms each
             for _ in 0..tonegen::PACKET_REPEAT {

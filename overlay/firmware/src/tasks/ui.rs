@@ -865,6 +865,8 @@ pub async fn task() {
                 dev.flex_stages = crate::tasks::dsp::flex_quality();
                 // Global ADC loss is meaningful in normal builds too; it is not channel BER.
                 dev.decode[9] = crate::hal::audio::ADC_LATE.load(Relaxed);
+                #[cfg(feature = "c4fm-speech")]
+                { dev.voice = super::speech::stats(); }
                 dev.audio = [AUDIO_MADE.load(Relaxed), AUDIO_DROPS.load(Relaxed), AUDIO_WAITS.load(Relaxed), AUDIO_CLIPS.load(Relaxed), AUDIO_PEAK.load(Relaxed), AUDIO_GAIN.load(Relaxed)];
                 use crate::tasks::dsp::{DROPPED, FRAMES, FX25_FAILED, MISSED, NOISE};
                 // APRS-56.1's counts in every build; APRS-56.4's stages and timings in bench builds (decision 363)

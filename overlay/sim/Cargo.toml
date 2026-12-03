@@ -35,6 +35,7 @@ hacker = ["ferrite-app/hacker", "ferrite-ui/hacker"]
 radio-game = ["ferrite-app/radio-game"]
 dv-metadata = ["hacker", "ferrite-app/dv-metadata", "ferrite-core/dv-metadata"]
 rx-audio-probe = ["dv-metadata", "ferrite-app/rx-audio-probe", "ferrite-core/rx-audio-probe"]
+c4fm-speech = ["dv-metadata", "ferrite-app/c4fm-speech", "ferrite-core/c4fm-speech"]
 
 [dependencies]
 ferrite-core.workspace = true

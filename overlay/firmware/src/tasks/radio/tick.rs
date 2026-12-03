@@ -65,6 +65,8 @@ impl Radio {
     }
 
     pub(super) async fn tick(&mut self) {
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_tick();
         #[cfg(feature = "rx-audio-probe")]
         self.rxprobe_tick();
         for slot in &mut self.live.slots {

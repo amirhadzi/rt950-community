@@ -584,6 +584,8 @@ pub static WORK_MAX_US: AtomicU32 = AtomicU32::new(0);
 pub async fn task() {
     // The slot lives in this task's future, which is a static: one decoder's memory, whichever is running.
     let mut slot = Decoder::Off;
+    #[cfg(feature = "c4fm-speech")]
+    let mut speech_playback = super::speech::Playback::new();
     #[cfg(feature = "bench")]
     let mut replay = None;
     let mut dec = Decim::new();
@@ -629,6 +631,24 @@ pub async fn task() {
         #[cfg(not(all(feature = "tx", feature = "bench")))]
         let test = core::future::pending::<Option<core::convert::Infallible>>();
         match select4(DSP.receive(), audio::ADC_HALF.wait(), select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            Either4::First(DspCmd::VoiceTest(on)) => {
+                if let Decoder::C4fmVoice(voice, _) = &mut slot {
+                    if on && text_source != 0 && super::speech::test_source() == text_source {
+                        voice.test_start();
+                    } else {
+                        super::speech::revoke();
+                        voice.reset();
+                    }
+                }
+                speech_playback.synced();
+            }
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            Either4::First(DspCmd::VoiceBits(bits)) => {
+                if super::speech::test_source() == text_source && text_source != 0 {
+                    if let Decoder::C4fmVoice(voice, _) = &mut slot { voice.test_unit(bits); }
+                }
+            }
             #[cfg(feature = "bench")]
             Either4::First(DspCmd::PagerAudioTest(freq, baud)) => {
                 replay = pagerbench::start(freq, baud, running, &mut slot, &mut dec);
@@ -656,6 +676,11 @@ pub async fn task() {
                             #[cfg(feature = "dv-metadata")]
                             HfDigital::C4fm => Claim::C4fm(run),
                         };
+                        #[cfg(feature = "c4fm-speech")]
+                        {
+                            super::speech::configure(if mode == HfDigital::C4fm { source } else { 0 });
+                            speech_playback.synced();
+                        }
                     }
                     DspCmd::Decoder(k) => aprs = k,
                     DspCmd::Pager(baud) => {
@@ -698,6 +723,8 @@ pub async fn task() {
                 // ACARS-11: likewise ACARS's (SSTV first: the two screens are never open together)
                 let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else if morse { Claim::Morse } else { hf_claim };
                 if claim != slot.claim() {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::revoke();
                     slot.set(claim, DecoderKind::Off);
                     running = DecoderKind::Off;
                 }
@@ -732,6 +759,8 @@ pub async fn task() {
                         CAPTURE_MAX_MS.fetch_max(ms, Relaxed);
                     }
                 } else if !want && capturing {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::revoke();
                     audio::capture_stop();
                 }
                 capturing = want;
@@ -742,6 +771,13 @@ pub async fn task() {
                 }
             }
             Either4::Second(half) => {
+                #[cfg(feature = "c4fm-speech")]
+                let speech_half_started = audio::ADC_AT.load(Relaxed);
+                #[cfg(feature = "c4fm-speech")]
+                {
+                    speech_playback.sync(&mut slot);
+                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source);
+                }
                 #[cfg(feature = "bench")]
                 if let Some(r) = &mut replay {
                     if pagerbench::half(r, &mut dec, &mut slot) {
@@ -764,12 +800,16 @@ pub async fn task() {
                 if tail != 0 {
                     tail -= 1;
                     if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on {
+                        #[cfg(feature = "c4fm-speech")]
+                        super::speech::revoke();
                         audio::capture_stop();
                         capturing = false;
                         continue;
                     }
                 }
                 if halves.is_multiple_of(RECHECK_HALVES) && clock::is_low() && clock::AUDIO_RAISES.load(Relaxed) {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::revoke();
                     audio::capture_stop();
                     clock::for_audio().await;
                     dec = decim(listen, running);
@@ -861,6 +901,8 @@ pub async fn task() {
                     match block {
                         TextBlock::Skip => false,
                         TextBlock::Restart => {
+                            #[cfg(feature = "c4fm-speech")]
+                            super::speech::revoke();
                             #[cfg(feature = "dv-metadata")]
                             let reset = slot.reset_metadata();
                             #[cfg(not(feature = "dv-metadata"))]
@@ -908,6 +950,8 @@ pub async fn task() {
                 }
                 if accept {
                     feed(&mut slot, &out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::synthesize(&mut slot, text_source, speech_half_started);
                 }
                 #[cfg(feature = "bench")]
                 WORK_MAX_US.fetch_max(crate::hal::time::cycles().wrapping_sub(t0) / mhz, Relaxed);
@@ -917,6 +961,8 @@ pub async fn task() {
             Either4::Fourth(Some(never)) => match never {},
             #[cfg(all(feature = "tx", feature = "bench"))]
             Either4::Fourth(Some((g, eq))) => {
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::revoke();
                 if capturing {
                     audio::capture_stop();
                 }
@@ -932,6 +978,8 @@ pub async fn task() {
                 }
             }
             Either4::Third(Either::Second(send)) => {
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::revoke();
                 // SSTV-5: the picture out of DAC1; the capture (SSTV's own, on its screen) back after
                 if capturing {
                     audio::capture_stop();
@@ -951,6 +999,8 @@ pub async fn task() {
                 crate::chan::TERM_WAKE.signal(());
             }
             Either4::Third(Either::First(frame)) => {
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::revoke();
                 if capturing {
                     audio::capture_stop();
                 }

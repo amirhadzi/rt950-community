@@ -450,6 +450,13 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
         kn(l, "end", s.ended);
         kn(l, "txblock", s.tx_blocked as u32);
     }
+    #[cfg(feature = "c4fm-speech")]
+    if let Some(l) = cx.dev.voice.iter().any(|v| *v != 0).then(|| d.ln()).flatten() {
+        l.push(b"voice");
+        for (key, value) in ["source", "rf", "test", "decoded", "rejected", "overflow", "underflow", "max_us", "budget", "dac_late", "adc_late"].into_iter().zip(cx.dev.voice) {
+            kn(l, key, value);
+        }
+    }
     // LINK-13.4: receive audio's blocks made, dropped in the radio's queue, and the times one waited for room in the
     // cable's ring (decision 290; once any).
     // TERM-32.1, LINK-13.8 (decision 294): PA2's counts at a rail, the last second's peak and the stream's gain.

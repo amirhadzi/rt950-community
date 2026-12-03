@@ -362,6 +362,8 @@ impl Radio {
 
     /// Something running that keeps the engines ticking fast: a slot sharing the chips, or a scan.
     pub(super) fn busy(&self) -> bool {
+        #[cfg(feature = "c4fm-speech")]
+        if crate::tasks::speech::source() != 0 { return true; }
         #[cfg(feature = "rx-audio-probe")]
         if self.rx_probe.active() { return true; }
         let set = self.watch_set | 1 << self.active;

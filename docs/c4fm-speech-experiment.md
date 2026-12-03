@@ -1,0 +1,53 @@
+# C4FM speech experiment
+
+The optional `c4fm-speech` feature adds receive playback for System Fusion V/D
+Mode 2, usually labelled DN on a Yaesu radio. It requires `dv-metadata` and uses
+the existing C4FM selection. Other Fusion payload types and D-STAR speech are
+not decoded. FICH CRC validation does not validate the speech payload.
+
+The native path takes 24 kHz discriminator samples. Its decoder, AMBE state,
+six compressed units and two 160-sample PCM frames share the DSP decoder slot.
+Five units arrive in each complete 100 ms radio frame. Synthesis runs at most
+once per ADC half, with a cumulative 480-sample deadline. The existing DAC DMA
+buffer plays 8 kHz PCM after two frames are ready and Radio grants the route.
+The ADC continues running. PC12 remains low and Radio retains speaker control.
+
+Retuning, a changed source, PTT, muting and a DAC takeover revoke playback.
+An interrupted payload or queue shortage clears interpolation history without
+resetting the modem's in-progress acquisition. The final partial DAC half is
+padded with silence and drained. A terminator lets the buffered voice finish.
+The timing cutoff stops speech if one synthesis exceeds 4 ms or work including
+ADC wake latency exceeds 6.5 ms. ADC and DAC late counters also revoke playback.
+These are safeguards for the experiment, not evidence that its deadline is met.
+
+`ui` reports a `voice` line after activity. `source=1` means RF processing and
+`source=2` means explicitly injected test bits. `rf` and `test` count accepted
+units, `decoded` and `rejected` count codec results, and `overflow` and
+`underflow` describe queue losses. `max_us` is the largest measured synthesis,
+`budget` counts timing cutoffs, and `adc_late` and `dac_late` are DMA counters.
+Counters are cumulative and do not establish intelligibility on their own.
+
+## Private playback check
+
+The test input exists only with both `c4fm-speech` and `rx-audio-probe`. It is
+excluded from normal release profiles. Select an RX-only memory in C4FM mode
+with the flat receive route active. The test refuses a transmitting, scanning,
+muted, accessory-connected or otherwise incompatible route.
+
+- `voice-test start` starts a fixed ten-second lease. Repeating it cannot extend
+  the lease. PTT aborts it and inhibits key-up until PTT is released.
+- `voice-test bits <49 bits>` submits one unit using exactly 49 ASCII zeroes or
+  ones.
+- `voice-test batch <70 hex digits>` submits five consecutive units. Each unit
+  is seven bytes, with bit `i` in byte `i / 8`, least significant bit first.
+  Only bit zero of the seventh byte may be set. The whole command is validated
+  before any unit is queued. Send one five-unit batch per 100 ms; the `test`
+  counter confirms acceptance beyond the terminal's queued acknowledgement.
+- `voice-test stop` ends the test. A key, route change or expired lease also
+  stops it. `voice-test` without arguments shows the normal UI diagnostics.
+
+Injected bits are never RF decode evidence and cannot request transmit. This
+check must be followed by a controlled RF DN transmission and listening test.
+Before a hardware image is used, verify the final ELF's flash placement, native
+stack call graph including C math, and sustained DWT timing. Keep operator
+recordings, settings, boot art and received traffic out of public test fixtures.

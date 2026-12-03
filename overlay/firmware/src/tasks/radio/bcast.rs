@@ -25,6 +25,8 @@ impl Radio {
         }
         #[cfg(feature = "rx-audio-probe")]
         let slot_heard = slot_heard || self.rx_probe.status.phase.speaker();
+        #[cfg(feature = "c4fm-speech")]
+        let slot_heard = slot_heard || crate::tasks::speech::speaker();
         speaker(ferrite_core::audioout::speaker(slot_heard, si_heard, self.muted));
     }
 

@@ -95,6 +95,8 @@ pub struct Voice {
     test: bool,
     test_left: u32,
     quiet_samples: u32,
+    discontinuity: bool,
+    ended: bool,
 }
 
 impl Voice {
@@ -102,7 +104,7 @@ impl Voice {
     pub const fn new() -> Self {
         Self { receiver: uc4fm::Receiver::new(), codec: MaybeUninit::uninit(), buffers: Buffers::new(),
             stats: Stats { rf_units: 0, test_units: 0, decoded: 0, rejected: 0, overflow: 0, underflow: 0 },
-            initialized: false, test: false, test_left: 0, quiet_samples: 0 }
+            initialized: false, test: false, test_left: 0, quiet_samples: 0, discontinuity: false, ended: false }
     }
 
     pub fn reset(&mut self) {
@@ -113,12 +115,15 @@ impl Voice {
         self.test = false;
         self.test_left = 0;
         self.quiet_samples = 0;
+        self.discontinuity = true;
+        self.ended = false;
     }
 
     pub fn stats(&self) -> Stats { self.stats }
     pub fn test_source(&self) -> bool { self.test }
     pub fn prefilled(&self) -> bool { self.buffers.pcm_len == 2 && self.buffers.pcm_at == 0 }
     pub fn ready(&self) -> bool { self.initialized && self.buffers.ready() }
+    pub fn take_discontinuity(&mut self) -> bool { core::mem::take(&mut self.discontinuity) }
 
     pub fn push(&mut self, samples: &[i16], mut header: impl FnMut(uc4fm::Header)) {
         self.buffers.clock = self.buffers.clock.wrapping_add(samples.len() as u32);
@@ -128,10 +133,26 @@ impl Voice {
             if self.test_left == 0 { self.reset(); }
             return;
         }
-        let (buffers, stats, quiet) = (&mut self.buffers, &mut self.stats, &mut self.quiet_samples);
+        let (buffers, stats, quiet, codec, discontinuity, ended) = (&mut self.buffers, &mut self.stats,
+            &mut self.quiet_samples, &mut self.codec, &mut self.discontinuity, &mut self.ended);
         self.receiver.push_frames(samples, |frame| {
             header(frame.header);
-            if frame.header.frame_type != 1 || frame.header.data_type != 2 { return; }
+            // The terminator follows the last complete payload on air, but the
+            // speaker has a prefill delay. Let that payload and both DMA halves drain.
+            if frame.header.frame_type == 2 { *ended = true; return; }
+            let voice = frame.header.frame_type == 1 && frame.header.data_type == 2;
+            // A missed 100 ms payload, new header/terminator, or queue congestion
+            // ends interpolation history. Preserve the modem's current acquisition.
+            if !voice || *quiet > 3_600 || usize::from(buffers.unit_len) + 5 > UNITS {
+                if voice && usize::from(buffers.unit_len) + 5 > UNITS {
+                    stats.overflow = stats.overflow.saturating_add(1);
+                }
+                buffers.clear();
+                State::init_in_place(codec, 1);
+                *discontinuity = true;
+            }
+            if !voice { return; }
+            *ended = false;
             *quiet = 0;
             for index in 0..5 {
                 let unit = frame.vd2_voice(index).unwrap();
@@ -161,7 +182,14 @@ impl Voice {
 
     /// The DAC owner copies these into its fixed DMA buffer. None means midscale, never stale speech.
     pub fn sample(&mut self) -> Option<i16> { self.buffers.take() }
-    pub fn underflow(&mut self) { self.stats.underflow = self.stats.underflow.saturating_add(1); }
+    pub fn underflow(&mut self) {
+        if !self.ended { self.stats.underflow = self.stats.underflow.saturating_add(1); }
+        self.buffers.clear();
+        State::init_in_place(&mut self.codec, 1);
+        self.initialized = true;
+        // The HAL still owns valid samples in the current and just-filled DMA
+        // halves. It drains those before stopping; do not cut them on the next tick.
+    }
     pub fn idle(&self) -> bool { !self.test && self.quiet_samples >= 24_000 / 2 && self.buffers.unit_len == 0 && self.buffers.pcm_len == 0 }
 
     /// Only the explicitly gated firmware test command can enter this source.
@@ -192,16 +220,34 @@ mod tests {
     }
 
     #[test]
-    fn cumulative_deadline_delivers_fifty_units_on_eight_ms_ticks() {
-        let mut b = Buffers::new();
-        let mut made = 0;
-        for half in 0..125 {
-            b.clock += 192;
-            if half % 12 == 0 { for _ in 0..5 { b.enqueue(&[0; 49]); } }
-            for _ in 0..64 { b.take(); }
-            if b.ready() { b.filled(); made += 1; }
+    fn real_dac_halves_and_delayed_radio_permit_keep_fifty_units_per_second() {
+        // RF bursts every 100 ms are observed on alternating 12/13 ADC ticks.
+        // DAC service precedes ADC work, consumes 256 on start then 128/16 ms.
+        // A request must reach Radio before a subsequent DSP poll gets its grant.
+        for offset in 0..13 {
+            let mut b = Buffers::new();
+            let mut made = 0;
+            let mut frame = 0;
+            let mut request = None;
+            let mut started = None;
+            for half in 0..375 + offset {
+                if let Some(start) = started {
+                    if (half - start) % 2 == 0 {
+                        for _ in 0..128 { assert!(b.take().is_some(), "offset {offset}, half {half}"); }
+                    }
+                } else if request.is_some_and(|at| half > at) {
+                    for _ in 0..256 { assert!(b.take().is_some()); }
+                    started = Some(half);
+                } else if b.pcm_len == 2 { request = Some(half); }
+                b.clock += 192;
+                if half >= offset && (half - offset) * 192 >= frame * 2_400 {
+                    for _ in 0..5 { assert!(b.enqueue(&[0; 49])); }
+                    frame += 1;
+                }
+                if b.ready() { b.filled(); made += 1; }
+            }
+            assert_eq!(made, 150);
         }
-        assert_eq!(made, 50);
     }
 
     #[test]
@@ -257,6 +303,15 @@ mod tests {
         assert!(!voice.test_source());
         assert_eq!(voice.sample(), None);
         assert!(!voice.ready());
+        voice.test_start();
+        assert!(voice.test_unit(unit));
+        voice.synthesize();
+        voice.underflow();
+        assert!(voice.test_source()); // queue loss does not change the input source
+        assert_eq!(voice.sample(), None);
+        assert_eq!(voice.stats().underflow, 1);
+        voice.take_discontinuity();
+        assert!(!voice.take_discontinuity());
         voice.test_start();
         for _ in 0..1250 { voice.push(&[0; 192], |_| {}); }
         assert!(!voice.test_source());

@@ -5,6 +5,8 @@ pub mod acars;
 pub mod aprs;
 pub mod decode;
 pub mod dsp;
+#[cfg(feature = "c4fm-speech")]
+mod speech;
 pub mod gps;
 #[cfg(feature = "hacker")]
 mod hf_digital;
