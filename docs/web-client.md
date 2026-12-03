@@ -23,7 +23,7 @@ Firmware flashing requires the USB cable and a compatible installed layout 3.
 Initial migration from stock firmware requires the native Ferrite Console; the
 browser update flow does not perform that migration. Keep the same-radio backups
 and follow the [installation and recovery guide](install-recovery.md) before an
-update. Firmware is unsigned. A matching SHA-256 detects a corrupted or
+update. The community catalog images are unsigned. A matching SHA-256 detects a corrupted or
 unexpected download; it is not a cryptographic signature or proof of publisher
 authenticity.
 
@@ -68,6 +68,18 @@ This is a static client, without an offline service worker. A local preview and
 local firmware file can operate without internet access; a hosted first visit or
 catalog download needs access to the host. Do not rely on an incidental browser
 cache as an offline installation method.
+
+The optional browser smoke check uses Playwright, a built static site and synthetic
+demo data. It never accepts a hardware device chooser:
+
+```sh
+node web/browser-tests/smoke.mjs out/web-preview out/web-browser-checks
+```
+
+Install Playwright in your development environment first, or set
+`RT950_PLAYWRIGHT_ENTRY` to its module entry. `RT950_BROWSER_CHANNEL` can select
+an installed Chromium browser, for example `msedge`. These checks do not
+establish physical USB/BLE compatibility or a real firmware installation.
 
 ## Published firmware catalog
 

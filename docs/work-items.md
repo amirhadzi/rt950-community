@@ -177,3 +177,15 @@ now cover the backup-aware dry run and complete package installation.
 Issue reconciliation and reviewed publication remain separate steps; no public
 release or visibility change is claimed here.
 Only the two verified neutral variants are current public-artifact candidates.
+
+## Static radio web client — Codex root
+
+Related: [issue #6](https://github.com/amirhadzi/rt950-community/issues/6), with
+protocol, updater and hosting agents owning their isolated modules. Add direct
+Chrome USB serial and BT513 BLE control, local survey observations/exports,
+validated cable firmware updates and static GitHub Pages delivery. Acceptance
+includes framed protocol and failure-path tests, explicit preflight/install
+boundaries, complete MCU/SPI verification, private-data packaging boundaries and
+responsive synthetic browser checks. Initial stock migration remains outside the
+compatible-update path. Physical browser hardware claims require separate checks.
+See [the client guide](web-client.md) for hosting, releases and support limits.
