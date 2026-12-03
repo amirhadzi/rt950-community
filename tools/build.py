@@ -72,6 +72,12 @@ def build_environment(tree, kind, settings, features="hacker"):
 def verify_build(args):
     import fcntl
     name, settings = read_profile(args.profile)
+    probe = getattr(args, "rx_audio_probe", False)
+    speech = getattr(args, "c4fm_speech", False)
+    if probe and not args.dv_metadata:
+        raise ValueError("--rx-audio-probe requires --dv-metadata")
+    if speech and not args.dv_metadata:
+        raise ValueError("--c4fm-speech requires --dv-metadata")
     if "RT950_DOOM_LEVEL" in settings and not args.game:
         raise ValueError("A game_level profile requires --game")
     source = prepare(args.upstream)
@@ -79,20 +85,36 @@ def verify_build(args):
     features = "hacker,radio-game" if args.game else "hacker"
     if args.dv_metadata:
         features += ",dv-metadata"
+    if probe:
+        features += ",rx-audio-probe"
+    if speech:
+        features += ",c4fm-speech"
     env = build_environment(tree, args.kind, settings, features)
     env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     # UI golden fixtures describe the community defaults, not arbitrary operator artwork
     # or theme names. Verify those defaults consistently, then check the selected profile
     # separately and build/package with its exact inputs below.
     test_env = build_environment(tree, args.kind, {}, features)
+    # An operator may supply an extracted ARM compiler for the firmware. Host
+    # tests still compile the codec with the host C compiler and host libm.
+    for key in ("UMVOICE_CC", "UMVOICE_AR", "UMVOICE_C_INCLUDE_DIR", "UMVOICE_MATH_DIR"):
+        test_env.pop(key, None)
     test_env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     test_features = "hacker,bench,radio-game" if args.game else "hacker,bench"
     if args.dv_metadata:
         test_features += ",dv-metadata"
+    if probe:
+        test_features += ",rx-audio-probe"
+    if speech:
+        test_features += ",c4fm-speech"
     app_features = features + (",bench" if args.kind == "tx-bench" else "")
     variant = args.kind + ("-game" if args.game else "")
     if args.dv_metadata:
         variant += "-digital"
+    if probe:
+        variant += "-rxprobe"
+    if speech:
+        variant += "-speech"
     out = ROOT / "out" / name / variant
     out.mkdir(parents=True, exist_ok=True)
     with (source / ".git" / "rt950-build.lock").open("a") as lock:
@@ -144,6 +166,12 @@ def verify_build(args):
             if args.dv_metadata:
                 run("cargo", "test", "--locked", "-p", "udstar", "-p", "uc4fm", "--test", "receive")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "dv-metadata", "--lib", "digital")
+            if probe:
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "rx-audio-probe", "--lib", "rxprobe")
+            if speech:
+                run("cargo", "test", "--locked", "-p", "uc4fm", "--features", "payload", "--test", "receive", "--test", "payload")
+                run("cargo", "test", "--locked", "-p", "umvoice", "--features", "codec", "--test", "receive")
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "c4fm-speech", "--lib", "c4voice")
             run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]), image_inputs=True)
             built = source / "target" / (upstream_names[args.kind] + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
@@ -189,6 +217,8 @@ if __name__ == "__main__":
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--game", action="store_true", help="Include the optional game; game_level assets remain private profile inputs")
     parser.add_argument("--dv-metadata", action="store_true", help="Experimental D-STAR headers and C4FM FICH reception; no voice codec")
+    parser.add_argument("--rx-audio-probe", action="store_true", help="Optional bounded receive/speaker isolation diagnostic; requires --dv-metadata")
+    parser.add_argument("--c4fm-speech", action="store_true", help="Experimental native Fusion DN/V/D2 speech; requires --dv-metadata and an ARM C toolchain")
     parser.add_argument("--upstream", default=os.environ.get("RT950_UPSTREAM", UPSTREAM))
     if sys.platform != "linux":
         parser.exit(2, "Run this build tool in Ubuntu or Ubuntu under WSL.\n")

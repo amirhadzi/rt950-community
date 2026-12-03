@@ -82,7 +82,10 @@ shasum -a 256 "target/$name.btf"
 if [ "$elf" = ferrite ]; then
     bid=$(python3 tools/ffw.py build-id "target/$name.bin")
     rm -rf "target/parts/$name"
-    cargo run -q -p ferrite-sim ${FERRITE_FEATURES:+--features $FERRITE_FEATURES} --bin ferrite-mkparts -- --build "$bid" "target/parts/$name" > /dev/null
+    # These optional overrides select the ARM codec toolchain. The parts maker
+    # is a host executable, including when its feature set enables speech.
+    env -u UMVOICE_CC -u UMVOICE_AR -u UMVOICE_C_INCLUDE_DIR -u UMVOICE_MATH_DIR \
+        cargo run -q -p ferrite-sim ${FERRITE_FEATURES:+--features $FERRITE_FEATURES} --bin ferrite-mkparts -- --build "$bid" "target/parts/$name" > /dev/null
     ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
     kind=${name#ferrite}; kind=${kind#-}
     python3 tools/ffw.py pack "target/$name.ffw" --btf "target/$name.btf" --parts "target/parts/$name" \
