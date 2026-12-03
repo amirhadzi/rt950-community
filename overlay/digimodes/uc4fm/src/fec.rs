@@ -1,8 +1,9 @@
 use crate::Header;
 
 // Yaesu Appendix A, parity columns of the generator matrix, data bit 0 first.
-// Only 24 bytes of constants, no 4096-codeword table.
-const ROWS: [u16; 12] = [
+// Only 24 bytes, no 4096-codeword table. Named statics let the firmware linker
+// keep tables read by the DSP interrupt in fast flash.
+static ROWS: [u16; 12] = [
     0x8eb, 0x93e, 0xa97, 0xdc6, 0x367, 0x6cd, 0xd99, 0x3da, 0x7b4, 0xf68, 0x63b, 0xc75,
 ];
 
@@ -68,11 +69,11 @@ pub(crate) fn crc(bytes: &[u8]) -> u16 {
     !crc
 }
 
-const fn convolution(reg: u8) -> usize {
-    (((reg & 0x19).count_ones() as usize & 1) << 1) | ((reg & 0x17).count_ones() as usize & 1)
+const fn convolution(reg: u8) -> u8 {
+    (((reg & 0x19).count_ones() as u8 & 1) << 1) | ((reg & 0x17).count_ones() as u8 & 1)
 }
 
-const OUTPUT: [usize; 32] = {
+static OUTPUT: [u8; 32] = {
     let mut table = [0; 32];
     let mut i = 0;
     while i < 32 {
@@ -159,8 +160,8 @@ impl Decoder {
                 let input = state & 1;
                 let p0 = state >> 1;
                 let p1 = p0 | 8;
-                let m0 = self.metric[p0] + distance[OUTPUT[(p0 << 1) | input]];
-                let m1 = self.metric[p1] + distance[OUTPUT[(p1 << 1) | input]];
+                let m0 = self.metric[p0] + distance[usize::from(OUTPUT[(p0 << 1) | input])];
+                let m1 = self.metric[p1] + distance[usize::from(OUTPUT[(p1 << 1) | input])];
                 if m1 < m0 {
                     *slot = m1;
                     decisions |= 1 << state;

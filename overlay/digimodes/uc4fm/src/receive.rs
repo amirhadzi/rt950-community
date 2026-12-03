@@ -6,13 +6,14 @@ use crate::{
 // Root raised cosine, alpha .2, five samples/symbol, +/- three symbols.
 // Q14, DC gain one. Symmetric tap magnitudes total 24980, so i16 PCM cannot
 // overflow the i32 convolution accumulator. Generation formula is in tests.
-const FILTER: [i16; 31] = [
+// Named statics keep these interrupt-path tables eligible for fast flash.
+static FILTER: [i16; 31] = [
     -120, 24, 198, 320, 315, 148, -147, -466, -661, -588, -167, 579, 1520, 2442, 3114, 3362, 3114,
     2442, 1520, 579, -167, -588, -661, -466, -147, 148, 315, 320, 198, 24, -120,
 ];
 
 // D4 71 C9 63 4D, high dibit first; Table 3-1 maps 00,01,10,11 to +1,+3,-1,-3.
-const SYNC: [i32; 20] = [
+static SYNC: [i8; 20] = [
     -3, 3, 3, 1, 3, -3, 1, 3, -3, 1, -1, 3, 3, -1, 1, -3, 3, 1, -3, 3,
 ];
 const SUM: i32 = 12;
@@ -93,7 +94,7 @@ impl Lane {
 
         let mut dot = 0i32;
         for (i, &expected) in SYNC.iter().enumerate() {
-            dot += expected * i32::from(self.history[(self.at + i) % 20]);
+            dot += i32::from(expected) * i32::from(self.history[(self.at + i) % 20]);
         }
         let correlation = i64::from(20 * dot - SUM * self.sum);
         let variance = 20 * self.energy - i64::from(self.sum) * i64::from(self.sum);
@@ -112,6 +113,7 @@ impl Lane {
         let mut errors = 0u8;
         let mut residual = 0;
         for (i, &expected) in SYNC.iter().enumerate() {
+            let expected = i32::from(expected);
             let value = i32::from(self.history[(self.at + i) % 20]) - offset;
             let normal = value * unit.signum();
             let sliced = if normal >= 0 {

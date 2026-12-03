@@ -60,6 +60,9 @@ rejection of every arbitrary corruption; CRC is the final integrity check.
 2 KiB; a compile-time assertion also checks target layout. A constant idle
 receiver is zero-initialized so it can reside in BSS. All histories, candidates and FEC work
 buffers are members of the receiver. There is no allocation or recursion.
+The four lookup tables used while processing samples are named statics, totalling
+138 bytes, so the firmware linker can place them in fast flash. Its interrupt
+placement audit remains the check that those tables are in the intended region.
 
 Each input sample runs 31 FIR taps, at most 20 sync-correlation terms, and at
 most one 16-state Viterbi column. After the 100 columns, one sample performs a
