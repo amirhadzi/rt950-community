@@ -20,6 +20,9 @@ jobs:
           - name: original-game-fixture
             args: --kind rx --game
             variant: rx-game
+          - name: digital-metadata
+            args: --kind rx --dv-metadata
+            variant: rx-digital
     steps:
       - uses: actions/checkout@v4
       - name: Install ARM inspection and simulator dependencies
@@ -28,6 +31,9 @@ jobs:
           sudo apt-get install -y binutils-arm-none-eabi pkg-config libx11-dev libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev
       - name: Verify neutral firmware and run flash dry run
         run: python3 tools/build.py ${{ matrix.args }}
+      - name: Verify offline digital replay
+        if: matrix.name == 'digital-metadata'
+        run: cargo +nightly-2026-10-01 test --locked --manifest-path tools/digital-replay/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}-verification

@@ -120,6 +120,7 @@ def verify_build(args):
             run("cargo", "test", "--locked", "--release", "-p", "uafsk", "--lib", "--test", "modem")
             run("cargo", "test", "--locked", "--release", "-p", "udsc", "--test", "units")
             run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_survey.py")
+            run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_aprs_diagnostics.py")
             run(sys.executable, str(ROOT / "tools" / "test_build_identity.py"))
             run(sys.executable, str(ROOT / "tools" / "test_repeater_asset.py"))
             run(sys.executable, "tools/test_stackcheck.py")
