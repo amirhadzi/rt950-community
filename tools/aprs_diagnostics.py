@@ -241,22 +241,31 @@ class AudioCapture:
         if self.started:
             try:
                 self.r.link.ok(self.fl.AUDIO, b"\x00")
-                if self.wav:
-                    self.drain()
-            except Exception as exc:
-                errors.append("stop audio: " + str(exc))
+            except BaseException as exc:
+                errors.append(("stop audio", exc))
         if self.wav:
-            self.wav.close()
+            try:
+                self.drain()
+            except BaseException as exc:
+                errors.append(("drain audio", exc))
+            try:
+                self.wav.close()
+            except BaseException as exc:
+                errors.append(("close WAV", exc))
         if self.speed_attempted:
             try:
                 self.r.link.ok(self.fl.BAUD, struct.pack("<I", 115200))
                 time.sleep(0.05)
                 self.r.link.p.baud(115200)
                 self.r.link.hello()
-            except Exception as exc:
-                errors.append("restore baud: " + str(exc))
+            except BaseException as exc:
+                errors.append(("restore baud", exc))
         if errors:
-            raise RuntimeError("; ".join(errors))
+            # ferrite_link reports protocol refusals with SystemExit. Convert the
+            # collected failures only after every cleanup step, so the caller's
+            # ordinary error handling can still restore the original channel.
+            message = "; ".join("%s: %s: %s" % (step, type(exc).__name__, exc) for step, exc in errors)
+            raise RuntimeError(message) from errors[0][1]
 
 
 def run_session(radio, fl, directory, channel, slot, frequency_hz, seconds=60,

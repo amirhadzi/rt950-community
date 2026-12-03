@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 import wave
+from unittest.mock import patch
 
 import aprs_diagnostics as d
 
@@ -132,6 +133,27 @@ class Radio:
         return "decode frames=%d missed=0 noise=2\nadcraw samples=192 capture=1 fresh=1\nbar lpm=%d" % (self.ui_reads, self.lpm)
 
 
+class SerialLink(Link):
+    """The receive capture's baud handshake and protocol refusal, without serial I/O."""
+    def __init__(self):
+        super().__init__()
+        self.p.ser = object()
+        self.p.baud = lambda rate: self.ops.append(("local_baud", rate))
+        self.stop_error = None
+
+    def hello(self):
+        self.ops.append(("hello",))
+
+    def ok(self, kind, payload):
+        if kind == Fl.BAUD:
+            self.ops.append(("remote_baud", struct.unpack("<I", payload)[0]))
+            return b""
+        if (kind, payload) == (Fl.AUDIO, b"\0") and self.stop_error is not None:
+            self.ops.append(("ok", kind, payload))
+            raise self.stop_error
+        return super().ok(kind, payload)
+
+
 class Clock:
     now = 0.0
 
@@ -243,6 +265,61 @@ class DiagnosticsTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 self.session(r, Path(tmp) / "capture", audio=True)
         self.assertEqual(r.link.ops[-1], ("ok", 0x56, b"\0"))
+
+    def test_protocol_stop_refusal_still_closes_wave_and_restores_baud(self):
+        r = Radio()
+        r.link = SerialLink()
+        r.link.stop_error = SystemExit("0x56: busy")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d.time, "sleep"):
+            capture = d.AudioCapture(r, Fl, Path(tmp) / "receive.wav")
+            capture.start()
+            r.link.answers()  # Queued samples must be saved even if AUDIO stop is refused.
+            with self.assertRaisesRegex(RuntimeError, "stop audio: SystemExit: 0x56: busy") as caught:
+                capture.stop()
+            self.assertIs(caught.exception.__cause__, r.link.stop_error)
+            self.assertIsNone(capture.wav._file, "WAV handle is closed")
+            with wave.open(str(capture.path), "rb") as wav:
+                self.assertEqual((wav.getframerate(), wav.getnframes()), (12000, 6))
+        self.assertEqual(r.link.ops[-4:], [("ok", Fl.AUDIO, b"\0"),
+                                         ("remote_baud", 115200), ("local_baud", 115200), ("hello",)])
+
+    def test_wave_close_failure_does_not_skip_baud_restore(self):
+        r = Radio()
+        r.link = SerialLink()
+        r.link.stop_error = SystemExit("0x56: refused")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d.time, "sleep"):
+            capture = d.AudioCapture(r, Fl, Path(tmp) / "receive.wav")
+            capture.start()
+            original_close = capture.wav.close
+            closed = []
+            def failed_close():
+                original_close()
+                closed.append(True)
+                raise OSError("WAV flush failed")
+            with patch.object(capture.wav, "close", side_effect=failed_close):
+                with self.assertRaisesRegex(RuntimeError, "stop audio: SystemExit:.*close WAV: OSError: WAV flush failed"):
+                    capture.stop()
+            self.assertEqual(closed, [True])
+            self.assertIsNone(capture.wav._file)
+        self.assertEqual(r.link.ops[-3:], [("remote_baud", 115200), ("local_baud", 115200), ("hello",)])
+
+    def test_protocol_stop_refusal_does_not_skip_channel_restore_or_report(self):
+        r = Radio()
+        r.link = SerialLink()
+        r.link.stop_error = SystemExit("0x56: busy")
+        original = r.link.record
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d.time, "sleep"):
+            output = Path(tmp) / "capture"
+            with self.assertRaisesRegex(RuntimeError, "Cleanup incomplete"):
+                self.session(r, output, audio=True, open_squelch=True)
+            report = json.loads((output / "report.json").read_text())
+            with wave.open(str(output / "receive.wav"), "rb") as wav:
+                self.assertEqual(wav.getnframes(), 6)
+        self.assertEqual(r.link.record, original)
+        self.assertTrue(report["channel_restored"])
+        self.assertFalse(report["complete"])
+        self.assertIn("SystemExit: 0x56: busy", report["cleanup_errors"][0])
+        self.assertIn(("local_baud", 115200), r.link.ops)
 
     def test_unknown_counter_reset_is_not_a_large_positive_delta(self):
         result = d.counter_delta({"decode": {"frames": "20"}}, {"decode": {"frames": "1"}})
