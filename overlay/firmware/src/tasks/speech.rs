@@ -141,18 +141,24 @@ pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u
 
 /// At most one unit after all ADC work, including modem FEC and USB framing.
 /// The first over-budget unit disables speech until an explicit new session/test.
+/// Below 120 MHz, refuse before entering the codec and count a budget failure.
+/// The clock policy is unchanged; an unattempted unit does not increase max_us.
 pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32) {
     let Decoder::C4fmVoice(voice, _) = slot else { return };
     let voice = voice.get_mut();
     if !valid(source) || FAULT.load(Relaxed) { return; }
     if voice.ready() {
-        let begin = time::cycles();
-        let mhz = clock::mhz().max(1);
-        voice.synthesize();
-        let took = time::cycles().wrapping_sub(begin) / mhz;
-        COUNTS[7].fetch_max(took, Relaxed);
-        let total = time::cycles().wrapping_sub(half_started) / mhz;
-        if took > 4_000 || total > 6_500 {
+        let mhz = clock::mhz();
+        let mut over_budget = mhz < 120;
+        if !over_budget {
+            let begin = time::cycles();
+            voice.synthesize();
+            let took = time::cycles().wrapping_sub(begin) / mhz;
+            COUNTS[7].fetch_max(took, Relaxed);
+            let total = time::cycles().wrapping_sub(half_started) / mhz;
+            over_budget = took > 4_000 || total > 6_500;
+        }
+        if over_budget {
             COUNTS[8].fetch_add(1, Relaxed);
             FAULT.store(true, Relaxed);
             revoke();
