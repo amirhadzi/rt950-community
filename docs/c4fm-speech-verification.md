@@ -119,3 +119,63 @@ the recordings. This result does not establish isolation at speech amplitude
 or prove that the speaker output is intelligible. USB audio has stream gain,
 filtering and mu-law companding, and its sample/command bracket was 32 ms.
 Native speech timing and a controlled on-air transmission remain open checks.
+
+## Native speech build, 3 December 2026
+
+Private experimental build `64cb0679c5d04ef0` enables `hacker`, `dv-metadata`,
+`rx-audio-probe` and `c4fm-speech`. Its full verification passed 36 Rust suites
+with 1,613 test executions and five Python suites with 45 test executions,
+followed by ARM, flash-placement, nested-stack, packaging and backup-aware
+flash dry-run checks.
+
+The retained ELF's codec objects were matched through Cargo dependency
+fingerprints and archive contents. Its reachable C call graph contains 34
+functions, with a deepest stack bound of 1,800 bytes. The complete firmware
+passes the nested-stack check with the reserve below. These static checks do
+not establish handset execution time.
+
+| Resource | Native speech build |
+| --- | ---: |
+| Packaged application image | 1,032,192 bytes |
+| Application flash remaining | 4,096 bytes |
+| Fast flash | 239,764 of 245,760 bytes |
+| Static RAM | 72,364 bytes |
+| Stack region | 25,940 bytes |
+| Nested stack bound | 24,416 bytes |
+| Reserve / additional margin | 1,088 / 436 bytes |
+
+Package SHA-256:
+`28c145927f7ea8b38c8997bc63bca49bb111b81f7d7556350e1786e52b23b8ee`
+
+ELF SHA-256:
+`2b0e5908b489e2f783e05d9d823a99d16db9e9c441e1f4836603af73fc0495f2`
+
+Installation and readback succeeded. All settings bytes, the saved channel and
+APRS settings matched, with theme 3 selected and the radio on Home. Package
+checks retained all 24,499 original boot-picture bytes and 704 repeater records.
+This verifies the assets and selected theme, not a fresh visual inspection of
+the boot animation.
+
+### First native timing result
+
+A USB injection attempt sent 84 batches representing 420 speech units. The
+radio accepted five units and processed one before the timing guard stopped
+the session. That first synthesis took 11,889 microseconds, exceeding the
+4,000-microsecond synthesis limit. The budget counter increased by one.
+Command acknowledgements only confirm queued commands, so the 84 replies
+must not be treated as 420 accepted units.
+
+The ready and final snapshots both reported 120 MHz with an unchanged clock
+switch count. The measured failure therefore occurred at the normal processor
+speed. No queue overflow, underrun or ADC/DAC late-counter increment was
+recorded. A zero ADC late count does not prove the 8 ms service deadline: that
+counter detects pending halves overwritten by a later interrupt.
+
+This run did not establish native speech playback or intelligibility. The
+timing guard remains enabled while codec performance is investigated. All
+settings, channel and APRS bytes and the original cable baud were restored;
+the radio returned Home and the port was closed. No RF transmission occurred.
+
+A successful USB-fed test would still bypass RF reception and payload
+extraction. Speaker intelligibility needs listening confirmation, and live
+Fusion DN speech remains a separate controlled RF test.
