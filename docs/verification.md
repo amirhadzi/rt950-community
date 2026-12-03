@@ -1,4 +1,4 @@
-# Historical three-profile verification — 2 December 2026
+# Historical three-profile verification: 2 December 2026
 
 This record describes implementation commit `206cfcb` and the exact profiles
 listed below. It is retained as a reproducible historical baseline, not as

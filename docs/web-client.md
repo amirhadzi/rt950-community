@@ -1,5 +1,9 @@
 # Browser client and static hosting
 
+For everyday use, read [Getting started](getting-started.md). For installation,
+use the [step-by-step web flasher guide](web-flasher.md). This page covers the
+client's limits, packaging and hosting.
+
 The browser client connects directly to a nearby radio. It needs no application
 server, account, cloud database or uploaded recording. This guide describes the
 client packaging and deployment boundary; it does not establish physical browser

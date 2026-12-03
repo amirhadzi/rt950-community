@@ -1,4 +1,4 @@
-# Signals build handset acceptance — 2 December 2026
+# Signals build handset acceptance: 2 December 2026
 
 The operator authorised installation and receive-only checks of build
 `4973a9f4df76e77b`, firmware SHA-256
