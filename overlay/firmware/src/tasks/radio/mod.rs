@@ -265,6 +265,8 @@ struct Radio {
     data_rx: [Option<bool>; 2],
     #[cfg(feature = "dv-metadata")]
     digital_rx: u32,
+    #[cfg(feature = "dv-metadata")]
+    digital_mode: ferrite_core::digital::RxMode,
     #[cfg(feature = "rx-audio-probe")]
     rx_probe: ferrite_core::rxprobe::Probe,
     #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
@@ -868,6 +870,8 @@ pub async fn task() {
         data_rx: [None; 2],
         #[cfg(feature = "dv-metadata")]
         digital_rx: 0,
+        #[cfg(feature = "dv-metadata")]
+        digital_mode: ferrite_core::digital::RxMode::Dstar,
         #[cfg(feature = "rx-audio-probe")]
         rx_probe: ferrite_core::rxprobe::Probe::default(),
         #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]

@@ -171,7 +171,7 @@ fn vhf_uhf_digital_metadata_modes_display_headers_and_leave_receive_only() {
     r.press(Key::Digit(5));
     assert!(r.sim.app().slot_digital_config().is_none());
     let cmds = r.take_cmds();
-    assert!(cmds.contains(&RadioCmd::DigitalRx(0)));
+    assert!(cmds.contains(&RadioCmd::DigitalRx { source: 0, mode: ferrite_core::digital::RxMode::Dstar }));
     assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. } | RadioCmd::TransmitData { on: true, .. })));
 }
 

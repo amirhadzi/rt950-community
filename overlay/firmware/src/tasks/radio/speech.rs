@@ -25,7 +25,8 @@ impl Radio {
         let s = &self.slots[slot as usize];
         if s.am || (self.user_off | self.user_mute) & 1 << slot != 0 { return false; }
         let source = ferrite_core::audioout::slot_source(slot, s.rx_freq());
-        if source == 0 || source != self.digital_rx || source != playback::source() { return false; }
+        if self.digital_mode != ferrite_core::digital::RxMode::C4fm
+            || source == 0 || source != self.digital_rx || source != playback::source() { return false; }
         let Some((chip, actual, flat)) = crate::tasks::hf_digital::source().0 else { return false };
         if !flat || actual != source || chip >= 2 || self.tuned[chip as usize] != Some((slot, s.rx_freq()))
             || !self.rx_set[chip as usize].is_some_and(|rx| rx.data)
@@ -66,7 +67,7 @@ impl Radio {
             C::Activity | C::Awake(_) | C::Lease | C::TxPlan { .. } | C::Transmit { .. } | C::TransmitData { .. } => true,
             // Tone methods retain their usual play/skip checks before taking DAC ownership.
             C::Beep { .. } | C::Chime { .. } | C::BootSound { .. } => true,
-            C::DigitalRx(s) => *s == self.digital_rx,
+            C::DigitalRx { source, mode } => *source == self.digital_rx && *mode == self.digital_mode,
             #[cfg(feature = "rx-audio-probe")]
             C::VoiceTest(_) | C::VoiceBits(_) | C::RxAudioProbe(_) => true,
             _ => false,

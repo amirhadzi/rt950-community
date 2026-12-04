@@ -24,7 +24,7 @@ impl Radio {
         #[cfg(feature = "c4fm-speech")]
         self.speech_before_command(&c);
         #[cfg(feature = "rx-audio-probe")]
-        if !ferrite_core::rxprobe::compatible(&c, self.digital_rx) {
+        if !ferrite_core::rxprobe::compatible(&c, self.digital_rx, self.digital_mode) {
             self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
         }
         self.lease.note(&c, now); // MODE-3
@@ -96,11 +96,12 @@ impl Radio {
                 }
             }
             #[cfg(feature = "dv-metadata")]
-            RadioCmd::DigitalRx(source) => {
-                if self.digital_rx != source {
+            RadioCmd::DigitalRx { source, mode } => {
+                if self.digital_rx != source || self.digital_mode != mode {
                     crate::tasks::hf_digital::set_source(None);
                     let old = self.digital_rx;
                     self.digital_rx = source;
+                    self.digital_mode = mode;
                     if self.path.keyed().is_none() {
                         // Reapply the existing receive recipe. On exit the slot's APRS/voice
                         // filters are restored without changing its stored settings.

@@ -49,7 +49,7 @@ pub enum RadioCmd {
     AprsSlot(u8),
     /// Receive-only discriminator route for one exact slot/frequency; zero restores its normal filters.
     #[cfg(feature = "dv-metadata")]
-    DigitalRx(u32),
+    DigitalRx { source: u32, mode: crate::digital::RxMode },
     /// Bounded DAC/speaker experiment on the already selected receive-only flat route.
     #[cfg(feature = "rx-audio-probe")]
     RxAudioProbe(crate::rxprobe::Command),

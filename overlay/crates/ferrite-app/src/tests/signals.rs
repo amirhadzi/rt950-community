@@ -628,7 +628,7 @@ fn digital_metadata_selection_records_whole_headers_and_restores_route() {
     for _ in 0..3 { a.tap(Key::Digit(5)); }
     assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(HfDigital::Dstar));
     let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
-    assert!(cmds.contains(&RadioCmd::DigitalRx(slot_source(0, ferrite_core::freq::mhz(145)))));
+    assert!(cmds.contains(&RadioCmd::DigitalRx { source: slot_source(0, ferrite_core::freq::mhz(145)), mode: ferrite_core::digital::RxMode::Dstar }));
     assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
     a.app.slot_decoded_byte(b'!');
     assert_eq!(a.lines().len(), 1, "byte events cannot fabricate a metadata record");
@@ -659,7 +659,7 @@ fn digital_metadata_selection_records_whole_headers_and_restores_route() {
     a.render();
     a.tap(Key::Exit);
     let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
-    assert!(cmds.contains(&RadioCmd::DigitalRx(0)), "leaving restores the receive route");
+    assert!(cmds.contains(&RadioCmd::DigitalRx { source: 0, mode: ferrite_core::digital::RxMode::Dstar }), "leaving restores the receive route");
     assert!(!a.app.set.aprs_mode && !a.app.set.tracker);
     assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
 }
@@ -815,4 +815,30 @@ fn the_longest_texts_fit() {
     a.render();
     a.tap(Key::Star);
     a.render();
+}
+
+#[cfg(feature = "dv-metadata")]
+#[test]
+fn digital_route_mode_changes_at_the_same_frequency_are_not_deduplicated() {
+    use ferrite_core::{audioout::slot_source, digital::RxMode};
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    while a.app.pop_cmd().is_some() {}
+    let source = slot_source(0, ferrite_core::freq::mhz(145));
+    a.tap(Key::Digit(5));
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(commands.contains(&RadioCmd::DigitalRx { source, mode: RxMode::C4fm }));
+    a.level(200, -105);
+    assert!(!core::iter::from_fn(|| a.app.pop_cmd()).any(|c| matches!(c, RadioCmd::DigitalRx { .. })));
+    a.tap(Key::Digit(5));
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(commands.contains(&RadioCmd::DigitalRx { source: 0, mode: RxMode::Dstar }));
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(commands.contains(&RadioCmd::DigitalRx { source, mode: RxMode::Dstar }));
 }

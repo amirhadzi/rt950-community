@@ -94,11 +94,11 @@ impl Probe {
 
 /// Commands that may run while the probe owns DAC1. All others stop it first,
 /// including tuning, mode changes, beeps, shutdown and changes to slot settings.
-pub fn compatible(command: &crate::msg::RadioCmd, source: u32) -> bool {
+pub fn compatible(command: &crate::msg::RadioCmd, source: u32, mode: crate::digital::RxMode) -> bool {
     use crate::msg::RadioCmd as C;
     match command {
         C::RxAudioProbe(_) | C::Activity | C::Lease | C::Awake(_) => true,
-        C::DigitalRx(s) => *s == source,
+        C::DigitalRx { source: s, mode: m } => *s == source && *m == mode,
         // These reach the explicit TX refusal before any hardware change.
         C::TxPlan { .. } | C::Transmit { .. } | C::TransmitData { .. } => true,
         _ => false,
@@ -200,13 +200,14 @@ mod tests {
 
     #[test]
     fn only_non_mutating_route_commands_and_guarded_tx_are_compatible() {
-        assert!(compatible(&RadioCmd::DigitalRx(1234), 1234));
-        assert!(!compatible(&RadioCmd::DigitalRx(0), 1234));
+        assert!(compatible(&RadioCmd::DigitalRx { source: 1234, mode: crate::digital::RxMode::Dstar }, 1234, crate::digital::RxMode::Dstar));
+        assert!(!compatible(&RadioCmd::DigitalRx { source: 0, mode: crate::digital::RxMode::Dstar }, 1234, crate::digital::RxMode::Dstar));
         for c in [RadioCmd::Tune(1234), RadioCmd::Active(0), RadioCmd::Shutdown,
                   RadioCmd::Beep { hz: 1000, ms: 100 }, RadioCmd::Watch(7)] {
-            assert!(!compatible(&c, 1234), "{c:?}");
+            assert!(!compatible(&c, 1234, crate::digital::RxMode::Dstar), "{c:?}");
         }
-        assert!(compatible(&RadioCmd::Transmit { slot: 0, on: true }, 1234));
-        assert!(compatible(&RadioCmd::Lease, 1234));
+        assert!(compatible(&RadioCmd::Transmit { slot: 0, on: true }, 1234, crate::digital::RxMode::Dstar));
+        assert!(compatible(&RadioCmd::Lease, 1234, crate::digital::RxMode::Dstar));
+        assert!(!compatible(&RadioCmd::DigitalRx { source: 1234, mode: crate::digital::RxMode::C4fm }, 1234, crate::digital::RxMode::Dstar));
     }
 }

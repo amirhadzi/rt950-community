@@ -33,6 +33,17 @@ impl Event {
     }
 }
 
+/// Explicit analogue receive recipe; source IDs retain their full slot/frequency identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RxMode { Dstar, C4fm }
+
+impl RxMode {
+    pub fn from_decoder(mode: HfDigital) -> Option<Self> {
+        match mode { HfDigital::Dstar => Some(Self::Dstar), HfDigital::C4fm => Some(Self::C4fm), _ => None }
+    }
+}
+
 /// A frequency change or another slot can never inherit the discriminator route.
 pub fn flat_receive(requested: u32, slot: u8, freq: Freq10, am: bool) -> bool {
     requested != 0 && slot < crate::msg::SLOTS as u8 && !am && requested == slot_source(slot, freq)

@@ -221,7 +221,10 @@ impl Radio {
         }
         // Gain-only digital comparison; a light retune may leave data=true for APRS.
         #[cfg(feature = "dv-metadata")]
-        radio_chip::rx_digital_gain(&mut self.chip(n), flat);
+        {
+            let mode = flat.then_some(self.digital_mode);
+            radio_chip::rx_digital_gain(&mut self.chip(n), mode);
+        }
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench")]
         if let Some(bits) = self.rxaf.filter(|_| !slot.am) {

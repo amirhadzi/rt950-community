@@ -100,6 +100,8 @@ pub struct State {
     pub(crate) digital_text: DigitalText,
     #[cfg(feature = "dv-metadata")]
     digital_route: u32,
+    #[cfg(feature = "dv-metadata")]
+    digital_mode: ferrite_core::digital::RxMode,
 }
 
 impl State {
@@ -125,6 +127,8 @@ impl State {
             digital_text: DigitalText::new(),
             #[cfg(feature = "dv-metadata")]
             digital_route: 0,
+            #[cfg(feature = "dv-metadata")]
+            digital_mode: ferrite_core::digital::RxMode::Dstar,
         }
     }
 
@@ -194,16 +198,19 @@ impl App {
         let pulse = self.signals_pulses().then(|| (a, self.tuned_cfg(a).rx_of(self.tuned_freq(a))));
         let digital = self.slot_digital_config().map(DigitalSource::Slot);
         #[cfg(feature = "dv-metadata")]
-        let route = self.slot_digital_config().filter(|c| c.0.metadata())
+        let (route, mode) = self.slot_digital_config()
             .filter(|_| matches!(live.mode, ferrite_core::msg::ModeLive::Off) && !live.tx.keyed)
-            .map_or(0, |(_, slot, freq, _)| ferrite_core::audioout::slot_source(slot, freq));
+            .and_then(|(mode, slot, freq, _)| ferrite_core::digital::RxMode::from_decoder(mode)
+                .map(|mode| (ferrite_core::audioout::slot_source(slot, freq), mode)))
+            .unwrap_or((0, ferrite_core::digital::RxMode::Dstar));
         let surveying = matches!(self.screen, Screen::Signals(Signals { survey: true, .. }));
         let Some(s) = self.signals.as_deref_mut() else { return };
         s.digital_text.forget_changed_slot(digital);
         #[cfg(feature = "dv-metadata")]
-        if route != s.digital_route {
+        if route != s.digital_route || mode != s.digital_mode {
             s.digital_route = route;
-            self.out.push(RadioCmd::DigitalRx(route));
+            s.digital_mode = mode;
+            self.out.push(RadioCmd::DigitalRx { source: route, mode });
         }
         let turned = up != s.open;
         // the watch is this slot alone while the screen is up: told again when another slot becomes active
