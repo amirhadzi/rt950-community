@@ -1669,3 +1669,36 @@ The level changes in these trials were temporary. The installed image still
 starts new C4FM sessions at level 12. The lower settings have not been validated
 for weak signals, and the current diagnostics cannot distinguish every RF
 acquisition gap from delayed or discarded codec work.
+
+### RF continuity diagnostic build
+
+Build `4ea3e58482685173` reuses the existing 136-byte speech probe for a separate
+RF schema. It records frame-arrival gaps, accepted padding failures, speech
+publications, deferred work and audio discarded by resets or shortages.
+Injected tests retain schema 3. The receive algorithm, buffers, codec and
+timing guards are unchanged. See the [probe layout](c4fm-speech-probe.md) for
+the distinct field meanings and session boundaries.
+
+The full build passes 51 Rust suites with 1,778 executions and five Python
+suites with 60 tests. Four additional private integration tests exercise
+synthetic C4FM through the actual receiver and codec, checking publication,
+discard accounting, route replacement and injected-source handoff. The private
+reader passes nine checks, the receive harness passes 31 lifecycle checks, and
+all 18 existing injected-probe reader checks still pass.
+
+Raw application size grows by 424 bytes to 1,035,124. The packaged application
+still has 1,024 bytes free, with 140 padding bytes. Static RAM remains 72,572
+bytes; the nested stack bound remains 24,624 bytes with the full 1,088-byte
+reserve and 20 additional bytes. Fast flash uses 242,004 of 245,760 bytes.
+All 704 repeaters and all 24,499 original boot-picture bytes pass verification.
+These are build and diagnostic checks, not evidence of improved live speech.
+
+The original strict comparison flags the four-byte growth in the speech service
+function. A separate exact-image review retains that failure and accounts for
+the intentional diagnostic predicate. The long refill path still has the same
+349 reachable instructions and 176-byte stack chain. The shorter startup
+critical section adds one instruction to exclude RF sessions from injected
+output counters. RAM objects, initialized RAM and codec objects are identical.
+Independent reviews also check the DAC predicate, inlined output observation,
+publication and RF hook ordering. These checks support a bounded diagnostic
+trial; they do not establish new hardware timing or reception performance.
