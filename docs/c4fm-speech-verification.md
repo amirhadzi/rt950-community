@@ -1734,3 +1734,26 @@ inputs cannot be subtracted from the 163 rejected publications to obtain an
 exact codec-only failure count. The results establish interrupted delivery and
 local audio discards, without isolating every cause. Records and baud were
 restored, the radio returned Home, and the port closed.
+
+### Preserving audio across RF gaps
+
+Build `6e5fce0408fddc2d` preserves accepted speech across an arrival gap when
+queue capacity is available. An internal marker resets codec history before
+the first post-gap unit is decoded. Earlier queued, working, held and published
+audio can finish in order. Nonvoice, route, source and congestion cancellation
+remain unchanged. The change does not reconstruct missing RF frames or insert
+their elapsed silence; real shortages and bounded playback delay remain.
+
+The old code fails the same missing-frame playback regression by stopping DMA.
+The new code passes 34 focused probe-enabled tests, 17 probe-disabled tests and
+seven private serial RF accounting tests. Full verification passes 51 Rust
+suites with 1,784 test executions, five Python suites with 60 tests, and the
+retained native-code stack audit. All 704 repeater records and all 24,499
+original boot-picture bytes pass verification.
+
+The change adds 96 bytes to the raw application, now 1,035,220 bytes. The
+packaged application has 1,024 bytes free and 44 padding bytes. Static RAM
+remains 72,572 bytes. The nested stack bound remains 24,624 bytes with the full
+1,088-byte reserve and 20 additional bytes. Fast flash uses 242,100 of 245,760
+bytes. These results verify the build and host playback model; a new live trial
+is required to assess audible improvement.
