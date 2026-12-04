@@ -16,7 +16,7 @@ impl Block {
     const fn new() -> Self {
         let mut words = [const { AtomicU32::new(0) }; WORDS];
         words[0] = AtomicU32::new(0x4356_5031);
-        words[1] = AtomicU32::new(1);
+        words[1] = AtomicU32::new(2);
         words[2] = AtomicU32::new((WORDS * 4) as u32);
         Self { words }
     }
@@ -69,7 +69,8 @@ impl Block {
         }
     }
     /// Snapshot: queued[3:0], pending[4], held[5], ended[6], test[7],
-    /// remaining PCM samples[17:8]. Reason1 is underflow,2 is reset/cancellation.
+    /// remaining PCM samples[17:8]. Stored bits[31:18] add accepted input count
+    /// at discard, saturated at16383. Reason1 is underflow,2 is cancellation.
     pub fn discard(&self, snapshot: u32, reason: u32) {
         if !self.active() { return; }
         let pending = snapshot & 16 != 0;
@@ -88,7 +89,7 @@ impl Block {
         // A later empty tail/stop must not erase the last loss snapshot.
         if snapshot & 0x0003_ff3f != 0 {
             self.set(21, reason);
-            self.set(22, snapshot);
+            self.set(22, snapshot | (self.get(4).min(0x3fff) << 18));
         }
         self.set(3, if reason == 2 { 0 } else { ACTIVE });
     }
@@ -143,7 +144,36 @@ mod tests {
         assert!(p.frozen_word(0).is_none());
         p.discard(128, 2); assert_eq!(p.frozen_word(0), Some(0x43565031));
         assert!(p.frozen_word(WORDS).is_none());
-        p.start(); assert_eq!((p.get(0),p.get(1),p.get(2),p.get(3)), (0x43565031,1,112,1));
+        p.start(); assert_eq!((p.get(0),p.get(1),p.get(2),p.get(3)), (0x43565031,2,112,1));
         for at in 4..WORDS { assert_eq!(p.get(at), 0); }
+    }
+
+    #[test]
+    fn discard_position_survives_later_input_and_empty_tail_without_changing_accounting() {
+        let p = Block::new(); p.start();
+        for tick in 0..20 { p.input(tick); }
+        p.wake(); p.stage(false, 100, false); p.wake();
+        let snapshot = 6 | 16 | 128 | (31 << 8);
+        p.discard(snapshot, 1);
+        let saved = snapshot | (20 << 18);
+        assert_eq!(p.get(22), saved);
+        assert_eq!((p.get(4), p.get(15), p.get(16), p.get(18), p.get(19)), (20,1,2,1,6));
+        assert_eq!((p.get(22) >> 18) - (p.get(22) & 15), 14); // one-based pending input
+        for tick in 20..30 { p.input(tick); }
+        p.discard(128, 1); p.discard(128, 2);
+        assert_eq!(p.get(22), saved);
+        assert_eq!((p.get(4), p.get(15), p.get(17), p.get(19)), (30,1,1,6));
+        assert_eq!(p.frozen_word(22), Some(saved));
+        p.start(); assert_eq!(p.get(22), 0);
+    }
+
+    #[test]
+    fn discard_position_saturates_without_wrapping_into_another_input() {
+        let p = Block::new(); p.start();
+        for count in [0x3ffe, 0x3fff, 0x4000, u32::MAX] {
+            p.set(4, count); p.discard(16 | 128, 1);
+            assert_eq!(p.get(22) >> 18, count.min(0x3fff));
+            assert_eq!(p.get(22) & 0x3ffff, 16 | 128);
+        }
     }
 }

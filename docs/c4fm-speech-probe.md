@@ -14,7 +14,7 @@ rows of four uppercase eight-digit hexadecimal words. Each row starts with two
 spaces, an eight-digit byte offset, and two spaces before the first word:
 
 ```text
-  00000000  43565031 00000001 00000070 00000000
+  00000000  43565031 00000002 00000070 00000000
 ```
 
 Offsets are `00000000`, `00000010`, through `00000060`. No 112-byte snapshot is
@@ -32,7 +32,7 @@ only; the diagnostic command neither receives nor dereferences a user address.
 | Word | Meaning |
 | --- | --- |
 | 0 | Magic `0x43565031` |
-| 1 | Schema version, 1 |
+| 1 | Schema version, 2; version 1 has no discard-position field |
 | 2 | Block size, 112 bytes |
 | 3 | Flags: bit 0 active test, bit 1 unit being processed; zero when frozen |
 | 4 | Test units accepted by DSP |
@@ -41,7 +41,7 @@ only; the diagnostic command neither receives nor dereferences a user address.
 | 7 | Longest begin call, microseconds |
 | 8 | Longest advance call, microseconds |
 | 9 | Begin admissions deferred because preceding ADC work exceeded 2.5 ms |
-| 10 | Pending-stage admissions stopped at the 3 ms work or 5.5 ms total admission limit |
+| 10 | Pending-stage admissions stopped at the work or total admission limit, including the reduced allowance for a deferred DAC refill |
 | 11 | Units completed in one elapsed ADC wake |
 | 12 | Units completed in two elapsed ADC wakes |
 | 13 | Units completed in three elapsed ADC wakes |
@@ -62,9 +62,22 @@ only; the diagnostic command neither receives nor dereferences a user address.
 
 Word 22 packs encoded queue length into bits 0 through 3, working into bit 4,
 retained ready frame into bit 5, received terminator into bit 6, test source into
-bit 7, and remaining software PCM samples into bits 8 through 17. It is captured
-before the destructive clear. A later empty tail or stop does not replace the
-last nonempty discard snapshot. The two DMA halves are outside this snapshot.
+bit 7, and remaining software PCM samples into bits 8 through 17. Version 2 adds
+the accepted-input count at that discard in bits 18 through 31, saturated at
+16383. That value is unavailable as an exact position when it equals 16383.
+Version 1 requires those upper bits to be zero and provides no position.
+
+The snapshot is captured before the destructive clear. A later empty tail or
+stop does not replace it, even if more input was accepted after the loss. The
+two DMA halves are outside this snapshot. No RAM or wire-length change is needed
+for version 2; old readers must reject its version rather than interpreting the
+new upper bits as a PCM count.
+
+For a pending unit, its one-based accepted-input ordinal is the captured accepted
+count minus the captured queue length. Subtract one more for a zero-based fixture
+index. Mapping that ordinal to an original fixture requires complete expected
+acceptance, zero overflow and matching session/accounting checks. A legacy,
+saturated or inconsistent snapshot cannot identify a fixture unit.
 
 Stage times include any immediate PCM publication performed by that call.
 Publication during DAC service is charged to the existing overall work counter,
