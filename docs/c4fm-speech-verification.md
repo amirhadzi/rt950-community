@@ -1711,3 +1711,26 @@ frozen schema-4 block matched the current session and accounted for all units,
 with 2,061 DSP wakes. Records and baud were restored, the radio returned Home,
 and the port closed. This validates diagnostic collection without a coordinated
 signal; live RF continuity and speech quality still need a new transmission.
+
+The first coordinated live trial of this diagnostic build accounted for all
+1,595 accepted units: 1,378 decoded publications, 163 rejected publications,
+13 aborted working units, 31 discarded queued units and 10 discarded held
+units. There were 133 observed arrival intervals over 150 ms, with a maximum
+of 1,264 ms, and 87 empty playback shortages. No pending-work shortages,
+begin-stage deferrals, overflow or timing faults occurred. There were 1,139
+pending-stage deferrals. These count deferred work, not automatically lost
+units. All 33 settled lightweight ADC windows had zero rail hits.
+
+The operator heard only occasional word endings, with very choppy speech but
+less noise and digital distortion. PTT was released afterward. The operator
+clarified that the longer transmission may have been broken up a few times.
+Reception continued over roughly a minute of snapshots, so this cannot be
+treated as a fixed ten-second or uninterrupted trial. Arrival gaps may include
+transmission pauses.
+The final route exit discarded five queued units, one held unit and 320 of the
+11,904 total discarded published PCM samples. Published PCM must not be added
+again to the unpublished-unit accounting. Padding failures on 159 accepted
+inputs cannot be subtracted from the 163 rejected publications to obtain an
+exact codec-only failure count. The results establish interrupted delivery and
+local audio discards, without isolating every cause. Records and baud were
+restored, the radio returned Home, and the port closed.
