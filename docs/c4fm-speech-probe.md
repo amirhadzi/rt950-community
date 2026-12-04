@@ -2,38 +2,39 @@
 
 This diagnostic exists only when both `c4fm-speech` and `rx-audio-probe` are
 compiled. It does not change the playback rules, buffer sizes or timing guards.
-It adds a 112-byte RAM block and bounded counter updates. Those updates remain
+It adds a 136-byte RAM block and bounded counter updates. Those updates remain
 inside the existing timing measurements. The exact image still needs its own
 flash, stack and timing checks.
 
 Run the approved five-unit-per-100-ms private playback fixture. Stop the test and
 return Home before requesting `voice-test diag`. The command accepts no address
-or length and exposes only these 28 words. General `mem` and `mem32` access stays
-behind `bench`, which this probe does not enable. The response contains seven
-rows of four uppercase eight-digit hexadecimal words. Each row starts with two
+or length and exposes only these 34 words. General `mem` and `mem32` access stays
+behind `bench`, which this probe does not enable. The response contains eight
+four-word rows and a final two-word row, using uppercase eight-digit hexadecimal
+words. Each row starts with two
 spaces, an eight-digit byte offset, and two spaces before the first word:
 
 ```text
-  00000000  43565031 00000002 00000070 00000000
+  00000000  43565031 00000003 00000088 00000000
 ```
 
-Offsets are `00000000`, `00000010`, through `00000060`. No 112-byte snapshot is
+Offsets are `00000000`, `00000010`, through `00000080`. No 136-byte snapshot is
 placed on the task stack; each word is loaded atomically as its row is written.
 An active test is refused. Do not start another test during the response; a
 restart produces a busy or incomplete response, which the host must reject.
 The simulator can show the empty header but supplies no handset measurements.
 
-The ELF symbol is `RT950_C4FM_PROBE`, a `repr(C)` array of 28 aligned 32-bit
+The ELF symbol is `RT950_C4FM_PROBE`, a `repr(C)` array of 34 aligned 32-bit
 atomic words. Bind a capture to the exact build and retained ELF hash. An ELF
 symbol-table lookup such as `arm-none-eabi-nm -S --defined-only firmware.elf`
-can verify that this symbol is 112 bytes (`0x70`) in RAM. Its address is provenance
+can verify that this symbol is 136 bytes (`0x88`) in RAM. Its address is provenance
 only; the diagnostic command neither receives nor dereferences a user address.
 
 | Word | Meaning |
 | --- | --- |
 | 0 | Magic `0x43565031` |
-| 1 | Schema version, 2; version 1 has no discard-position field |
-| 2 | Block size, 112 bytes |
+| 1 | Schema version, 3; versions 1 and 2 use the original 112-byte block |
+| 2 | Block size, 136 bytes |
 | 3 | Flags: bit 0 active test, bit 1 unit being processed; zero when frozen |
 | 4 | Test units accepted by DSP |
 | 5 | Largest gap between the first accepted units of consecutive five-unit groups, in 2000 Hz wall-clock ticks |
@@ -59,6 +60,24 @@ only; the diagnostic command neither receives nor dereferences a user address.
 | 25 | Most recent accepted input's wall-clock tick value |
 | 26 | Most recent five-unit group's first wall-clock tick value |
 | 27 | Greatest completed-unit elapsed ADC wake count |
+| 28 | Shortest elapsed time from the ADC interrupt timestamp to just before synthesis, microseconds; `0xffffffff` if never observed |
+| 29 | Longest elapsed time at the same observation point, microseconds |
+| 30 | Largest delay from the ADC interrupt timestamp to DSP wake processing, microseconds |
+| 31 | Longest DSP time before modem feed, including DAC service, front-end conversion, USB and routing checks, microseconds |
+| 32 | Longest modem feed time, microseconds |
+| 33 | Number of pre-synthesis observations |
+
+Version 3 appends words 28 through 33 without changing the earlier fields.
+The component maxima are independent; do not add or subtract them as if they
+belonged to one wake. Component updates may precede cancellation without a
+pre-synthesis observation. With zero observations, word 28 retains its sentinel
+and word 29 is zero. The values include preemption while the DWT timer runs.
+Observations include active test wakes with no ready speech unit or a skipped
+receive block; their minimum is not restricted to deferred begin attempts.
+The pre-synthesis timestamp excludes its own counter stores and subsequent
+admission checks; those operations remain charged to the unchanged timing
+limits. These measurements describe the injected test's live receive workload,
+not controlled RF acquisition or a worst-case execution bound.
 
 Word 22 packs encoded queue length into bits 0 through 3, working into bit 4,
 retained ready frame into bit 5, received terminator into bit 6, test source into

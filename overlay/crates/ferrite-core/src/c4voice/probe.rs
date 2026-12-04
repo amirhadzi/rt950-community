@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 #[path = "output.rs"]
 pub mod output;
 
-const WORDS: usize = 28;
+pub const WORDS: usize = 34;
 const ACTIVE: u32 = 1;
 const WORKING: u32 = 2;
 
@@ -19,8 +19,9 @@ impl Block {
     const fn new() -> Self {
         let mut words = [const { AtomicU32::new(0) }; WORDS];
         words[0] = AtomicU32::new(0x4356_5031);
-        words[1] = AtomicU32::new(2);
+        words[1] = AtomicU32::new(3);
         words[2] = AtomicU32::new((WORDS * 4) as u32);
+        words[28] = AtomicU32::new(u32::MAX);
         Self { words }
     }
     fn get(&self, at: usize) -> u32 { self.words[at].load(Relaxed) }
@@ -37,10 +38,26 @@ impl Block {
 
     pub fn start(&self) {
         for word in &self.words[3..] { word.store(0, Relaxed); }
+        self.set(28, u32::MAX); // no pre-codec observation yet
         output::RT950_C4FM_OUTPUT.reset();
         self.set(3, ACTIVE);
     }
     pub fn wake(&self) { if self.active() { self.add(23, 1); } }
+
+    /// Independent maxima, not one matched wake. Called outside interrupt masks.
+    pub fn receive_parts(&self, wake_us: u32, before_modem_us: u32, modem_us: u32) {
+        if !self.active() { return; }
+        self.max(30, wake_us);
+        self.max(31, before_modem_us);
+        self.max(32, modem_us);
+    }
+    /// Elapsed time just before synthesis. Does not change any time limit.
+    pub fn pre_codec(&self, elapsed_us: u32) {
+        if !self.active() { return; }
+        self.set(28, self.get(28).min(elapsed_us));
+        self.max(29, elapsed_us);
+        self.add(33, 1);
+    }
 
     /// Timer ticks must come from the sleeping-core-safe 2000 Hz time driver.
     /// Groups are every five accepted test units, matching `voice-test batch`.
@@ -99,7 +116,7 @@ impl Block {
     }
 }
 
-const _: () = assert!(core::mem::size_of::<Block>() == 112);
+const _: () = assert!(core::mem::size_of::<Block>() == 136);
 
 #[cfg(test)]
 mod tests {
@@ -148,8 +165,28 @@ mod tests {
         assert!(p.frozen_word(0).is_none());
         p.discard(128, 2); assert_eq!(p.frozen_word(0), Some(0x43565031));
         assert!(p.frozen_word(WORDS).is_none());
-        p.start(); assert_eq!((p.get(0),p.get(1),p.get(2),p.get(3)), (0x43565031,2,112,1));
-        for at in 4..WORDS { assert_eq!(p.get(at), 0); }
+        p.start(); assert_eq!((p.get(0),p.get(1),p.get(2),p.get(3)), (0x43565031,3,136,1));
+        for at in 4..WORDS { assert_eq!(p.get(at), if at == 28 { u32::MAX } else { 0 }); }
+    }
+
+    #[test]
+    fn receive_costs_are_frozen_reset_and_keep_independent_maxima() {
+        let p = Block::new(); p.start();
+        p.receive_parts(17, 900, 1800);
+        assert_eq!((p.get(28), p.get(29), p.get(33)), (u32::MAX, 0, 0));
+        p.pre_codec(2720);
+        p.receive_parts(9, 1000, 1600); p.pre_codec(2610);
+        assert_eq!((p.get(28), p.get(29), p.get(33)), (2610, 2720, 2));
+        assert_eq!((p.get(30), p.get(31), p.get(32)), (17, 1000, 1800));
+        p.set(33, u32::MAX); p.pre_codec(2700); assert_eq!(p.get(33), u32::MAX);
+        p.discard(128, 2);
+        p.receive_parts(99, 9900, 9900); p.pre_codec(0);
+        assert_eq!((p.get(28), p.get(29), p.get(33)), (2610, 2720, u32::MAX));
+        assert_eq!((p.get(30), p.get(31), p.get(32)), (17, 1000, 1800));
+        p.start();
+        assert_eq!((p.get(28), p.get(29), p.get(33)), (u32::MAX, 0, 0));
+        assert_eq!((p.get(30), p.get(31), p.get(32)), (0, 0, 0));
+        p.pre_codec(0); assert_eq!((p.get(28), p.get(29), p.get(33)), (0, 0, 1));
     }
 
     #[test]

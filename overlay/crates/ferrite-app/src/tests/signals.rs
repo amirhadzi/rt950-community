@@ -344,13 +344,15 @@ fn voice_probe_streams_only_frozen_words_without_general_memory_access() {
     assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output 20000000", false).is_err());
     assert!(a.app.pop_cmd().is_none());
     let mut out = cmd::Line::new();
-    for row in 0..7 {
+    let words = ferrite_core::c4voice::probe::WORDS;
+    let rows = words.div_ceil(4) as u16;
+    for row in 0..rows {
         assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, row, &mut out));
         let mut expected = std::format!("  {:08X} ", row * 16);
-        for word in 0..4 { expected.push_str(&std::format!(" {:08X}", probe.frozen_word(row as usize * 4 + word).unwrap())); }
+        for word in 0..4.min(words - row as usize * 4) { expected.push_str(&std::format!(" {:08X}", probe.frozen_word(row as usize * 4 + word).unwrap())); }
         assert_eq!(out.as_bytes(), expected.as_bytes());
     }
-    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, 7, &mut out));
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, rows, &mut out));
     for (row, expected) in [
         "  00000000  43564F31 00280001 00000000 00000000",
         "  00000010  00000000 00000000 00000000 00000000",

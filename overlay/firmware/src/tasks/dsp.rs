@@ -780,6 +780,8 @@ pub async fn task() {
             Either4::Second(half) => {
                 #[cfg(feature = "c4fm-speech")]
                 let speech_half_started = audio::ADC_AT.load(Relaxed);
+                #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                let receive_started = crate::hal::time::cycles();
                 #[cfg(feature = "c4fm-speech")]
                 let speech_service_cycles = {
                     speech_playback.sync(&mut slot);
@@ -955,8 +957,21 @@ pub async fn task() {
                 if let Some(raw) = raw_window.observe(raw_block, embassy_time::Instant::now().as_millis() as u32, raw_freq, generation, lost) {
                     RAW_ADC.lock(|c| c.set(raw));
                 }
+                #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                let modem_started = crate::hal::time::cycles();
                 if accept {
                     feed(&mut slot, &out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);
+                }
+                #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                {
+                    let modem_finished = crate::hal::time::cycles();
+                    let mhz = clock::mhz().max(1);
+                    ferrite_core::c4voice::probe::RT950_C4FM_PROBE.receive_parts(
+                        receive_started.wrapping_sub(speech_half_started) / mhz,
+                        modem_started.wrapping_sub(receive_started) / mhz,
+                        modem_finished.wrapping_sub(modem_started) / mhz);
+                    ferrite_core::c4voice::probe::RT950_C4FM_PROBE.pre_codec(
+                        crate::hal::time::cycles().wrapping_sub(speech_half_started) / mhz);
                 }
                 #[cfg(feature = "c4fm-speech")]
                 super::speech::synthesize(&mut speech_playback, &mut slot, text_source, speech_half_started, speech_service_cycles, accept);

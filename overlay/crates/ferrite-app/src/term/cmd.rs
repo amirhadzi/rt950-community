@@ -2873,7 +2873,7 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
     match l {
         #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
         List::VoiceDiag | List::VoiceOutput => {
-            let words = if l == List::VoiceDiag { 28 } else { ferrite_core::c4voice::probe::output::WORDS };
+            let words = if l == List::VoiceDiag { ferrite_core::c4voice::probe::WORDS } else { ferrite_core::c4voice::probe::output::WORDS };
             let first = usize::from(i) * 4;
             if first >= words { return false; }
             out.push(b"  ");
