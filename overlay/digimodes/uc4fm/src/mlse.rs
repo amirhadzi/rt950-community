@@ -26,7 +26,8 @@ const MAX_RESIDUAL: u64 = INPUT_LIMIT as u64 + 32768;
 const BRANCH_BOUND: u64 = (MAX_RESIDUAL * MAX_RESIDUAL) >> 3;
 const _: () = assert!(3 * BRANCH_BOUND < INF as u64);
 
-/// Invalid inputs cancel a decoder until an explicit reset.
+/// Decoder input errors cancel a frame until an explicit reset. Refusing model
+/// replacement with [`Error::Active`] leaves the active frame unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidState,
@@ -34,6 +35,8 @@ pub enum Error {
     OutOfRange,
     TooLong,
     Inactive,
+    /// Replacing a model requires finishing or explicitly cancelling its frame.
+    Active,
 }
 
 /// Round an exact signed ratio to nearest-even Q12 without floating point.
@@ -43,10 +46,19 @@ pub enum Error {
 /// A zero denominator and magnitudes greater than 16 are rejected. The widened
 /// operations also handle `i32::MIN` without an overflowing absolute value.
 pub fn quantize_ratio(numerator: i32, denominator: u32) -> Result<i32, Error> {
+    quantize_ratio_wide(i64::from(numerator), denominator)
+}
+
+/// Wide-numerator form of [`quantize_ratio`], with identical rounding and range.
+///
+/// Reject before scaling: an accepted magnitude is at most `16 * u32::MAX`,
+/// so its Q12 product fits u64. Even `i64::MIN` is handled without signed abs
+/// overflow or u128 division. This is useful for exact fitted DC subtraction.
+pub fn quantize_ratio_wide(numerator: i64, denominator: u32) -> Result<i32, Error> {
     if denominator == 0 {
         return Err(Error::ZeroDenominator);
     }
-    let magnitude = (numerator as i64).unsigned_abs();
+    let magnitude = numerator.unsigned_abs();
     let divisor = denominator as u64;
     if magnitude > 16 * divisor {
         return Err(Error::OutOfRange);
@@ -85,11 +97,7 @@ impl Model {
 /// equivalence guarantee between bounded and unlimited traceback in noise.
 pub struct Decoder<'a> {
     model: &'a Model,
-    history: [u32; HISTORY],
-    costs: [u32; 16],
-    next: [u32; 16],
-    count: u16,
-    active: bool,
+    trellis: Trellis,
 }
 
 impl<'a> Decoder<'a> {
@@ -97,11 +105,7 @@ impl<'a> Decoder<'a> {
     pub fn new(model: &'a Model, initial_state: u8) -> Result<Self, Error> {
         let mut decoder = Self {
             model,
-            history: [0; HISTORY],
-            costs: [INF; 16],
-            next: [INF; 16],
-            count: 0,
-            active: false,
+            trellis: const { Trellis::new() },
         };
         decoder.reset(initial_state)?;
         Ok(decoder)
@@ -109,6 +113,114 @@ impl<'a> Decoder<'a> {
 
     /// Cancel prior working/output state and start a new frame using this model.
     pub fn reset(&mut self, initial_state: u8) -> Result<(), Error> {
+        self.trellis.reset(initial_state)
+    }
+
+    /// Process one Q12 observation, returning at most one provisional symbol.
+    /// The first output follows the 64th observation. Ties select the lowest
+    /// predecessor/state index. Errors cancel the entire frame, including its
+    /// earlier output; reset before supplying more input.
+    pub fn push(&mut self, observation: i32) -> Result<Option<u8>, Error> {
+        self.trellis.push(self.model, observation)
+    }
+
+    /// Flush at most 63 observed tail symbols chronologically, then become inactive.
+    /// An empty frame emits nothing. Repeated finish or push after finish fails.
+    /// No imaginary future samples are added to settle the last decisions.
+    pub fn finish(&mut self, emit: impl FnMut(u8)) -> Result<usize, Error> {
+        self.trellis.finish(emit)
+    }
+}
+
+/// A movable model and detector in one allocation-free value, with no self-reference.
+///
+/// Construct the inactive value in final storage, then call [`Self::begin`] to
+/// copy a model into it. Model replacement during an active frame is refused
+/// without changing any state. Finish or explicitly [`Self::cancel`] first.
+/// [`Self::reset`] restarts the retained model and discards prior output. Until
+/// the first successful begin, the retained model contains only zero predictions.
+pub struct OwnedDecoder {
+    model: Model,
+    trellis: Trellis,
+}
+
+impl OwnedDecoder {
+    #[inline]
+    pub const fn new() -> Self {
+        // Evaluate the complete aggregate as a constant. Nested runtime
+        // aggregate construction can otherwise create a large stack temporary.
+        const {
+            Self {
+                model: Model::new([0; 64]),
+                trellis: Trellis::new(),
+            }
+        }
+    }
+
+    /// Copy a new immutable model only when no frame is active.
+    /// An invalid initial state leaves the retained model unchanged.
+    pub fn begin(&mut self, model: &Model, initial_state: u8) -> Result<(), Error> {
+        if self.trellis.active {
+            return Err(Error::Active);
+        }
+        if initial_state >= 16 {
+            return Err(Error::InvalidState);
+        }
+        self.model.predictions.copy_from_slice(&model.predictions);
+        self.trellis.reset(initial_state)
+    }
+
+    /// Explicitly discard the entire frame, including earlier provisional output.
+    pub fn cancel(&mut self) {
+        self.trellis.active = false;
+        self.trellis.count = 0;
+    }
+
+    /// Cancel any frame and restart the retained model, as for [`Decoder::reset`].
+    pub fn reset(&mut self, initial_state: u8) -> Result<(), Error> {
+        self.trellis.reset(initial_state)
+    }
+
+    /// Identical symbol decisions, errors and publication timing to [`Decoder::push`].
+    pub fn push(&mut self, observation: i32) -> Result<Option<u8>, Error> {
+        self.trellis.push(&self.model, observation)
+    }
+
+    /// Identical observed-tail flushing and lifecycle to [`Decoder::finish`].
+    pub fn finish(&mut self, emit: impl FnMut(u8)) -> Result<usize, Error> {
+        self.trellis.finish(emit)
+    }
+}
+
+impl Default for OwnedDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// Shared state has no model pointer. Each operation borrows the immutable
+// model from its wrapper; safe Rust cannot change it while that borrow exists.
+struct Trellis {
+    history: [u32; HISTORY],
+    costs: [u32; 16],
+    next: [u32; 16],
+    count: u16,
+    active: bool,
+}
+
+impl Trellis {
+    const fn new() -> Self {
+        Self {
+            history: [0; HISTORY],
+            costs: [INF; 16],
+            next: [INF; 16],
+            count: 0,
+            active: false,
+        }
+    }
+
+    /// Cancel prior working/output state and start a new frame using this model.
+    fn reset(&mut self, initial_state: u8) -> Result<(), Error> {
         self.active = false;
         self.count = 0;
         if initial_state >= 16 {
@@ -126,7 +238,7 @@ impl<'a> Decoder<'a> {
     /// The first output follows the 64th observation. Ties consistently select
     /// the lowest predecessor/state index. Errors cancel the current frame;
     /// discard all its earlier outputs, then reset before supplying more input.
-    pub fn push(&mut self, observation: i32) -> Result<Option<u8>, Error> {
+    fn push(&mut self, model: &Model, observation: i32) -> Result<Option<u8>, Error> {
         if !self.active {
             return Err(Error::Inactive);
         }
@@ -150,7 +262,7 @@ impl<'a> Decoder<'a> {
                 if cost == INF {
                     continue;
                 }
-                let prediction = self.model.predictions[destination * 4 + previous2];
+                let prediction = model.predictions[destination * 4 + previous2];
                 let residual = observation as i64 - prediction as i64;
                 // Signed wide square, then a nonnegative shift. Neither a
                 // signed 32-bit square nor unsigned multiplication of a
@@ -191,7 +303,7 @@ impl<'a> Decoder<'a> {
     /// Flushes at most 63 pending symbols in chronological order. An empty
     /// frame emits nothing. Repeated finish, or push after finish, is an error.
     /// No imaginary future samples are added to settle the last decisions.
-    pub fn finish(&mut self, mut emit: impl FnMut(u8)) -> Result<usize, Error> {
+    fn finish(&mut self, mut emit: impl FnMut(u8)) -> Result<usize, Error> {
         if !self.active {
             return Err(Error::Inactive);
         }
@@ -226,3 +338,5 @@ impl<'a> Decoder<'a> {
 }
 
 const _: () = assert!(core::mem::size_of::<Decoder<'static>>() <= 400);
+const _: () = assert!(core::mem::size_of::<Trellis>() == 388);
+const _: () = assert!(core::mem::size_of::<OwnedDecoder>() == 516);

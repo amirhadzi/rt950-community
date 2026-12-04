@@ -100,6 +100,9 @@ It is not connected to `Receiver` or the radio receive path. The caller supplies
 there is no built-in measured channel, synchronization search or training.
 `quantize_ratio` provides integer nearest-even normalization, checking the
 original ratio against the accepted range of -16 through +16 before rounding.
+`quantize_ratio_wide` accepts an i64 numerator for fitted offset subtraction.
+It checks the range before Q12 scaling, including `i64::MIN`, using only u64
+division and preserving the original helper's signed nearest-even behavior.
 
 The detector retains 64 packed predecessor columns and two 16-element u32
 metric arrays, using 384 bytes plus a model reference and progress fields.
@@ -107,6 +110,16 @@ The separately owned prediction table is 128 bytes. The host decoder layout is
 at most 400 bytes; finishing uses a 63-byte local tail buffer. These figures
 exclude acquisition, sample filters, FICH decoding and packet output storage.
 They are not a whole-receiver memory or target-stack estimate.
+
+`OwnedDecoder` stores the 128-byte model and shared 388-byte trellis in 516 bytes,
+without a self-reference. Its constant `new()` is inactive with zero predictions.
+`begin(&model, initial_state)` copies the model into final storage and starts a
+frame. It refuses model replacement during an active frame without changing
+state. Finish or call `cancel()` before replacing the model. `reset(initial_state)`
+discards prior work and restarts the retained model. Both wrappers use exactly
+the same trellis, error handling, tie order and observed-tail flushing. Large
+receiver/enum constructors still need target stack inspection before integration;
+these primitive storage bounds do not prove that surrounding transitions fit.
 
 Each observation evaluates at most 64 transitions using a signed wide square
 shifted right by three. For the full signed-i16 prediction range, the largest

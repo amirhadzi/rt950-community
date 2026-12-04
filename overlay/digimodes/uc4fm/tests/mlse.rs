@@ -1,6 +1,9 @@
 #![cfg(feature = "mlse")]
 
-use uc4fm::mlse::{quantize_ratio, Decoder, Error, Model, HISTORY, INPUT_LIMIT, MAX_SYMBOLS};
+use uc4fm::mlse::{
+    quantize_ratio, quantize_ratio_wide, Decoder, Error, Model, OwnedDecoder, HISTORY, INPUT_LIMIT,
+    MAX_SYMBOLS,
+};
 
 const LEVELS: [i32; 4] = [1, 3, -1, -3];
 
@@ -36,13 +39,22 @@ fn observations(predictions: &[i16; 64], initial: usize, symbols: &[u8]) -> Vec<
 
 fn decode(model: &Model, initial: u8, observations: &[i32]) -> Vec<u8> {
     let mut decoder = Decoder::new(model, initial).unwrap();
+    let mut owned = OwnedDecoder::new();
+    owned.begin(model, initial).unwrap();
     let mut output = Vec::new();
     for &value in observations {
-        if let Some(symbol) = decoder.push(value).unwrap() {
+        let emitted = decoder.push(value);
+        assert_eq!(owned.push(value), emitted);
+        if let Some(symbol) = emitted.unwrap() {
             output.push(symbol);
         }
     }
-    decoder.finish(|symbol| output.push(symbol)).unwrap();
+    let mut tail = Vec::new();
+    let n = decoder.finish(|symbol| tail.push(symbol)).unwrap();
+    let mut owned_tail = Vec::new();
+    assert_eq!(owned.finish(|symbol| owned_tail.push(symbol)), Ok(n));
+    assert_eq!(owned_tail, tail);
+    output.extend(tail);
     output
 }
 
@@ -282,19 +294,31 @@ fn reset_errors_and_finish_do_not_replay_old_history() {
 fn frame_length_limit_cannot_wrap_the_history_counter() {
     let model = Model::new([0; 64]);
     let mut decoder = Decoder::new(&model, 0).unwrap();
+    let mut owned = OwnedDecoder::new();
+    owned.begin(&model, 0).unwrap();
     let mut count = 0;
     for _ in 0..MAX_SYMBOLS {
-        count += usize::from(decoder.push(0).unwrap().is_some());
+        let result = decoder.push(0);
+        assert_eq!(owned.push(0), result);
+        count += usize::from(result.unwrap().is_some());
     }
-    count += decoder.finish(|symbol| assert_eq!(symbol, 0)).unwrap();
+    let tail = decoder.finish(|symbol| assert_eq!(symbol, 0));
+    assert_eq!(owned.finish(|symbol| assert_eq!(symbol, 0)), tail);
+    count += tail.unwrap();
     assert_eq!(count, MAX_SYMBOLS);
     decoder.reset(0).unwrap();
+    owned.reset(0).unwrap();
     for _ in 0..MAX_SYMBOLS {
-        decoder.push(0).unwrap();
+        assert_eq!(owned.push(0), decoder.push(0));
     }
     assert_eq!(decoder.push(0), Err(Error::TooLong));
+    assert_eq!(owned.push(0), Err(Error::TooLong));
     assert_eq!(
         decoder.finish(|_| panic!("overflow emitted")),
+        Err(Error::Inactive)
+    );
+    assert_eq!(
+        owned.finish(|_| panic!("overflow emitted")),
         Err(Error::Inactive)
     );
 }
@@ -303,4 +327,145 @@ fn frame_length_limit_cannot_wrap_the_history_counter() {
 fn storage_is_fixed_and_model_is_separate() {
     assert_eq!(core::mem::size_of::<Model>(), 128);
     assert!(core::mem::size_of::<Decoder<'static>>() <= 400);
+    assert_eq!(core::mem::size_of::<OwnedDecoder>(), 516);
+}
+
+#[test]
+fn wide_ratio_preserves_rounding_and_rejects_before_scaling() {
+    for n in [
+        i32::MIN,
+        -16_000_001,
+        -7,
+        -5,
+        -3,
+        -1,
+        0,
+        1,
+        3,
+        5,
+        7,
+        16_000_001,
+        i32::MAX,
+    ] {
+        for d in [0, 1, 3, 8192, 1_000_000, 134_217_728, u32::MAX] {
+            assert_eq!(quantize_ratio_wide(i64::from(n), d), quantize_ratio(n, d));
+        }
+    }
+    for n in [i64::MIN, i64::MAX, 16 * i64::from(u32::MAX) + 1] {
+        assert_eq!(quantize_ratio_wide(n, u32::MAX), Err(Error::OutOfRange));
+    }
+    assert_eq!(
+        quantize_ratio_wide(i64::MIN, 0),
+        Err(Error::ZeroDenominator)
+    );
+    for sign in [-1, 1] {
+        assert_eq!(
+            quantize_ratio_wide(sign * 16 * i64::from(u32::MAX), u32::MAX),
+            Ok(sign as i32 * INPUT_LIMIT)
+        );
+        // Exact half ties with both numerator and denominator above i32::MAX.
+        assert_eq!(
+            quantize_ratio_wide(sign * 4_295_229_440, 2_147_483_648),
+            Ok(sign as i32 * 8192)
+        );
+        assert_eq!(
+            quantize_ratio_wide(sign * 4_295_753_728, 2_147_483_648),
+            Ok(sign as i32 * 8194)
+        );
+    }
+    // A valid high-DC sync can yield this wide subtraction on the next sample.
+    assert_eq!(
+        quantize_ratio_wide(-2_320_184_160, 16 * 186_480),
+        Err(Error::OutOfRange)
+    );
+    assert_eq!(quantize_ratio_wide(4_294_967_297, u32::MAX), Ok(4096));
+    assert_eq!(quantize_ratio_wide(-4_294_967_297, u32::MAX), Ok(-4096));
+}
+
+#[test]
+fn owned_model_replacement_is_explicit_and_cannot_mutate_an_active_frame() {
+    let predictions = channel();
+    let model = Model::new(predictions);
+    let expected = symbols(460);
+    let values = observations(&predictions, 11, &expected);
+    let mut decoder = OwnedDecoder::new();
+    assert_eq!(decoder.push(0), Err(Error::Inactive));
+    assert_eq!(
+        decoder.finish(|_| panic!("idle emitted")),
+        Err(Error::Inactive)
+    );
+    assert_eq!(decoder.begin(&model, 16), Err(Error::InvalidState));
+    decoder.begin(&model, 11).unwrap();
+    let mut output = Vec::new();
+    for &value in &values[..100] {
+        if let Some(symbol) = decoder.push(value).unwrap() {
+            output.push(symbol);
+        }
+    }
+    assert_eq!(decoder.begin(&Model::new([0; 64]), 0), Err(Error::Active));
+    assert_eq!(decoder.begin(&Model::new([0; 64]), 255), Err(Error::Active));
+    // Moving the owner while working cannot invalidate a model reference.
+    let mut decoder = Box::new(decoder);
+    for &value in &values[100..] {
+        if let Some(symbol) = decoder.push(value).unwrap() {
+            output.push(symbol);
+        }
+    }
+    decoder.finish(|symbol| output.push(symbol)).unwrap();
+    assert_eq!(output, expected);
+    decoder.begin(&Model::new([0; 64]), 0).unwrap();
+    decoder.push(0).unwrap();
+    let mut tail = Vec::new();
+    decoder.finish(|symbol| tail.push(symbol)).unwrap();
+    assert_eq!(tail, vec![0]);
+}
+
+#[test]
+fn owned_cancel_reset_errors_and_tail_match_borrowed_lifecycle() {
+    let model = Model::new(channel());
+    let mut owned = OwnedDecoder::new();
+    for count in [0, 1, 63, 64, 100, 459] {
+        owned.begin(&model, 7).unwrap();
+        for _ in 0..count {
+            owned.push(1234).unwrap();
+        }
+        owned.cancel();
+        assert_eq!(
+            owned.finish(|_| panic!("cancelled emitted")),
+            Err(Error::Inactive)
+        );
+        assert_eq!(owned.push(0), Err(Error::Inactive));
+        owned.reset(3).unwrap();
+        let mut reference = Decoder::new(&model, 3).unwrap();
+        for value in [0, INPUT_LIMIT, -INPUT_LIMIT, 55] {
+            assert_eq!(owned.push(value), reference.push(value));
+        }
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        assert_eq!(owned.finish(|s| a.push(s)), reference.finish(|s| b.push(s)));
+        assert_eq!(a, b);
+        assert_eq!(
+            owned.finish(|_| panic!("double finish")),
+            Err(Error::Inactive)
+        );
+    }
+    owned.reset(2).unwrap();
+    assert_eq!(owned.push(INPUT_LIMIT + 1), Err(Error::OutOfRange));
+    assert_eq!(
+        owned.finish(|_| panic!("invalid emitted")),
+        Err(Error::Inactive)
+    );
+    owned.reset(2).unwrap();
+    assert_eq!(owned.reset(16), Err(Error::InvalidState));
+    assert_eq!(owned.push(0), Err(Error::Inactive));
+    // Invalid model replacement does not replace the retained model.
+    assert_eq!(
+        owned.begin(&Model::new([0; 64]), 16),
+        Err(Error::InvalidState)
+    );
+    owned.reset(2).unwrap();
+    owned.push(1234).unwrap();
+    let mut a = Vec::new();
+    owned.finish(|s| a.push(s)).unwrap();
+    assert_eq!(a, decode(&model, 2, &[1234]));
 }
