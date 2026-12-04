@@ -1553,3 +1553,17 @@ the analogue summing point or prove that an independent receiver-audio mute
 exists. All three trials restored the original records, baud and Home state
 and closed the serial port. Live reception also still has rejected units and
 continuity gaps that the playback gain does not address.
+
+A further DN reference trial gradually lowered the analogue volume. The noise
+became quieter, but the operator still could not hear the recorded speech. This
+did not demonstrate useful separation between receiver noise and native output;
+it does not locate either branch in the analogue circuit.
+
+The private harness now waits for two stable injected-source observations
+before sending RF-triggered fixture data. This removes the pre-start RF counter
+race without extending the existing 0.5-second startup allowance or 10-second
+test lease. Twenty-eight offline harness tests pass. The volume trial and
+subsequent matched FM/DN recording trials each pass with all 290 units, the
+expected 279 decoded and 11 rejected outcomes, no discarded work or timing
+faults, and one expected empty tail underflow. Original failed assessments are
+retained. All sessions restore records and baud, return Home and close the port.
