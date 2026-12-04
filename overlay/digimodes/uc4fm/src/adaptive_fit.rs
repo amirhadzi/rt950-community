@@ -6,6 +6,9 @@ use crate::receive::SYNC;
 
 pub(crate) const DENOMINATOR: i64 = 186480;
 const LIMIT: i32 = 6245;
+const MIN_CURRENT: u32 = (16 * DENOMINATOR) as u32;
+const RECIPROCAL_SCALE: u64 = 1 << 48;
+const _: () = assert!(RECIPROCAL_SCALE / MIN_CURRENT as u64 <= u32::MAX as u64);
 static LEVELS: [i8; 4] = [1, 3, -1, -3];
 
 // Let X[i] = [SYNC[i+2], SYNC[i+1], SYNC[i], 1]. These original integer
@@ -34,8 +37,10 @@ static WEIGHTS: [[i16; 18]; 4] = [
 pub(crate) struct Fit {
     coefficient: [i32; 4],
     squared_error: u64,
+    reciprocal: u32,
     residual_errors: u8,
 }
+const _: () = assert!(core::mem::size_of::<Fit>() == 32);
 
 fn statistics(history: &[i16; 20]) -> (i64, i64) {
     let mut sum = 0i64;
@@ -62,6 +67,7 @@ impl Fit {
         Self {
             coefficient: [0; 4],
             squared_error: 0,
+            reciprocal: 0,
             residual_errors: 0,
         }
     }
@@ -91,7 +97,7 @@ impl Fit {
                 .sum();
         }
         let current = coefficient[0].unsigned_abs();
-        if current < (16 * DENOMINATOR) as u32
+        if current < MIN_CURRENT
             || current < coefficient[1].unsigned_abs()
             || current < coefficient[2].unsigned_abs()
         {
@@ -135,6 +141,9 @@ impl Fit {
         Some(Self {
             coefficient,
             squared_error,
+            // The minimum-current gate above makes this fit u32. Cache only
+            // after every channel-fit gate succeeds, never for an empty fit.
+            reciprocal: (RECIPROCAL_SCALE / u64::from(current)) as u32,
             residual_errors,
         })
     }
@@ -162,11 +171,40 @@ impl Fit {
     pub(crate) fn normalize(&self, sample: i16) -> Result<i32, Error> {
         // This numerator can exceed i32 even for a valid fitted sync. Keep it
         // wide until the original-ratio range check and nearest-even rounding.
-        quantize_ratio_wide(
+        quantize_cached(
             DENOMINATOR * i64::from(sample) - i64::from(self.coefficient[3]),
             self.coefficient[0].unsigned_abs(),
+            self.reciprocal,
         )
     }
+}
+
+/// Exact nearest-even Q12 using the validated fit's cached floor(2^48 / d).
+/// The generic quantizer and model-table quantization remain unchanged.
+fn quantize_cached(numerator: i64, denominator: u32, reciprocal: u32) -> Result<i32, Error> {
+    if denominator == 0 {
+        return Err(Error::ZeroDenominator);
+    }
+    let magnitude = numerator.unsigned_abs();
+    let divisor = u64::from(denominator);
+    if magnitude > 16 * divisor {
+        return Err(Error::OutOfRange);
+    }
+    // Let R=floor(2^48/d). The exact scaled quotient exceeds m*R/2^36
+    // by less than m/2^36 < 1, since m<=16*d and d<=u32::MAX.
+    // Thus this estimate is at most one low. The product is <=2^52;
+    // both the original scaled numerator and the correction fit u64.
+    let mut quotient = (magnitude * u64::from(reciprocal)) >> 36;
+    let mut remainder = (magnitude << 12) - quotient * divisor;
+    if remainder >= divisor {
+        quotient += 1;
+        remainder -= divisor;
+    }
+    if 2 * remainder > divisor || (2 * remainder == divisor && quotient & 1 != 0) {
+        quotient += 1;
+    }
+    let signed = quotient as i32;
+    Ok(if numerator < 0 { -signed } else { signed })
 }
 
 /// Exact positive-fraction ordering without overflowing cross-products.
@@ -261,6 +299,111 @@ mod tests {
         let fit = Fit::from_sync(&history).unwrap();
         assert!(DENOMINATOR * -6245 - i64::from(fit.coefficient[3]) < i64::from(i32::MIN));
         assert_eq!(fit.normalize(-6245), Err(Error::OutOfRange));
+    }
+
+    #[test]
+    fn cached_normalization_matches_division_for_every_input_sample() {
+        assert_eq!(Fit::empty().normalize(0), Err(Error::ZeroDenominator));
+        for (taps, dc) in [
+            ([16, 0, 0], 6197),
+            ([101, -50, -25], 37),
+            ([-200, 50, 25], -37),
+        ] {
+            let mut history = [0i16; 20];
+            for i in 2..20 {
+                history[i] = (taps[0] * i32::from(SYNC[i])
+                    + taps[1] * i32::from(SYNC[i - 1])
+                    + taps[2] * i32::from(SYNC[i - 2])
+                    + dc) as i16;
+            }
+            let fit = Fit::from_sync(&history).unwrap();
+            let divisor = fit.coefficient[0].unsigned_abs();
+            assert!(divisor >= MIN_CURRENT);
+            assert_eq!(
+                u64::from(fit.reciprocal),
+                RECIPROCAL_SCALE / u64::from(divisor)
+            );
+            for sample in i16::MIN..=i16::MAX {
+                let numerator = DENOMINATOR * i64::from(sample) - i64::from(fit.coefficient[3]);
+                assert_eq!(
+                    fit.normalize(sample),
+                    quantize_ratio_wide(numerator, divisor)
+                );
+            }
+        }
+        let low_gain = SYNC.map(|symbol| 15 * i16::from(symbol));
+        assert!(Fit::from_sync(&low_gain).is_none());
+    }
+
+    #[test]
+    fn cached_ratio_preserves_limits_signed_ties_and_single_correction() {
+        let mut corrections = 0;
+        let mut check = |numerator: i64, divisor: u32| {
+            let reciprocal = (RECIPROCAL_SCALE / u64::from(divisor)) as u32;
+            assert_eq!(
+                quantize_cached(numerator, divisor, reciprocal),
+                quantize_ratio_wide(numerator, divisor),
+                "{numerator}/{divisor}"
+            );
+            let magnitude = numerator.unsigned_abs();
+            if magnitude <= 16 * u64::from(divisor) {
+                let approximate = (u128::from(magnitude) * u128::from(reciprocal)) >> 36;
+                let exact = (u128::from(magnitude) << 12) / u128::from(divisor);
+                assert!(approximate <= exact && exact - approximate <= 1);
+                corrections += usize::from(approximate != exact);
+            }
+        };
+        for divisor in [
+            MIN_CURRENT,
+            MIN_CURRENT + 1,
+            (1 << 22) - 1,
+            1 << 22,
+            (1 << 28) - 1,
+            1 << 28,
+            (1 << 31) - 1,
+            1 << 31,
+            u32::MAX - 1,
+            u32::MAX,
+        ] {
+            for numerator in [
+                i64::MIN,
+                i64::MAX,
+                -16 * i64::from(divisor) - 1,
+                -16 * i64::from(divisor),
+                16 * i64::from(divisor),
+                16 * i64::from(divisor) + 1,
+            ] {
+                check(numerator, divisor);
+            }
+            for quotient in [0u64, 1, 2, 3, 4095, 4096, 32767, 65534, 65535, 65536] {
+                // Include exact integer and half-integer boundaries, nearby
+                // numerators, both signs, and odd/even nearest-even ties.
+                for boundary in [
+                    quotient * u64::from(divisor) / 4096,
+                    (2 * quotient + 1) * u64::from(divisor) / 8192,
+                ] {
+                    for offset in [-1, 0, 1] {
+                        let numerator = boundary as i64 + offset;
+                        check(numerator, divisor);
+                        check(-numerator, divisor);
+                    }
+                }
+            }
+        }
+        let mut seed = 0x9500_f123_9876_5432u64;
+        for _ in 0..20000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let divisor = MIN_CURRENT + (seed as u32) % (u32::MAX - MIN_CURRENT + 1);
+            let numerator = (seed % (34 * u64::from(divisor) + 1)) as i64 - 17 * i64::from(divisor);
+            check(numerator, divisor);
+        }
+        assert!(
+            corrections != 0,
+            "exercise the one-step quotient correction"
+        );
+        assert_eq!(quantize_cached(0, 0, 0), Err(Error::ZeroDenominator));
     }
 
     #[test]
