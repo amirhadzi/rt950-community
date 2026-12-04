@@ -50,6 +50,12 @@ Changes by the RT-950 community project, December 2026:
    work. The whole-unit API wraps the same stages. This preserves arithmetic,
    random-call and accumulation order while allowing a caller to budget work
    across ADC wakes. It does not relax per-call or cumulative timing limits.
+10. Separate bounded advance from PCM publication. Completed float PCM and its
+    status remain in the existing state until a playback slot is free. Reuse
+    the four progress bytes for working/ready state; no sample buffer is added.
+    Rejected units retain silence, and a busy begin cannot replace unpublished
+    work. Publication consumes the frame once. Whole-unit and combined-step
+    wrappers consume immediately. Reset clears both partial and ready frames.
 
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

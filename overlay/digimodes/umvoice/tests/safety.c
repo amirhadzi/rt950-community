@@ -44,7 +44,7 @@ static void staged_corruption(void) {
         if (fault==0) state.next_harmonic=0;
         if (fault==1) state.next_harmonic=57;
         if (fault==2) state.last_harmonic=255;
-        if (fault==3) state.pending=2;
+        if (fault==3) state.pending=3;
         for(int i=0;i<160;++i) pcm[i]=1234;
         assert(umvoice_step_pcm(&state,pcm)==4);
         for(int i=0;i<160;++i) assert(pcm[i]==0);
@@ -59,6 +59,18 @@ static void staged_corruption(void) {
     assert(status==4);
     for(int i=0;i<160;++i) assert(pcm[i]==0);
     assert(!state.pending);
+    for(int fault=0;fault<4;++fault) {
+        umvoice_init(&state,1);
+        assert(umvoice_begin(&state,bits)==0);
+        while(umvoice_advance(&state)==5) {}
+        if (fault==0) state.next_harmonic=1;
+        if (fault==1) state.last_harmonic=1;
+        if (fault==2) state.reserved=255;
+        if (fault==3) state.pcm[159]=NAN;
+        assert(umvoice_publish_pcm(&state,pcm)==4);
+        for(int i=0;i<160;++i) assert(pcm[i]==0);
+        assert(!state.pending);
+    }
 }
 
 int main(void) {

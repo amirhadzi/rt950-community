@@ -155,6 +155,8 @@ fn staged_output_is_atomic_and_matches_whole_units() {
             Err(status) => {
                 assert_eq!(status, expected_status);
                 assert_eq!(expected, [0; FRAME_SAMPLES]);
+                assert_eq!(staged.publish_pcm(&mut output), expected_status);
+                assert_eq!(output, expected);
             }
             Ok(()) => {
                 let mut completed = false;
@@ -210,22 +212,26 @@ fn reset_cancels_every_partial_stage_and_idle_steps_mute() {
 }
 
 #[test]
-fn pending_replacement_and_invalid_starts_cannot_publish_stale_pcm() {
+fn pending_replacement_preserves_work_and_invalid_starts_publish_silence() {
     let mut storage = Box::<State>::new_uninit();
     let state = State::init_in_place(&mut storage, 1);
-    for stop_after in 0..14 {
+    let mut fresh_storage = Box::<State>::new_uninit();
+    let fresh = State::init_in_place(&mut fresh_storage, 1);
+    let mut expected_pcm = [0; FRAME_SAMPLES];
+    assert_eq!(fresh.decode_pcm(&bits(119), &mut expected_pcm), DecodeStatus::Decoded);
+    for stop_after in 0..=14 {
         state.reset(1);
         assert_eq!(state.begin(&bits(119)), Ok(()));
         let mut output = [1234; FRAME_SAMPLES];
-        for _ in 0..stop_after {
-            assert_eq!(state.step_pcm(&mut output), None);
+        for step in 0..stop_after {
+            assert_eq!(state.advance(), (step == 13).then_some(DecodeStatus::Decoded));
         }
+        let retained = state_bytes(state);
         assert_eq!(state.begin(&bits(64)), Err(DecodeStatus::NumericalFault));
-        assert_eq!(
-            state.step_pcm(&mut output),
-            Some(DecodeStatus::NumericalFault)
-        );
-        assert_eq!(output, [0; FRAME_SAMPLES]);
+        assert_eq!(state_bytes(state), retained);
+        for _ in stop_after..14 { state.advance(); }
+        assert_eq!(state.publish_pcm(&mut output), DecodeStatus::Decoded);
+        assert_eq!(output, expected_pcm);
     }
     for (input, expected) in [
         ([255; 49], DecodeStatus::InvalidBits),
@@ -236,7 +242,7 @@ fn pending_replacement_and_invalid_starts_cannot_publish_stale_pcm() {
         let mut output = [1234; FRAME_SAMPLES];
         assert_eq!(
             state.step_pcm(&mut output),
-            Some(DecodeStatus::NumericalFault)
+            Some(expected)
         );
         assert_eq!(output, [0; FRAME_SAMPLES]);
     }
@@ -250,5 +256,77 @@ fn pending_replacement_and_invalid_starts_cannot_publish_stale_pcm() {
         state.step_pcm(&mut output),
         Some(DecodeStatus::NumericalFault)
     );
+    assert_eq!(output, [0; FRAME_SAMPLES]);
+}
+
+fn state_bytes(state: &State) -> Vec<u8> {
+    // SAFETY: init_in_place initializes every byte, including progress/padding.
+    unsafe { std::slice::from_raw_parts((state as *const State).cast(), size_of::<State>()) }.to_vec()
+}
+
+#[test]
+fn lookahead_retains_ready_output_and_status_without_mutating_playback_slots() {
+    let mut a = Box::<State>::new_uninit();
+    let mut b = Box::<State>::new_uninit();
+    let whole = State::init_in_place(&mut a, 17);
+    let ahead = State::init_in_place(&mut b, 17);
+    for input in [bits(119), bits(64), [255; 49], bits(120), bits(126), bits(0)] {
+        let mut expected = [0; FRAME_SAMPLES];
+        let expected_status = whole.decode_pcm(&input, &mut expected);
+        let begun = ahead.begin(&input);
+        if begun.is_ok() {
+            let retained = state_bytes(ahead);
+            let mut premature = [1234; FRAME_SAMPLES];
+            assert_eq!(ahead.publish_pcm(&mut premature), DecodeStatus::NumericalFault);
+            assert_eq!(premature, [0; FRAME_SAMPLES]);
+            assert_eq!(state_bytes(ahead), retained, "premature publication preserves work");
+            let mut ready = false;
+            for _ in 0..14 {
+                if let Some(status) = ahead.advance() {
+                    assert_eq!(status, expected_status);
+                    ready = true;
+                    break;
+                }
+            }
+            assert!(ready);
+        } else {
+            assert_eq!(begun, Err(expected_status));
+        }
+        let retained = state_bytes(ahead);
+        for _ in 0..20 {
+            assert_eq!(ahead.advance(), Some(expected_status));
+            assert_eq!(ahead.begin(&bits(64)), Err(DecodeStatus::NumericalFault));
+            assert_eq!(state_bytes(ahead), retained, "backpressure changes no samples, history or RNG");
+        }
+        let mut output = [1234; FRAME_SAMPLES];
+        assert_eq!(ahead.publish_pcm(&mut output), expected_status);
+        assert_eq!(output, expected);
+        assert_eq!(state_bytes(ahead), state_bytes(whole), "publication restores wrapper-equivalent state");
+        let idle = state_bytes(ahead);
+        assert_eq!(ahead.publish_pcm(&mut output), DecodeStatus::NumericalFault);
+        assert_eq!(output, [0; FRAME_SAMPLES]);
+        assert_eq!(state_bytes(ahead), idle, "duplicate publication does not erase history");
+    }
+}
+
+#[test]
+fn reset_cancels_work_ready_speech_and_ready_silence() {
+    for stop_after in 0..=14 {
+        let mut storage = Box::<State>::new_uninit();
+        let state = State::init_in_place(&mut storage, 1);
+        state.begin(&bits(119)).unwrap();
+        for _ in 0..stop_after { state.advance(); }
+        state.reset(1);
+        let mut output = [1234; FRAME_SAMPLES];
+        assert_eq!(state.publish_pcm(&mut output), DecodeStatus::NumericalFault);
+        assert_eq!(output, [0; FRAME_SAMPLES]);
+    }
+    let mut storage = Box::<State>::new_uninit();
+    let state = State::init_in_place(&mut storage, 1);
+    assert_eq!(state.begin(&[255; 49]), Err(DecodeStatus::InvalidBits));
+    state.reset(1);
+    assert_eq!(state.advance(), Some(DecodeStatus::NumericalFault));
+    let mut output = [1234; FRAME_SAMPLES];
+    assert_eq!(state.publish_pcm(&mut output), DecodeStatus::NumericalFault);
     assert_eq!(output, [0; FRAME_SAMPLES]);
 }

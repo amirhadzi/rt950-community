@@ -34,9 +34,12 @@ int umvoice_mbe_synthesis_begin(float *, umvoice_parms *, umvoice_parms *, uint3
 void umvoice_mbe_synthesis_range(float *, umvoice_parms *, umvoice_parms *, uint32_t *, int, int);
 
 void umvoice_init(umvoice_state *, uint32_t);
-/* Begin returns 0 when prepared; step returns 5 while pending, 0 on completion.
- * Other values match decode statuses. Pending steps leave output untouched. */
+/* Begin prepares parameters. Advance returns 5 while working, otherwise retains
+ * complete PCM/status until publish consumes it. Rejected units retain silence.
+ * Busy begin and premature publish reject without replacing the pending frame. */
 int umvoice_begin(umvoice_state *, const uint8_t[49]);
+int umvoice_advance(umvoice_state *);
+int umvoice_publish_pcm(umvoice_state *, int16_t[160]);
 int umvoice_step_pcm(umvoice_state *, int16_t[160]);
 int umvoice_decode_float(umvoice_state *, const uint8_t[49], float[160]);
 int umvoice_decode_pcm(umvoice_state *, const uint8_t[49], int16_t[160]);

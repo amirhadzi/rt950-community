@@ -17,6 +17,20 @@ void umvoice_init(umvoice_state *s, uint32_t seed) {
     s->rng = seed ? seed : UINT32_C(0x6d2b79f5);
 }
 
+/* pending: 0 idle, 1 harmonic work, 2 complete PCM awaiting publication.
+ * The retained status uses the fourth progress byte, without another buffer. */
+static int ready(umvoice_state *s, int status) {
+    s->next_harmonic=s->last_harmonic=0;
+    s->pending=2;
+    s->reserved=(uint8_t)status;
+    return status;
+}
+
+static int failed(umvoice_state *s, int status) {
+    clear_history(s);
+    return ready(s,status);
+}
+
 /* Reject invalid numeric state before spectral math or float-to-int casts.
  * Limits exceed the ordinary codec range while keeping squared energy finite. */
 static int valid(const umvoice_parms *p) {
@@ -31,20 +45,20 @@ static int valid(const umvoice_parms *p) {
 }
 
 int umvoice_begin(umvoice_state *s, const uint8_t bits[49]) {
-    /* A new unit cannot silently replace partially committed history. */
-    if (s->pending) { clear_history(s); return 4; }
+    /* Backpressure must not replace work or an unpublished complete frame. */
+    if (s->pending) return 4;
     char input[49];
     for (int i=0; i<49; ++i) {
-        if (bits[i] > 1) { clear_history(s); return 3; }
+        if (bits[i] > 1) return failed(s,3);
         input[i] = (char)bits[i];
     }
-    if (!valid(&s->previous) || !valid(&s->enhanced)) { clear_history(s); return 4; }
+    if (!valid(&s->previous) || !valid(&s->enhanced)) return failed(s,4);
     int result=umvoice_mbe_decodeAmbe2450Parms(input, &s->current, &s->previous);
-    if (result) { clear_history(s); return result==2 ? 1 : 2; }
-    if (!valid(&s->current)) { clear_history(s); return 4; }
+    if (result) return failed(s,result==2 ? 1 : 2);
+    if (!valid(&s->current)) return failed(s,4);
     umvoice_mbe_moveMbeParms(&s->current, &s->previous);
     umvoice_mbe_spectralAmpEnhance(&s->current);
-    if (!valid(&s->current)) { clear_history(s); return 4; }
+    if (!valid(&s->current)) return failed(s,4);
     int last=umvoice_mbe_synthesis_begin(s->pcm, &s->current, &s->enhanced, &s->rng);
     s->next_harmonic=1;
     s->last_harmonic=(uint8_t)last;
@@ -52,10 +66,12 @@ int umvoice_begin(umvoice_state *s, const uint8_t bits[49]) {
     return 0;
 }
 
-static int advance(umvoice_state *s) {
+int umvoice_advance(umvoice_state *s) {
+    if (s->pending==2 && s->next_harmonic==0 && s->last_harmonic==0 && s->reserved<=4)
+        return s->reserved;
     if (s->pending!=1 || s->next_harmonic<1 || s->last_harmonic>56
         || s->next_harmonic>s->last_harmonic) {
-        clear_history(s); return 4;
+        return failed(s,4);
     }
     int last=s->next_harmonic+3;
     if (last>s->last_harmonic) last=s->last_harmonic;
@@ -63,19 +79,20 @@ static int advance(umvoice_state *s) {
                                s->next_harmonic, last);
     s->next_harmonic=(uint8_t)(last+1);
     if (last<s->last_harmonic) return 5;
-    if (!valid(&s->current)) { clear_history(s); return 4; }
+    if (!valid(&s->current)) return failed(s,4);
     for (int i=0; i<160; ++i) {
-        if (!isfinite(s->pcm[i])) { clear_history(s); return 4; }
+        if (!isfinite(s->pcm[i])) return failed(s,4);
     }
     umvoice_mbe_moveMbeParms(&s->current, &s->enhanced);
-    s->next_harmonic=s->last_harmonic=s->pending=s->reserved=0;
-    return 0;
+    return ready(s,0);
 }
 
 static int prepare(umvoice_state *s, const uint8_t bits[49]) {
+    /* The whole-unit wrappers cannot consume a prior unpublished frame. */
+    if (s->pending) return failed(s,4);
     int result=umvoice_begin(s,bits);
     if (result) return result;
-    do { result=advance(s); } while (result==5);
+    do { result=umvoice_advance(s); } while (result==5);
     return result;
 }
 
@@ -86,21 +103,33 @@ static float scaled(float sample) {
     return sample;
 }
 
-int umvoice_step_pcm(umvoice_state *s, int16_t out[160]) {
-    int status=advance(s);
-    if (status==5) return status;
+int umvoice_publish_pcm(umvoice_state *s, int16_t out[160]) {
+    if (s->pending!=2) {
+        memset(out,0,160*sizeof(*out));
+        return 4;
+    }
+    int status=umvoice_advance(s); /* validates the retained Ready marker */
+    for (int i=0; i<160; ++i) {
+        if (!isfinite(s->pcm[i])) { status=failed(s,4); break; }
+    }
     for (int i=0; i<160; ++i) out[i]=(int16_t)scaled(s->pcm[i]);
+    s->next_harmonic=s->last_harmonic=s->pending=s->reserved=0;
     return status;
+}
+
+int umvoice_step_pcm(umvoice_state *s, int16_t out[160]) {
+    int status=umvoice_advance(s);
+    return status==5 ? status : umvoice_publish_pcm(s,out);
 }
 
 int umvoice_decode_float(umvoice_state *s, const uint8_t bits[49], float out[160]) {
     int status=prepare(s,bits);
     for (int i=0; i<160; ++i) out[i]=scaled(s->pcm[i]) * (1.0f/32768.0f);
+    s->next_harmonic=s->last_harmonic=s->pending=s->reserved=0;
     return status;
 }
 
 int umvoice_decode_pcm(umvoice_state *s, const uint8_t bits[49], int16_t out[160]) {
-    int status=prepare(s,bits);
-    for (int i=0; i<160; ++i) out[i]=(int16_t)scaled(s->pcm[i]);
-    return status;
+    (void)prepare(s,bits);
+    return umvoice_publish_pcm(s,out);
 }

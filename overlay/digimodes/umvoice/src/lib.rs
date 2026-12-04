@@ -30,6 +30,8 @@ mod codec {
     unsafe extern "C" {
         fn umvoice_init(state: *mut State, seed: u32);
         fn umvoice_begin(state: *mut State, bits: *const u8) -> i32;
+        fn umvoice_advance(state: *mut State) -> i32;
+        fn umvoice_publish_pcm(state: *mut State, out: *mut i16) -> i32;
         fn umvoice_step_pcm(state: *mut State, out: *mut i16) -> i32;
         fn umvoice_decode_float(state: *mut State, bits: *const u8, out: *mut f32) -> i32;
         fn umvoice_decode_pcm(state: *mut State, bits: *const u8, out: *mut i16) -> i32;
@@ -65,8 +67,8 @@ mod codec {
 
         /// Prepare one unit without publishing PCM. Includes parameter decoding,
         /// enhancement and global phase initialization, but no harmonic samples.
-        /// An error clears history; the caller must publish silence if needed.
-        /// Beginning while another unit is pending fails and cancels that unit.
+        /// Rejected input clears history and retains a silent frame for publication.
+        /// Beginning while work or output is pending fails without replacing it.
         pub fn begin(&mut self, bits: &[u8; FRAME_BITS]) -> Result<(), DecodeStatus> {
             // SAFETY: exclusive initialized state and a fixed-size input. C
             // validates bits and rejects replacement of pending synthesis.
@@ -76,10 +78,33 @@ mod codec {
             }
         }
 
+        /// Process at most four complete harmonics without borrowing an output
+        /// slot. `None` means working; `Some(status)` retains complete float PCM
+        /// until publication. Repeated calls while ready return the same status.
+        /// Final validation/history commit counts in this call's timing budget.
+        /// An idle call retains a silent NumericalFault frame.
+        pub fn advance(&mut self) -> Option<DecodeStatus> {
+            // SAFETY: exclusive initialized state; all work stays in its buffer.
+            match unsafe { umvoice_advance(self) } {
+                5 => None,
+                value => Some(status(value)),
+            }
+        }
+
+        /// Scale and publish a ready frame exactly once, then return to idle.
+        /// Premature/duplicate calls write silence and return NumericalFault;
+        /// a premature call leaves the in-flight work intact. Reset cancels both
+        /// partial work and a completed unpublished frame.
+        pub fn publish_pcm(&mut self, out: &mut [i16; FRAME_SAMPLES]) -> DecodeStatus {
+            // SAFETY: fixed distinct output and exclusive verified state layout.
+            status(unsafe { umvoice_publish_pcm(self, out.as_mut_ptr()) })
+        }
+
         /// Process at most four complete harmonics. `None` leaves `out` untouched.
         /// Completion validates, scales and writes all samples, commits history,
         /// then returns `Some(Decoded)`. Errors write silence and clear history.
-        /// Stepping an idle/completed/reset instance returns `NumericalFault`.
+        /// Also publishes a rejected begin's retained silence/status. Stepping
+        /// an idle/completed/reset instance returns `NumericalFault`.
         /// The final validation/commit belongs to this call's timing budget.
         pub fn step_pcm(&mut self, out: &mut [i16; FRAME_SAMPLES]) -> Option<DecodeStatus> {
             // SAFETY: exclusive state/output with fixed lengths. Pending calls
