@@ -15,6 +15,10 @@ const _: () = assert!(!core::mem::needs_drop::<Receiver>());
 #[path = "c4voice/probe.rs"]
 pub mod probe;
 
+#[cfg(all(test, feature = "rx-audio-probe"))]
+#[path = "../../../digimodes/uc4fm/tests/common/mod.rs"]
+mod receive_fixtures;
+
 const UNITS: usize = 12; // two bursts plus phase margin, stored as seven-byte units
 const SAMPLES: usize = 160;
 const START_RESERVE: u8 = 7; // three decoded plus seven encoded units: two full bursts
@@ -204,12 +208,16 @@ impl Voice {
         self.quiet_samples = self.quiet_samples.saturating_add(samples.len() as u32);
         if self.test {
             self.test_left = self.test_left.saturating_sub(samples.len() as u32);
-            if self.test_left == 0 { self.reset(); }
-            return;
+            if self.test_left == 0 { self.reset(); return; }
         }
+        // Keep receive processing active during injected playback so its work
+        // shares the ADC wake's time budget with synthesis. Test audio remains
+        // the sole output source: discard RF headers and payloads below.
+        let testing = self.test;
         let (buffers, stats, quiet, codec, discontinuity, ended, pending, held) = (&mut self.buffers, &mut self.stats,
             &mut self.quiet_samples, &mut self.codec, &mut self.discontinuity, &mut self.ended, &mut self.pending, &mut self.held);
         self.receiver.push_frames(samples, |frame| {
+            if testing { return; }
             header(frame.header);
             // The terminator follows the last complete payload on air, but the
             // speaker has a prefill delay. Let that payload and both DMA halves drain.
@@ -659,6 +667,70 @@ mod tests {
         for _ in 0..19 { v.push(&[0; 192], |_| {}); }
         assert!(!v.prefilled()); v.push(&[0; 192], |_| {}); assert!(v.prefilled());
         v.reset(); assert_eq!(v.quiet_samples, 0); assert!(!v.prefilled());
+    }
+
+    #[cfg(feature = "rx-audio-probe")]
+    #[test]
+    fn test_playback_runs_receiver_without_accepting_rf_output() {
+        use receive_fixtures::{frame, shaped};
+        let pairs: std::vec::Vec<_> = [[0x60, 0, 2, 0], [0x60, 0, 1, 0], [0xa0, 0, 2, 0]]
+            .into_iter().flat_map(|raw| frame(raw, false)).collect();
+        let mut pcm = shaped(&pairs, 3500., 1200., false, 0.2, 0., 0.);
+        pcm.extend([1200; 160]);
+        let mut actual = voice(); let mut control = voice();
+        for v in [&mut actual, &mut control] {
+            v.test_start();
+            for _ in 0..5 { assert!(v.test_unit(speech_unit())); }
+        }
+        let mut played = [std::vec::Vec::new(), std::vec::Vec::new()];
+        for samples in pcm.chunks(192) {
+            actual.push(samples, |_| panic!("test source emitted RF header"));
+            control.push(&[0; 192][..samples.len()], |_| panic!("zero control emitted header"));
+            for (index, v) in [&mut actual, &mut control].into_iter().enumerate() {
+                if v.ready() { finish_unit(v); }
+                v.publish();
+                for _ in 0..64 { if let Some(s) = v.sample() { played[index].push(s); } }
+                v.publish();
+            }
+        }
+        assert_eq!(actual.receiver.stats().samples, pcm.len() as u32);
+        assert_eq!(actual.receiver.stats().fich_valid, 3);
+        assert_eq!(control.receiver.stats().fich_valid, 0);
+        assert_eq!(actual.stats(), control.stats());
+        assert_eq!((actual.stats.rf_units, actual.stats.test_units, actual.stats.decoded), (0, 5, 5));
+        assert_eq!(played[0], played[1]);
+        assert_eq!(played[0].len(), 5 * SAMPLES);
+        assert!(played[0].iter().any(|&sample| sample != 0));
+        assert_eq!(actual.test_left, 240_000 - pcm.len() as u32);
+        assert_eq!(actual.quiet_samples, pcm.len() as u32);
+        assert!(!actual.ended && actual.test_source());
+    }
+
+    #[cfg(feature = "rx-audio-probe")]
+    #[test]
+    fn test_stop_and_expiry_reset_partial_receive_state() {
+        use receive_fixtures::{frame, shaped};
+        let mut pcm = shaped(&frame([0x60, 0, 2, 0], false), 3500., 0., false, 0.2, 0., 0.);
+        pcm.extend([0; 160]);
+        for expire in [false, true] {
+            let mut v = voice(); v.test_start();
+            v.push(&pcm[..300], |_| panic!("partial test source emitted header"));
+            assert_eq!(v.receiver.stats().samples, 300);
+            assert!(v.receiver.stats().sync_candidates > 0);
+            if expire {
+                v.test_left = 49;
+                v.push(&pcm[300..348], |_| panic!("test source emitted header"));
+                assert_eq!(v.test_left, 1);
+                v.push(&pcm[348..349], |_| panic!("expired source emitted header"));
+            } else { v.reset(); }
+            assert!(!v.test_source());
+            assert_eq!(v.receiver.stats().samples, 0);
+            assert_eq!(v.receiver.stats().sync_candidates, 0);
+            v.push(&pcm[349..], |_| panic!("partial pre-reset frame survived"));
+            assert_eq!(v.receiver.stats().fich_valid, 0);
+            assert_eq!(v.stats.rf_units, 0);
+            assert!(!v.ready());
+        }
     }
 
     #[cfg(feature = "rx-audio-probe")]
