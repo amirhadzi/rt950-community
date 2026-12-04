@@ -173,6 +173,8 @@ impl Voice {
     pub fn test_source(&self) -> bool { self.test }
     pub fn prefilled(&self) -> bool { self.buffers.pcm_len == 2 && self.buffers.pcm_at == 0 }
     pub fn ready(&self) -> bool { self.initialized && (self.pending || self.buffers.ready()) }
+    /// Parameter preparation has completed; the next stage is harmonic work.
+    pub fn in_progress(&self) -> bool { self.pending }
     pub fn take_discontinuity(&mut self) -> bool { core::mem::take(&mut self.discontinuity) }
 
     pub fn push(&mut self, samples: &[i16], mut header: impl FnMut(uc4fm::Header)) {

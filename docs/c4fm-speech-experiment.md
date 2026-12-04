@@ -24,8 +24,10 @@ Retuning, a changed source, PTT, muting and a DAC takeover revoke playback.
 An interrupted payload or queue shortage clears interpolation history without
 resetting the modem's in-progress acquisition. The final partial DAC half is
 padded with silence and drained. A terminator lets the buffered voice finish.
-Each ADC wake admits synthesis stages while their cumulative work is below
-3 ms and elapsed ADC work is below 5.5 ms, reserving 1 ms for the next stage.
+Parameter preparation starts only when preceding ADC work has used at most
+2.5 ms, reserving the full 4 ms synthesis allowance. Once preparation is done,
+harmonic stages are admitted while cumulative synthesis work is below 3 ms and
+elapsed ADC work is below 5.5 ms, reserving 1 ms for the next stage.
 The timing cutoff stops speech if the cumulative synthesis slice exceeds 4 ms
 or work including ADC wake latency exceeds 6.5 ms. The stage reserve still
 requires target measurement. ADC and DAC late counters also revoke playback.

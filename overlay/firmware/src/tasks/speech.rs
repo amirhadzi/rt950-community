@@ -154,14 +154,16 @@ pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32) {
         let mut over_budget = mhz < 120;
         if !over_budget {
             let begin = time::cycles();
-            // Begin plus at most fourteen four-harmonic steps. Reserve 1 ms
-            // before each indivisible stage; actual stage time still has the
-            // hard slice/ADC guards below and needs target timing validation.
+            // Begin plus at most fourteen four-harmonic steps. Preparation
+            // gets the full 4 ms allowance; each following step reserves 1 ms.
+            // Both still have hard guards and need target timing validation.
             for _ in 0..15 {
                 let now = time::cycles();
                 let total = now.wrapping_sub(half_started) / mhz;
                 if total > 6_500 { over_budget = true; break; }
-                if now.wrapping_sub(begin) / mhz >= 3_000 || total >= 5_500 { break; }
+                if voice.in_progress() {
+                    if now.wrapping_sub(begin) / mhz >= 3_000 || total >= 5_500 { break; }
+                } else if total > 2_500 { break; }
                 if !valid(source) { revoke(); voice.reset(); break; }
                 let complete = voice.synthesize_step();
                 let took = time::cycles().wrapping_sub(begin) / mhz;
