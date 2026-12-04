@@ -107,14 +107,16 @@ wakes. It does not count C function calls. Aborted working units are recorded
 separately, so they cannot disappear into a success-only timing distribution.
 
 Arrival timing uses the existing TMR3 time driver, which continues while the
-CPU sleeps. One tick is 0.5 ms. DWT cycle differences are used only around an
-individual synchronous codec call. Five-unit arrival-group interpretation is
+CPU sleeps. One tick is 0.5 ms. DWT cycle differences measure synchronous codec
+and receive work, including the delay from the ADC event. They do not measure
+arrival intervals across sleeping periods. Five-unit arrival-group interpretation is
 valid only when all expected fixture units were accepted without overflow or
 loss; one missing unit shifts the subsequent modulo-five grouping. Host send
 and ACK timestamps do not establish these DSP arrival times.
 
-The header is present at boot with zero measurements. An accepted test start
-clears words 3 through 27 and sets active. Underflow captures losses and keeps
+The header is present at boot with zero measurements, except for the version 3
+minimum-time sentinel. An accepted test start clears the measurement fields,
+restores that sentinel and sets active. Underflow captures losses and keeps
 the session active. Reset, lease expiry, cancellation and replacement of the
 voice decoder capture losses first and freeze the block. Another start clears
 it again. A frozen block is read-only until that next start. Counter increments

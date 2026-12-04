@@ -1085,3 +1085,113 @@ they do not measure clipping or bit errors on a known wanted signal. The short
 checks and injected playback tests do not establish sufficient processing
 headroom for simultaneous live demodulation and speech synthesis. Controlled RF
 and speaker listening remain required when the operator is available.
+
+### Receive CPU optimization
+
+The optional adaptive receiver now avoids a software 64-bit division in its
+per-sample scalar sync gate. The replacement inequality preserves the original
+integer-floor boundary. Circular-history copying uses explicit wrap handling,
+and the symmetric receive filter uses 16 widened products in place of 31.
+Its coefficients, rounding, output and storage are unchanged. Search work is
+also skipped while the existing holdoff rules prevent either path from using
+it. The metadata-only receiver is unchanged.
+
+Boundary and full-range checks covered the scalar threshold and filter
+regrouping. Independent isolated ARM inspection confirmed removal of the
+software division, 20 history-index divisions and filter-index divisions.
+Receiver storage remains 1,992 bytes. These object measurements do not replace
+the final firmware resource checks.
+
+An independent benchmark compared the exact committed receiver against its
+predecessor on 15 inputs. All complete frames, header fields, sample timestamps,
+callback block boundaries, extracted voice bits and counters matched exactly.
+The inputs included the nine retained audio inputs and six generated cases,
+with continuous clean and distorted frames, bad CRCs, interrupted acquisitions
+and noise. The generated cases exercised 300 clean frames, 300 adaptive frames,
+300 CRC rejections and 6,000 interrupted adaptive admissions.
+
+Six measured runs per implementation and input used both baseline-first and
+candidate-first ordering after warmup. Host median processing times fell by
+54.2-69.9%; the three retained DN inputs improved by 55.7%, 58.2% and 57.8%.
+These are host measurements, not Cortex-M4 utilization or a real-time guarantee.
+
+Injected speech tests now keep the normal receiver processing live ADC samples
+while discarding its output before any header, voice queue, terminator or RF
+counter side effect. The test source, ten-second lease, cancellation rules and
+timing guards are retained. The shared callback avoids a second modem
+instantiation. This allows concurrent receive-search and injected-codec checks;
+it does not supply a known RF signal or exercise RF payload delivery into the
+speech queue. Host isolation checks compare exact injected PCM in the presence
+of synthetic valid voice, nonvoice and terminator frames, and check partial
+receiver cancellation at explicit stop and lease expiry.
+
+Build `a5cbe3065a51962e` passed the full 50-suite Rust pipeline with 1,735 test
+executions and five Python suites with 60 tests. All original boot-picture
+bytes and repeater records passed their profile checks. The raw application is
+1,032,860 bytes, 64 bytes larger than its predecessor; packaging still leaves
+3,072 free bytes, plus 356 padding bytes. Static RAM remains 72,540 bytes.
+The nested stack bound is 24,600 bytes, retaining the full 1,088-byte reserve
+and 76 additional bytes. The eight-byte increase comes from the common DSP
+feed frame. The strict protected-refill comparison passed with the same
+184-byte stack chain and normalized instructions.
+
+The image was installed successfully with exact settings, channel and APRS
+readback, Hacker theme, valid calibration and Home state. A one-minute check
+on the same frequency with the indoor whip and USB audio off showed steady
+76% awake-time load at 144 MHz, compared with 85% previously. No work-budget,
+ADC/DAC-late or overflow event was reported during that receive-only interval.
+
+The subsequent concurrent test failed. Of 420 submitted speech units, only 12
+entered the queue and 408 overflowed; none decoded. Frozen telemetry recorded
+1,115 begin deferrals over 1,118 DSP wakes, with no codec begin or advance call,
+PCM output or DAC start. Receive work consistently missed the existing 2.5 ms
+begin-admission window. Zero hard-budget faults in this test therefore do not
+establish adequate headroom. Cleanup restored all records and baud, returned
+Home and closed the port. This failure is retained separately from the earlier
+successful codec tests that bypassed receive processing.
+
+The next build, `53d645c9fa82602c`, shares the scalar and coarse sync window
+statistics instead of calculating both separately. Its exact output matched
+the preceding receiver on all 15 retained and generated inputs, including
+headers, timestamps, callback boundaries, voice fields and counters. This was
+an equivalence run, not a repeated performance benchmark.
+
+Version 3 of the private timing probe measures DSP wake delay, work before the
+modem, modem feed time and elapsed time before synthesis. It retains the
+existing admission and hard-budget limits. Component maxima are independent
+and must not be added as if they came from the same wake.
+
+The full build passed 50 Rust suites with 1,738 test executions and five Python
+suites with 60 tests. Its raw application is 1,033,020 bytes; packaging leaves
+3,072 free bytes and 196 padding bytes. Static RAM is 72,564 bytes. The nested
+stack bound remains 24,600 bytes, retaining the full 1,088-byte reserve and
+52 additional bytes. The timing probe accounts for the 24-byte RAM increase.
+All boot-picture bytes and repeater records passed their profile checks.
+
+The build was installed with unchanged settings, channel and APRS records,
+Hacker theme and calibration. Its concurrent test again accepted only 12 of
+420 units, with 408 overflows and no synthesis or DAC start. Version 3 recorded
+1,118 pre-synthesis observations ranging from 2,659 to 3,454 us, all past the
+2,500 us begin window. The independent maxima were 5 us of wake delay,
+1,149 us before modem feed and 2,367 us in modem feed. These maxima can belong
+to different wakes. No hard-budget or late ADC/DAC event occurred; that does
+not make the unsuccessful speech test a pass. Cleanup verified all records,
+baud and Home state and closed the port.
+
+The next candidate targets both measured receive costs. Selected adaptive
+receiver helpers use the pinned compiler's speed optimization. Idle FEC work
+returns early only when no candidate is ready and no phase wait is pending.
+Sync correlation reads the ring directly and copies the complete history only
+when a scalar candidate needs residual checks. Scalar residual failures still
+fall through to the original coarse fit gate. All 15 retained and generated
+inputs produced identical frames, headers, timestamps, callback boundaries,
+voice fields and counters. The isolated ARM main receive frame fell by eight
+bytes, with unchanged 1,992-byte receiver storage.
+
+The shared ADC decimator also pairs symmetric taps, using 16 widened products
+instead of 31. Normal and wide filter coefficients, DC tracking, priming,
+output phase, rounding and clamping are unchanged. Independent reference
+checks covered 790,408 ADC updates, including full-range history values,
+both filters and all ring positions. These changes require final-image
+resource checks and handset timing; isolated object results are not a claim
+of sufficient runtime headroom.

@@ -173,7 +173,7 @@ def verify_build(args):
             run(sys.executable, "tools/test_stackcheck.py")
             if args.game:
                 run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "tools"), "-p", "test_import_doom.py")
-            for selector in ("pagerrx::", "decoders::tests::", "morse::", "psk31::", "rtty::", "survey::", "msg::tests::", "rxaudio", "rawaudio", "rxlevel", "adcquality::"):
+            for selector in ("pagerrx::", "decoders::tests::", "morse::", "psk31::", "rtty::", "survey::", "msg::tests::", "rxaudio", "rawaudio", "rxlevel", "adcquality::", "audio::"):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "hf-digital,bench", "--lib", selector)
             run("cargo", "test", "--locked", "-p", "ferrite-app", "--features", app_features, "--lib")
             if args.kind == "tx-bench":
