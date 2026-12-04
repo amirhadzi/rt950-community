@@ -818,3 +818,34 @@ without new fitting, recovered 102 CRC-valid headers and 470 voice units from
 the fresh capture, with 20 padding failures. The capture and both injected
 trials restored their records and cable baud, returned Home and closed COM.
 No RF transmission was made by the RT-950.
+
+### Remote work while the operator is away
+
+Three bounded receive-tone probes completed without USB sequence loss and
+restored the channel, settings and cable baud. Comparing the received 1 kHz
+component before and during DAC and amplifier operation gave inconsistent
+results against a much larger noise background. These recordings do not prove
+speaker output or adequate isolation. The operator missed the listening check;
+further listening and controlled transmissions are deferred until their return.
+
+A separate optional integer sequence-detector component reproduces all 404
+retained host sequences exactly, including 367 RF candidates and 37 synthetic
+cases. Nine public synthetic tests cover arithmetic limits, reset, invalid
+input, incremental output and tails. The component retains a 64-symbol history
+and accepts a generic immutable prediction model. Its source and private
+cross-language evidence passed independent review. It is not yet connected to
+the native receiver, and this parity result does not establish acquisition,
+real-time performance or speech from the handset.
+
+Build `8bfbc43b95055d16` enables the DAC output buffer for receive speech while
+retaining the existing unbuffered transmit setting. It also replaces a large
+AFSK decoder initializer with a typed initializer. The exact prepared HAL passes
+register-model checks for receive and transmit ownership, ADC preservation and
+DAC2 preservation. These are software checks, not analogue measurements.
+
+The build passed 41 Rust suites with 1,660 test executions and five Python suites
+with 60 tests. Raw application size is 1,031,208 bytes, 5,024 fewer than the gain
+trial. The packaged application leaves 4,096 bytes plus 984 padding bytes.
+Fast flash uses 238,612 bytes. Static RAM remains 72,516 bytes, with the same
+24,512-byte nested stack bound, 1,088-byte reserve and 188 additional bytes.
+Installation and listening results are recorded separately below when completed.
