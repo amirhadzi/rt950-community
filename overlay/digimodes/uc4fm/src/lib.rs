@@ -5,6 +5,7 @@
 //! See the crate README for the specification, acquisition limits and tests.
 
 #![no_std]
+#![cfg_attr(feature = "adaptive", feature(optimize_attribute))]
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "adaptive")]

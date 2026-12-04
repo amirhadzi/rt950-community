@@ -98,6 +98,7 @@ impl Search {
         self.next = 0;
         self.time = 0;
     }
+    #[optimize(speed)]
     fn push(&mut self, sample: i16) -> usize {
         let at = usize::from(self.next);
         // Phase belongs to the ring, not time % 5: u32 wrap is not a multiple
@@ -114,6 +115,7 @@ impl Search {
         self.time = self.time.wrapping_add(1);
         phase
     }
+    #[optimize(speed)]
     fn history(&self, phase: usize) -> [i16; 20] {
         let at = usize::from(self.next);
         let first = (at + (phase + 5 - at % 5) % 5) % 100;
@@ -134,6 +136,7 @@ impl Search {
     fn scalar(&self, phase: usize, history: &[i16; 20]) -> Option<Scalar> {
         self.scalar_with_dot(phase, history, Self::dot(history))
     }
+    #[optimize(speed)]
     fn dot(history: &[i16; 20]) -> i32 {
         SYNC.iter()
             .zip(history)
@@ -529,6 +532,7 @@ impl AdaptiveReceiver {
         self.push_inner(pcm, |_| {}, emit);
     }
 
+    #[optimize(speed)]
     fn filter_sample(&mut self, sample: i16) -> i16 {
         let at = usize::from(self.filter_at);
         self.filter[at] = sample;

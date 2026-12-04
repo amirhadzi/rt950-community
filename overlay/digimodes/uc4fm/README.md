@@ -122,6 +122,11 @@ fits and build a 64-entry model, so whole-receiver target stack, placement and
 cycle measurements are required before firmware selection. Host replay of USB
 audio cannot establish native ADC performance or handset speech.
 
+The adaptive feature requires the project's pinned nightly compiler. A few
+sample-processing helpers use `#[optimize(speed)]` to remove measured ARM loop
+and iterator overhead while the rest of the crate keeps the firmware's size
+optimization. Final linked stack, flash and cycle checks still apply.
+
 Run the synthetic receiver tests with `cargo test --features adaptive` in the
 standalone crate copy. They include clean scalar differential checks, shortened
 frames and cross-path successors, the earliest exact overlapping sync, CRC and
