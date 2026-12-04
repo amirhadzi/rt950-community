@@ -1628,4 +1628,44 @@ timing faults were recorded. All three checks restored records and baud,
 returned Home and closed the port. Initial ADC windows may span a gain change
 and are excluded from the level comparison. This establishes a working level
 control on the receive path, not successful live speech or a calibrated
-attenuation measurement. A coordinated DN transmission is the next check.
+attenuation measurement.
+
+A coordinated live DN session at level 6 then produced some recognisable words,
+with noise and breaks reported by the operator. No reference audio was injected.
+The session admitted 2,245 RF speech units, decoded 2,126 and rejected 110; nine
+units remain unassigned by the aggregate counters. There were 93 playback
+underflows, no overflow, no timing-budget faults and no late ADC/DAC events.
+The observed signal windows had far fewer low-rail samples than the earlier
+full-level trial. This is partial live intelligibility, not continuous usable
+speech or proof of an independently muted analogue receiver path. Records,
+baud and Home state were restored and the port closed.
+
+The following level comparison kept the speaker volume unchanged. At level 9,
+the operator reported similar clarity. The final counters, including work
+completed during cleanup, were 745 admitted, 702 decoded and 39 rejected,
+with 27 underflows and four unassigned units. Level 3 sounded clearer and less
+noisy: 575 admitted, 549 decoded and 22 rejected, with 21 underflows and four
+unassigned units. All 19 conservatively settled lightweight ADC windows at
+level 3 had zero low- or high-rail samples. Neither trial recorded overflow,
+timing-budget faults or late ADC/DAC events; both restored records, baud and
+Home state and closed the port.
+
+The transmissions differed in duration and PTT pattern, so the counts do not
+establish a comparative loss rate. Underflows count audio shortages, not lost
+RF frames. These trials identify level 3 as the better listening result among
+levels 3, 6 and 9 in this setup; they do not yet establish reliable continuous
+speech or a general weak-signal setting.
+
+At level 0, the operator reported another reduction in noise but clarified that
+only occasional words were understandable. The session admitted 1,240 units,
+decoded 1,093 and rejected 122, with 90 underflows and 25 units unassigned by
+the aggregate counters. No overflow or timing faults occurred. All 61 settled
+lightweight sample windows had zero rail samples. Reception and speech
+production continued at this setting, but usable live voice remains unverified.
+Records, baud and Home state were restored and the port closed. No further
+operator transmissions are needed for the software investigation of these gaps.
+
+The level changes in these trials were temporary. The installed image still
+starts new C4FM sessions at level 12. The lower settings have not been validated
+for weak signals, and the current diagnostics cannot distinguish every RF
+acquisition gap from delayed or discarded codec work.
