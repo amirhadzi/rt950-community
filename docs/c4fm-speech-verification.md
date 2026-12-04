@@ -1757,3 +1757,20 @@ remains 72,572 bytes. The nested stack bound remains 24,624 bytes with the full
 1,088-byte reserve and 20 additional bytes. Fast flash uses 242,100 of 245,760
 bytes. These results verify the build and host playback model; a new live trial
 is required to assess audible improvement.
+
+Exact-image review confirms unchanged interrupt, refill, startup and publication
+code. The conservative DSP comparison initially flags a relocated waker table
+and an anonymous constant; a separate review binds their contents and consumers
+and confirms equivalence. That initial mismatch remains retained. The RF
+callback adds eight local stack bytes without increasing the full nested bound.
+The synthesis frame remains 136 bytes; its new initialization path is 204 bytes,
+below the existing 260-byte BEGIN path. Initialization is bounded, but its live
+elapsed time still needs measurement under the unchanged timing guards.
+
+Installation completed with the expected build, unchanged settings, channel
+and APRS records, Hacker theme and valid calibration. A 15-second passive check
+at temporary level 0 returned a valid frozen RF probe with 2,062 DSP wakes,
+zero accepted or injected units and no playback or timing faults. Session and
+accounting checks passed. Records and baud were restored, the radio returned
+Home, and the port closed. This checks installation and passive operation;
+marked-unit processing and audible improvement await a new live transmission.
