@@ -116,11 +116,31 @@ float frame and is therefore included in RF input accounting.
 | 26 | Wrapping observed-sample clock since this RF claim |
 | 27 | Reset/clear events, reasons 2 through 6; excludes underflow events |
 
-RF discard reasons are 1 underflow, 2 route/claim exit, 3 arrival gap over 150 ms,
-4 nonvoice header/mode, 5 queue congestion and 6 an internal Voice reset. Every
-destructive software clear is observed first. The last nonempty snapshot survives
-later empty resets and the final stop. A first burst after a long wait may cause
-an empty reason-3 reset; it is excluded from the inter-frame gap statistics.
+RF reasons are 1 underflow, 2 route/claim exit, 3 a history boundary after an
+arrival gap over 150 ms, 4 nonvoice header/mode, 5 queue congestion and 6 an internal
+Voice reset. Every destructive software clear is observed first. The last
+nonempty snapshot survives later empty resets and the final stop.
+
+When a gap arrives with room for five units, prior queued, working and completed
+audio is retained. The first new unit carries an internal packed history marker.
+Only when that unit reaches BEGIN does the codec reset, before decoding it;
+already-published PCM and DMA audio remain in order. That reset records reason 3
+with a zero-loss snapshot. It increments word 27 without changing any discarded
+unit/PCM counter or replacing the last meaningful loss snapshot. A first burst
+after a long wait may also carry a marker, but has no preceding arrival gap.
+Markers removed by a later hard clear do not count as executed history resets.
+
+Route/source changes, nonvoice headers, queue congestion and real underflow
+retain their existing clearing rules. A simultaneous gap and congestion is
+reported as congestion, since preserving that input would exceed the queue.
+The normal startup reserve, quiet fallback and DMA tail drain still apply;
+preservation does not promise uninterrupted output or recover missing RF units.
+No silence is inserted for missing RF airtime: this preserves received audio
+order rather than its original wall-clock spacing. Retained backlog can add
+latency within the existing fixed queue capacity.
+The marker uses packed bit 7; invalid-padding units keep bits 1..6 set with bit 7
+clear until explicitly marked. The public injected-input guard still rejects
+all upper bits. The wire layout and schema 4 accounting equation are unchanged.
 
 The clock advances by the actual number of samples passed to Voice. Callback
 timestamps have input-block resolution, normally 192 samples or 8 ms. First

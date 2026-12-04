@@ -15,14 +15,18 @@ const _: () = assert!(!core::mem::needs_drop::<Receiver>());
 #[path = "c4voice/probe.rs"]
 pub mod probe;
 
-#[cfg(all(test, feature = "rx-audio-probe"))]
+#[cfg(test)]
 #[path = "../../../digimodes/uc4fm/tests/common/mod.rs"]
 mod receive_fixtures;
+
+#[cfg(test)]
+mod gap_tests;
 
 const UNITS: usize = 12; // two bursts plus phase margin, stored as seven-byte units
 const SAMPLES: usize = 160;
 const START_RESERVE: u8 = 7; // three decoded plus seven encoded units: two full bursts
 const START_QUIET: u32 = 24_000 * 160 / 1_000;
+const HISTORY_BOUNDARY: u8 = 0x80; // internal packed-unit flag, never host input
 const _: () = assert!(UNITS <= 15); // probe snapshot reserves four bits for queue length
 
 // A named modem template stays in fast flash. Codec state and speech queues are
@@ -118,10 +122,14 @@ impl Buffers {
         (full && (self.unit_len >= START_RESERVE || release)) || tail
     }
 
-    fn enqueue(&mut self, bits: &[u8; 49]) -> bool {
+    fn enqueue(&mut self, bits: &[u8; 49], boundary: bool) -> bool {
         let mut packed = [0; 7];
-        if bits.iter().any(|b| *b > 1) { packed.fill(255); }
+        if bits.iter().any(|b| *b > 1) {
+            packed.fill(255);
+            packed[6] &= !HISTORY_BOUNDARY;
+        }
         else { for (i, bit) in bits.iter().enumerate() { packed[i / 8] |= bit << (i % 8); } }
+        if boundary { packed[6] |= HISTORY_BOUNDARY; }
         self.enqueue_packed(&packed)
     }
 
@@ -135,10 +143,14 @@ impl Buffers {
 
     fn front(&self) -> [u8; 49] {
         let packed = &self.units[usize::from(self.unit_read)];
-        if packed[6] & 0xfe != 0 { return [255; 49]; }
+        if packed[6] & 0x7e != 0 { return [255; 49]; }
         let mut bits = [0; 49];
         for (i, bit) in bits.iter_mut().enumerate() { *bit = (packed[i / 8] >> (i % 8)) & 1; }
         bits
+    }
+
+    fn front_boundary(&self) -> bool {
+        self.units[usize::from(self.unit_read)][6] & HISTORY_BOUNDARY != 0
     }
 
     fn consumed(&mut self) {
@@ -234,14 +246,17 @@ impl Voice {
             // speaker has a prefill delay. Let that payload and both DMA halves drain.
             if frame.header.frame_type == 2 { *ended = true; return; }
             let voice = frame.header.frame_type == 1 && frame.header.data_type == 2;
-            // A missed 100 ms payload, new non-voice header, or queue congestion
-            // ends interpolation history. Preserve the modem's current acquisition.
-            if !voice || *quiet > 3_600 || usize::from(buffers.unit_len) + 5 > UNITS {
+            let congested = usize::from(buffers.unit_len) + 5 > UNITS;
+            let boundary = *quiet > 3_600 && !congested;
+            // A gap ends interpolation history at the first new unit, after
+            // preceding queued/working/ready audio has finished. Hard route,
+            // mode and congestion cancellations still discard their old audio.
+            if !voice || congested {
                 #[cfg(feature = "rx-audio-probe")]
                 probe::RT950_C4FM_PROBE.discard(
                     buffers.snapshot(*pending, *held, *ended, false),
-                    if !voice { 4 } else if *quiet > 3_600 { 3 } else { 5 });
-                if voice && usize::from(buffers.unit_len) + 5 > UNITS {
+                    if !voice { 4 } else { 5 });
+                if voice && congested {
                     stats.overflow = stats.overflow.saturating_add(1);
                 }
                 buffers.clear();
@@ -261,7 +276,7 @@ impl Voice {
                 // Retain the missing unit's duration. Invalid bits make the codec
                 // emit one silent 20 ms frame and clear its parameter history.
                 let bits = if unit.pad_ok { unit.bits } else { [255; 49] };
-                if buffers.enqueue(&bits) {
+                if buffers.enqueue(&bits, boundary && index == 0) {
                     stats.rf_units = stats.rf_units.saturating_add(1);
                     #[cfg(feature = "rx-audio-probe")]
                     probe::RT950_C4FM_PROBE.rf_input(!unit.pad_ok);
@@ -282,6 +297,13 @@ impl Voice {
         let completed = if self.pending {
             codec.advance().is_some()
         } else {
+            if self.buffers.front_boundary() {
+                // ready() excludes held output, so earlier PCM is already in
+                // its separate queue. Reset only history, not that audio.
+                #[cfg(feature = "rx-audio-probe")]
+                probe::RT950_C4FM_PROBE.discard(0, 3);
+                codec.reset(1);
+            }
             // Preparation is incremental too: the scheduler admits this cheap
             // setup with the same reserve as each following codec stage.
             let started = codec.begin_staged(&self.buffers.front()).is_ok();
@@ -413,11 +435,11 @@ mod tests {
         let mut b = Buffers::new();
         let mut bits = [0; 49];
         for i in [0, 7, 8, 32, 48] { bits[i] = 1; }
-        assert!(b.enqueue(&bits));
+        assert!(b.enqueue(&bits, false));
         assert_eq!(b.units[0], [0x81, 1, 0, 0, 1, 0, 1]);
         assert_eq!(b.front(), bits);
         b.clear();
-        assert!(b.enqueue(&[255; 49]));
+        assert!(b.enqueue(&[255; 49], false));
         assert_eq!(b.front(), [255; 49]);
     }
 
@@ -495,7 +517,7 @@ mod tests {
         assert_eq!(v.pcm_available(), 320);
         for _ in 0..320 { v.sample().unwrap(); }
         assert_eq!(v.pcm_available(), 0);
-        v.buffers.enqueue(&[255; 49]);
+        v.buffers.enqueue(&[255; 49], false);
         assert!(v.synthesize_step());
         assert_eq!(v.stats.rejected, 1);
         assert_eq!(v.pcm_available(), SAMPLES);
@@ -516,7 +538,7 @@ mod tests {
         assert_eq!(v.sample(), None); assert_eq!(v.stats.decoded, 0);
         finish_unit(&mut v);
         v.buffers.enqueue_packed(&speech_unit()); finish_unit(&mut v);
-        v.buffers.enqueue(&[255; 49]); assert!(v.synthesize_step());
+        v.buffers.enqueue(&[255; 49], false); assert!(v.synthesize_step());
         v.quiet_samples = START_QUIET;
         assert!(v.held && v.prefilled()); assert_eq!(v.stats.rejected, 0);
         let mut prior = [0; 320]; fill(&mut v, &mut prior);

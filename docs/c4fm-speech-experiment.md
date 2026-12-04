@@ -31,7 +31,9 @@ An optional [144 MHz build experiment](clock144-experiment.md) selects the
 existing clock configuration for a separate image; the default remains 120 MHz.
 
 Retuning, a changed source, PTT, muting and a DAC takeover revoke playback.
-An interrupted payload or queue shortage clears interpolation history without
+An interrupted payload resets interpolation history at the first unit after
+the gap, after preceding accepted units have been synthesized, provided the queue has
+room. Queue shortage still clears interpolation history without
 resetting the modem's in-progress acquisition. The final partial DAC half is
 padded with silence and drained. A terminator lets the buffered voice finish.
 Parameter preparation starts only when preceding ADC work has used at most
