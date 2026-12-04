@@ -783,3 +783,38 @@ These results support further native receiver development. They do not yet
 establish real-time handset decoding, speaker playback, or performance on
 another radio, receive configuration or signal source. The decoder, channel
 model, recordings and recovered speech remain private experimental artifacts.
+
+### Receive-gain trial and speaker check
+
+Build `558d1718a3352bdc` applies the separate
+[receive-gain comparison](digital-receive-gain.md). Its verification completed
+38 Rust suites with 1,654 test executions and five Python suites with 60 tests.
+The image uses 1,036,232 raw application bytes, leaving 56 padding bytes in the
+allowed packaged area. Static RAM remains 72,516 bytes. The nested stack bound
+remains 24,512 bytes, with the 1,088-byte reserve and 188 additional bytes.
+Fast flash uses 243,636 bytes. The protected refill/UART instructions, literals
+and masked call graph match the previously reviewed image after relocation.
+
+Installation and readback passed. Settings, APRS and channel records matched
+exactly, with the Hacker theme retained; all 24,499 original boot-picture bytes
+and 704 repeater records passed the package checks.
+
+Two injected 420-unit trials each decoded all units with zero rejects,
+overflow, codec-budget or ADC/DAC-late increments. Each had the expected empty
+tail. The operator was absent during the first trial and reported silence from
+the handset during the repeat. Successful processing counters therefore do
+not establish speaker output; the native audio path requires investigation.
+
+A subsequent 157.408-second receive capture had 9,838 USB blocks and no reported
+loss or sequence discontinuity. Background ADC levels remained approximately
+19 percent near the lower rail, with maximum around 3,193 and mean 1,242.
+The sampled DN window had 7,146 of 48,000 samples near the lower rail, maximum
+3,191 and mean 1,242. These values show no material level reduction from the
+gain setting. No ordinary software overwrite after the gain hook was found;
+Raw9 bypassing that stage is a hypothesis, not a measured register conclusion.
+
+The handset still accepted no native RF speech units. The frozen host decoder,
+without new fitting, recovered 102 CRC-valid headers and 470 voice units from
+the fresh capture, with 20 padding failures. The capture and both injected
+trials restored their records and cable baud, returned Home and closed COM.
+No RF transmission was made by the RT-950.
