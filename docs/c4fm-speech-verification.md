@@ -819,7 +819,7 @@ the fresh capture, with 20 padding failures. The capture and both injected
 trials restored their records and cable baud, returned Home and closed COM.
 No RF transmission was made by the RT-950.
 
-### Remote work while the operator is away
+### Receive buffer and bounded decoder checks
 
 Three bounded receive-tone probes completed without USB sequence loss and
 restored the channel, settings and cable baud. Comparing the received 1 kHz
