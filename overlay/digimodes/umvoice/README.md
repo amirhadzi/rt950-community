@@ -41,7 +41,7 @@ erasure frames, unsupported tones and numerical faults produce silence and
 clear parameter history. The return status distinguishes those cases. The
 caller should call `reset(seed)` after a discontinuity or a new transmission.
 
-For a time-limited caller, `begin(bits)` prepares parameters, enhancement and
+`begin(bits)` prepares parameters, enhancement and
 global phases, returning `Result<(), DecodeStatus>`. It publishes no PCM.
 `advance()` processes at most four whole harmonics without borrowing a playback
 slot. `None` means work remains. `Some(status)` retains a complete frame in the
@@ -49,6 +49,31 @@ existing float scratch buffer; repeated advances return that status unchanged.
 The final advance validates samples and commits enhanced history. A unit needs
 at most 14 advances. When a playback slot becomes free, `publish_pcm(out)`
 scales and copies all 160 samples once, then returns the codec to idle.
+
+Time-limited callers can instead use `begin_staged(bits)`. It validates the
+input and prior state and extracts parameter indices. `advance()` then performs
+bounded preparation before the existing harmonic work. The 620-byte typed
+preparation context shares the existing 640-byte float PCM workspace; the two
+have disjoint lifetimes. No complete output exists while preparation is active.
+Synthesis clears that workspace before writing samples.
+
+| Preparation stage | Maximum work per advance |
+|---|---|
+| Ri transform | Two rows, 14 cosine calls |
+| Inverse DCT | Eight outputs, 40 cosine calls |
+| Interpolation | Ordered reductions of at most 56 entries, one logarithm |
+| Amplitudes | Eight exponentials |
+| Enhancement energy | Eight harmonics, eight cosine calls |
+| Enhancement weighting | Eight harmonics, eight cosine/quarter-power evaluations |
+| Enhancement finish | Two ordered 56-entry loops, validation and global phase setup |
+
+For harmonic count `L`, preparation uses `6 + 4 * ceil(L / 8)` advances,
+at most 34. Synthesis adds at most 14, so `MAX_STAGED_ADVANCES` is 48.
+These operation limits are not a microsecond guarantee: exceptional quarter
+powers still use `powf`, and the target library, interrupts and memory timing
+matter. Budget every call and cumulative work. One stage per ADC wake is not
+enough to sustain speech. A staged start can report a numerical error later,
+through `advance`; it still publishes only one complete frame or silence.
 
 A rejected `begin` clears codec history and retains a silent frame with its
 error status, preserving that unit's 20 ms duration. A failed advance does the
@@ -112,14 +137,17 @@ allocations or data-dependent retries. Parameter
 and synthesis loops have fixed maximum dimensions, with at most 56 harmonics,
 160 samples per unit and one unvoiced oscillator per harmonic.
 
-With GCC 10.3.1 for Cortex-M4F, the synthesis object contains 4,672 bytes of
-text and read-only data and the bridge contains 1,162 bytes. The work/publication
-split adds 134 bridge bytes over the prior staged implementation. These object sizes
+With GCC 10.3.1 for Cortex-M4F, the preparation prototype's synthesis object
+contains 5,256 bytes of text and read-only data, the bridge 1,266 and the
+parameter object 14,268. Together these are 836 bytes larger than the preceding
+synchronous-preparation objects, before removal of unused functions. These object sizes
 do not establish the complete firmware's flash budget; unused entry points
 can be removed at link time. The crate archive has no mutable global state.
 
-Compiler stack reports give 1,216 bytes for parameter decoding and 80 for
-`umvoice_begin`. Its global phase initializer uses 64 bytes. `umvoice_step_pcm`
+Compiler stack reports give 72 bytes for `umvoice_begin_staged`, 24 for its
+parameter setup, and 80 each for parameter and enhancement steps. The legacy
+C parameter wrapper allocates its own context and uses 640 bytes; the native
+staged path does not call it. The global phase initializer uses 56 bytes. `umvoice_step_pcm`
 uses 16 bytes, `umvoice_advance` 32, `umvoice_publish_pcm` 24 and the harmonic range 120.
 The oscillator initializer is inlined. Math callees, the Rust caller and interrupt
 preemption are additional. These are not a complete stack or CPU guarantee.
@@ -154,7 +182,7 @@ The enhancement quarter power uses two square roots for positive normal
 floats. Other inputs retain `powf`, including subnormals that could depend on
 target flush-to-zero settings. The helper is inlined as integer classification
 and two hardware square roots on Cortex-M4F; its enhancement caller retains
-a 72-byte local frame. The library dependency remains for the fallback.
+an 80-byte local frame in its bounded enhancement step. The library dependency remains for the fallback.
 `tests/quarter_power.c` compares exceptional return bits, errno and floating
 flags in four rounding modes, and one million positive normal inputs against
 the host library. Normal-input results may round differently, so full codec

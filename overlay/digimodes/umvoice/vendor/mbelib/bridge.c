@@ -17,8 +17,10 @@ void umvoice_init(umvoice_state *s, uint32_t seed) {
     s->rng = seed ? seed : UINT32_C(0x6d2b79f5);
 }
 
-/* pending: 0 idle, 1 harmonic work, 2 complete PCM awaiting publication.
- * The retained status uses the fourth progress byte, without another buffer. */
+/* pending: 0 idle, 1 harmonic work, 2 complete PCM awaiting publication,
+ * 3 parameter preparation, 4 enhancement. Preparation uses the float output
+ * workspace only before synthesis clears it. The retained Ready status uses
+ * the fourth progress byte, without another buffer. */
 static int ready(umvoice_state *s, int status) {
     s->next_harmonic=s->last_harmonic=0;
     s->pending=2;
@@ -44,29 +46,49 @@ static int valid(const umvoice_parms *p) {
     return 1;
 }
 
-int umvoice_begin(umvoice_state *s, const uint8_t bits[49]) {
-    /* Backpressure must not replace work or an unpublished complete frame. */
+int umvoice_begin_staged(umvoice_state *s, const uint8_t bits[49]) {
     if (s->pending) return 4;
     char input[49];
-    for (int i=0; i<49; ++i) {
-        if (bits[i] > 1) return failed(s,3);
-        input[i] = (char)bits[i];
+    for (int i=0;i<49;++i) {
+        if(bits[i]>1)return failed(s,3);
+        input[i]=(char)bits[i];
     }
-    if (!valid(&s->previous) || !valid(&s->enhanced)) return failed(s,4);
-    int result=umvoice_mbe_decodeAmbe2450Parms(input, &s->current, &s->previous);
-    if (result) return failed(s,result==2 ? 1 : 2);
-    if (!valid(&s->current)) return failed(s,4);
-    umvoice_mbe_moveMbeParms(&s->current, &s->previous);
-    umvoice_mbe_spectralAmpEnhance(&s->current);
-    if (!valid(&s->current)) return failed(s,4);
-    int last=umvoice_mbe_synthesis_begin(s->pcm, &s->current, &s->enhanced, &s->rng);
-    s->next_harmonic=1;
-    s->last_harmonic=(uint8_t)last;
-    s->pending=1;
+    if(!valid(&s->previous) || !valid(&s->enhanced))return failed(s,4);
+    int result=umvoice_parameters_start(&s->preparation.parameters,input,&s->current,&s->previous);
+    if(result)return failed(s,result==2?1:2);
+    s->next_harmonic=s->last_harmonic=s->reserved=0;
+    s->pending=3;
+    return 0;
+}
+
+int umvoice_begin(umvoice_state *s, const uint8_t bits[49]) {
+    int result=umvoice_begin_staged(s,bits);
+    if(result)return result;
+    while(s->pending==3 || s->pending==4) {
+        result=umvoice_advance(s);
+        if(result!=5)return result;
+    }
     return 0;
 }
 
 int umvoice_advance(umvoice_state *s) {
+    if(s->pending==3) {
+        int result=umvoice_parameters_step(&s->preparation.parameters,&s->current,&s->previous);
+        if(result==5)return 5;
+        if(result || !valid(&s->current))return failed(s,4);
+        umvoice_mbe_moveMbeParms(&s->current,&s->previous);
+        umvoice_enhancement_start(&s->preparation.enhancement);
+        s->pending=4;
+        return 5;
+    }
+    if(s->pending==4) {
+        int result=umvoice_enhancement_step(&s->preparation.enhancement,&s->current);
+        if(result==5)return 5;
+        if(result || !valid(&s->current))return failed(s,4);
+        int last=umvoice_mbe_synthesis_begin(s->pcm,&s->current,&s->enhanced,&s->rng);
+        s->next_harmonic=1;s->last_harmonic=(uint8_t)last;s->pending=1;
+        return 5;
+    }
     if (s->pending==2 && s->next_harmonic==0 && s->last_harmonic==0 && s->reserved<=4)
         return s->reserved;
     if (s->pending!=1 || s->next_harmonic<1 || s->last_harmonic>56

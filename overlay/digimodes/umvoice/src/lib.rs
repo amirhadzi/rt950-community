@@ -4,6 +4,9 @@
 pub const SAMPLE_RATE: u32 = 8_000;
 pub const FRAME_SAMPLES: usize = 160;
 pub const FRAME_BITS: usize = 49;
+/// Maximum `advance` calls after a successful staged begin: 34 preparation
+/// calls at L=56, then at most 14 four-harmonic synthesis calls.
+pub const MAX_STAGED_ADVANCES: usize = 48;
 
 #[cfg(feature = "codec")]
 mod codec {
@@ -30,6 +33,7 @@ mod codec {
     unsafe extern "C" {
         fn umvoice_init(state: *mut State, seed: u32);
         fn umvoice_begin(state: *mut State, bits: *const u8) -> i32;
+        fn umvoice_begin_staged(state: *mut State, bits: *const u8) -> i32;
         fn umvoice_advance(state: *mut State) -> i32;
         fn umvoice_publish_pcm(state: *mut State, out: *mut i16) -> i32;
         fn umvoice_step_pcm(state: *mut State, out: *mut i16) -> i32;
@@ -78,7 +82,21 @@ mod codec {
             }
         }
 
-        /// Process at most four complete harmonics without borrowing an output
+        /// Start bounded preparation without doing trigonometric/exponential
+        /// loops. `advance` then performs preparation before harmonic synthesis.
+        /// Busy state is preserved; early rejection retains silent ready output.
+        /// Later numeric errors are returned by `advance`, never partial PCM.
+        /// At most [`super::MAX_STAGED_ADVANCES`] advances finish a valid unit.
+        pub fn begin_staged(&mut self, bits: &[u8; FRAME_BITS]) -> Result<(), DecodeStatus> {
+            // SAFETY: the same fixed input and exclusive state contract as begin.
+            match unsafe { umvoice_begin_staged(self, bits.as_ptr()) } {
+                0 => Ok(()),
+                value => Err(status(value)),
+            }
+        }
+
+        /// Process one bounded preparation stage or at most four complete harmonics
+        /// without borrowing an output
         /// slot. `None` means working; `Some(status)` retains complete float PCM
         /// until publication. Repeated calls while ready return the same status.
         /// Final validation/history commit counts in this call's timing budget.

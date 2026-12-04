@@ -2,6 +2,72 @@
 use std::{boxed::Box, mem::size_of};
 use umvoice::{DecodeStatus, State, FRAME_SAMPLES};
 
+#[test]
+fn staged_preparation_matches_synchronous_history_and_call_bound() {
+    let mut a = Box::<State>::new_uninit();
+    let mut b = Box::<State>::new_uninit();
+    let old = State::init_in_place(&mut a, 71);
+    let staged = State::init_in_place(&mut b, 71);
+    let mut maximum = 0;
+    for pitch in (0..128).chain((0..128).rev()) {
+        let input = bits(pitch);
+        let mut expected = [0; FRAME_SAMPLES];
+        let status = old.decode_pcm(&input, &mut expected);
+        let start = staged.begin_staged(&input);
+        let mut result = start.err();
+        let mut calls = 0;
+        while result.is_none() {
+            assert!(calls < umvoice::MAX_STAGED_ADVANCES);
+            result = staged.advance();
+            calls += 1;
+        }
+        maximum = maximum.max(calls);
+        assert_eq!(result, Some(status));
+        let mut actual = [123; FRAME_SAMPLES];
+        assert_eq!(staged.publish_pcm(&mut actual), status);
+        assert_eq!(actual, expected);
+        assert_eq!(state_bytes(staged), state_bytes(old));
+    }
+    assert_eq!(maximum, umvoice::MAX_STAGED_ADVANCES);
+}
+
+#[test]
+fn every_preparation_and_harmonic_boundary_preserves_backpressure_and_reset() {
+    let mut a = Box::<State>::new_uninit();
+    let mut b = Box::<State>::new_uninit();
+    let staged = State::init_in_place(&mut a, 17);
+    let fresh = State::init_in_place(&mut b, 17);
+    let mut expected = [0; FRAME_SAMPLES];
+    fresh.decode_pcm(&bits(64), &mut expected);
+    for boundary in 0..=umvoice::MAX_STAGED_ADVANCES {
+        staged.reset(17);
+        staged.begin_staged(&bits(119)).unwrap();
+        for _ in 0..boundary { staged.advance(); }
+        let snapshot = state_bytes(staged).to_vec();
+        assert_eq!(staged.begin_staged(&bits(0)), Err(DecodeStatus::NumericalFault));
+        assert_eq!(staged.begin(&bits(0)), Err(DecodeStatus::NumericalFault));
+        assert_eq!(state_bytes(staged), snapshot);
+        if boundary < umvoice::MAX_STAGED_ADVANCES {
+            let mut premature = [123; FRAME_SAMPLES];
+            assert_eq!(staged.publish_pcm(&mut premature), DecodeStatus::NumericalFault);
+            assert_eq!(premature, [0; FRAME_SAMPLES]);
+            assert_eq!(state_bytes(staged), snapshot);
+        }
+        staged.reset(17);
+        staged.begin_staged(&bits(64)).unwrap();
+        let mut result = None;
+        for _ in 0..umvoice::MAX_STAGED_ADVANCES {
+            result = staged.advance();
+            if result.is_some() { break; }
+        }
+        assert_eq!(result, Some(DecodeStatus::Decoded));
+        let mut actual = [0; FRAME_SAMPLES];
+        staged.publish_pcm(&mut actual);
+        assert_eq!(actual, expected);
+        assert_eq!(state_bytes(staged), state_bytes(fresh));
+    }
+}
+
 fn bits(pitch: u8) -> [u8; 49] {
     let mut out = [0; 49];
     out[4] = 1; // V/UV index 16: exercise the per-instance unvoiced RNG.

@@ -90,5 +90,15 @@ Changes by the RT-950 community project, December 2026:
     Retained-library comparisons cover PCM, status and all state bytes after
     each stage, including both whole-unit wrappers.
 
+15. Add optional incremental parameter preparation and enhancement. A typed
+    620-byte context shares the existing float PCM workspace before synthesis
+    clears it, so the state remains 4,140 bytes. Yield between complete Ri rows,
+    IDCT outputs, amplitude outputs and enhancement harmonics. Preserve each
+    reduction's order, saved float rounding, predictor commit point and RNG
+    order. Synchronous begin and whole-unit APIs drain the same stages for
+    compatibility. Reset cancels either preparation or rendered output; busy
+    begin and premature publication preserve pending state. The maximum is
+    34 preparation plus 14 harmonic advances, without changing timing limits.
+
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

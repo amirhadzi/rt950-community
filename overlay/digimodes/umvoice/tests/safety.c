@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "codec.h"
 
 static void pitch(uint8_t bits[49], int value) {
@@ -44,7 +45,7 @@ static void staged_corruption(void) {
         if (fault==0) state.next_harmonic=0;
         if (fault==1) state.next_harmonic=57;
         if (fault==2) state.last_harmonic=255;
-        if (fault==3) state.pending=3;
+        if (fault==3) state.pending=255;
         for(int i=0;i<160;++i) pcm[i]=1234;
         assert(umvoice_step_pcm(&state,pcm)==4);
         for(int i=0;i<160;++i) assert(pcm[i]==0);
@@ -70,6 +71,44 @@ static void staged_corruption(void) {
         assert(umvoice_publish_pcm(&state,pcm)==4);
         for(int i=0;i<160;++i) assert(pcm[i]==0);
         assert(!state.pending);
+    }
+}
+
+static void preparation_boundaries(void) {
+    umvoice_state direct, staged, snapshot;
+    uint8_t bits[49]={0};
+    int16_t expected[160],actual[160];
+    umvoice_init(&direct,17);umvoice_init(&staged,17);
+    int maximum=0;
+    for(int p=0;p<128;++p) {
+        pitch(bits,p);
+        int want=umvoice_decode_pcm(&direct,bits,expected);
+        int got=umvoice_begin_staged(&staged,bits),steps=0;
+        if(!got)do {
+            assert(steps<48);
+            snapshot=staged;
+            assert(umvoice_begin_staged(&staged,bits)==4);
+            assert(memcmp(&snapshot,&staged,sizeof(staged))==0);
+            assert(umvoice_publish_pcm(&staged,actual)==4);
+            assert(memcmp(&snapshot,&staged,sizeof(staged))==0);
+            for(int i=0;i<160;++i)assert(actual[i]==0);
+            got=umvoice_advance(&staged);++steps;
+        }while(got==5);
+        if(steps>maximum)maximum=steps;
+        assert(got==want);
+        assert(umvoice_publish_pcm(&staged,actual)==want);
+        assert(memcmp(actual,expected,sizeof(actual))==0);
+        assert(memcmp(&staged,&direct,sizeof(staged))==0);
+    }
+    assert(maximum==48);
+    /* Cancellation at every prep/harmonic/Ready boundary resets the entire
+     * union, history and RNG, with no incomplete output escaping. */
+    for(int boundary=0;boundary<=48;++boundary) {
+        umvoice_init(&staged,17);pitch(bits,119);
+        assert(umvoice_begin_staged(&staged,bits)==0);
+        for(int step=0;step<boundary;++step)umvoice_advance(&staged);
+        umvoice_init(&staged,29);umvoice_init(&direct,29);
+        assert(memcmp(&staged,&direct,sizeof(staged))==0);
     }
 }
 
@@ -104,6 +143,7 @@ int main(void) {
     for(int i=0;i<160;++i) assert(pcm[i]==0.0f);
     synthesis_boundaries();
     staged_corruption();
+    preparation_boundaries();
     puts("umvoice ASan/UBSan generated-bit checks passed");
     return 0;
 }

@@ -99,74 +99,54 @@ static float quarter_power(float x) {
   return powf(x, 0.25f);
 }
 
-void
-umvoice_mbe_spectralAmpEnhance (umvoice_parms * cur_mp)
+void umvoice_enhancement_start(umvoice_enhancement_work *p)
 {
+  p->Rm0=0; p->Rm1=0; p->phase=0; p->cursor=1;
+}
 
-  float Rm0, Rm1, R2m0, R2m1, Wl[57];
-  int l;
-  float sum, gamma, M;
-
-  Rm0 = 0;
-  Rm1 = 0;
-  for (l = 1; l <= cur_mp->L; l++)
-    {
-      Rm0 = Rm0 + (cur_mp->Ml[l] * cur_mp->Ml[l]);
-      Rm1 = Rm1 + ((cur_mp->Ml[l] * cur_mp->Ml[l]) * cosf (cur_mp->w0 * (float) l));
+/* Eight complete harmonics per expensive phase. The final two linear
+ * reductions have at most56 elements and preserve their original order. */
+int umvoice_enhancement_step(umvoice_enhancement_work *p, umvoice_parms *cur_mp)
+{
+  int L=cur_mp->L;
+  if(L<9 || L>56 || p->cursor<1 || p->cursor>L)return 4;
+  int end=p->cursor+8;if(end>L+1)end=L+1;
+  if(p->phase==0) {
+    for(int l=p->cursor;l<end;++l) {
+      p->Rm0=p->Rm0+(cur_mp->Ml[l]*cur_mp->Ml[l]);
+      p->Rm1=p->Rm1+((cur_mp->Ml[l]*cur_mp->Ml[l])*cosf(cur_mp->w0*(float)l));
     }
-
-  R2m0 = (Rm0*Rm0);
-  R2m1 = (Rm1*Rm1);
-
-  for (l = 1; l <= cur_mp->L; l++)
-    {
-      if (cur_mp->Ml[l] != 0)
-        {
-          Wl[l] = sqrtf (cur_mp->Ml[l]) * quarter_power ((((float) 0.96f * M_PI * ((R2m0 + R2m1) - ((float) 2 * Rm0 * Rm1 * cosf (cur_mp->w0 * (float) l)))) / (cur_mp->w0 * Rm0 * (R2m0 - R2m1))));
-
-          if ((8 * l) <= cur_mp->L)
-            {
-            }
-          else if (Wl[l] > 1.2f)
-            {
-              cur_mp->Ml[l] = 1.2f * cur_mp->Ml[l];
-            }
-          else if (Wl[l] < 0.5f)
-            {
-              cur_mp->Ml[l] = 0.5f * cur_mp->Ml[l];
-            }
-          else
-            {
-              cur_mp->Ml[l] = Wl[l] * cur_mp->Ml[l];
-            }
-        }
+    p->cursor=(uint8_t)end;
+    if(end==L+1) {p->R2m0=p->Rm0*p->Rm0;p->R2m1=p->Rm1*p->Rm1;p->phase=1;p->cursor=1;}
+    return 5;
+  }
+  if(p->phase==1) {
+    float Rm0=p->Rm0,Rm1=p->Rm1,R2m0=p->R2m0,R2m1=p->R2m1;
+    for(int l=p->cursor;l<end;++l)if(cur_mp->Ml[l]!=0) {
+      float Wl=sqrtf(cur_mp->Ml[l])*quarter_power((((float)0.96f*M_PI*((R2m0+R2m1)-((float)2*Rm0*Rm1*cosf(cur_mp->w0*(float)l))))/(cur_mp->w0*Rm0*(R2m0-R2m1))));
+      if((8*l)<=L) {}
+      else if(Wl>1.2f)cur_mp->Ml[l]=1.2f*cur_mp->Ml[l];
+      else if(Wl<0.5f)cur_mp->Ml[l]=0.5f*cur_mp->Ml[l];
+      else cur_mp->Ml[l]=Wl*cur_mp->Ml[l];
     }
+    p->cursor=(uint8_t)end;
+    if(end==L+1) {p->phase=2;p->cursor=1;}
+    return 5;
+  }
+  if(p->phase==2) {
+    float sum=0;
+    for(int l=1;l<=L;++l) {float M=cur_mp->Ml[l];if(M<0)M=-M;sum+=(M*M);}
+    float gamma=sum==0?(float)1.0f:sqrtf(p->Rm0/sum);
+    for(int l=1;l<=L;++l)cur_mp->Ml[l]=gamma*cur_mp->Ml[l];
+    return 0;
+  }
+  return 4;
+}
 
-  // generate scaling factor
-  sum = 0;
-  for (l = 1; l <= cur_mp->L; l++)
-    {
-      M = cur_mp->Ml[l];
-      if (M < 0)
-        {
-          M = -M;
-        }
-      sum += (M*M);
-    }
-  if (sum == 0)
-    {
-      gamma = (float) 1.0f;
-    }
-  else
-    {
-      gamma = sqrtf (Rm0 / sum);
-    }
-
-  // apply scaling factor
-  for (l = 1; l <= cur_mp->L; l++)
-    {
-      cur_mp->Ml[l] = gamma * cur_mp->Ml[l];
-    }
+void umvoice_mbe_spectralAmpEnhance(umvoice_parms *cur_mp)
+{
+  umvoice_enhancement_work p;umvoice_enhancement_start(&p);
+  while(umvoice_enhancement_step(&p,cur_mp)==5) {}
 }
 
 int
