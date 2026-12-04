@@ -41,6 +41,25 @@ erasure frames, unsupported tones and numerical faults produce silence and
 clear parameter history. The return status distinguishes those cases. The
 caller should call `reset(seed)` after a discontinuity or a new transmission.
 
+For a time-limited caller, `begin(bits)` prepares parameters, enhancement and
+global phases, returning `Result<(), DecodeStatus>`. It publishes no PCM. Each
+`step_pcm(out)` then processes at most four whole harmonics. `None` leaves the
+output untouched; `Some(Decoded)` writes all 160 samples after final validation
+and commits enhanced history. A unit needs at most 14 steps. The final step's
+timing includes validation, history copy and PCM conversion.
+
+A rejected `begin` clears codec history; the caller must supply silence for
+that unit. A failed step writes silence and clears history. Calling `begin`
+while a unit is pending cancels it and returns `NumericalFault`. Calling a step
+while idle, after completion or after reset also returns `NumericalFault` and
+silence, so a completed buffer cannot be published twice. `reset(seed)` cancels
+all partial work and resets the random sequence.
+
+The whole-unit APIs wrap these same stages. Native callers must budget both
+each stage and cumulative work per ADC wake, including `begin` and the final
+step. One four-harmonic step per 8 ms wake cannot sustain 50 units per second;
+the caller may run several bounded stages within its unchanged time limits.
+
 ## Building
 
 There are no Rust dependencies, including build dependencies. `build.rs`
@@ -76,20 +95,24 @@ Do not assume that `-fno-math-errno` removes dependencies inside prebuilt newlib
 
 ## Bounds and checks
 
-Rust and C assert `State` size 4,136 bytes and alignment four. This includes
+Rust and C assert `State` size 4,140 bytes and alignment four. This includes
 three 1,164-byte parameter records, four bytes of RNG state and a 640-byte
-scratch buffer. There are no allocations or data-dependent retries. Parameter
+scratch buffer, plus four bytes tracking partial synthesis. Each harmonic's
+oscillators stay local; no extra sample buffer is allocated. There are no
+allocations or data-dependent retries. Parameter
 and synthesis loops have fixed maximum dimensions, with at most 56 harmonics,
 160 samples per unit and one unvoiced oscillator per harmonic.
 
-With GCC 10.3.1 for Cortex-M4F, the synthesis object contains 4,524 bytes of
-text and read-only data, 1,000 bytes more than the previous quality-three `-Os`
-object. These object sizes do not establish the complete firmware's flash
-budget. The crate archive contains no mutable global decoder state.
+With GCC 10.3.1 for Cortex-M4F, the synthesis object contains 4,600 bytes of
+text and read-only data and the bridge contains 1,028 bytes. Together they add
+346 bytes over the quality-one whole-unit implementation. These object sizes
+do not establish the complete firmware's flash budget; unused entry points
+can be removed at link time. The crate archive has no mutable global state.
 
-Compiler stack reports give 1,224 bytes for parameter decoding, 80 for its
-bridge caller and 16 for the public entry. Synthesis uses 120 bytes; its
-oscillator initializer is inlined. Math callees, the Rust caller and interrupt
+Compiler stack reports give 1,224 bytes for parameter decoding and 80 for
+`umvoice_begin`. Its global phase initializer uses 56 bytes. `umvoice_step_pcm`
+uses 16 bytes, its internal advance function 32, and the harmonic range 120.
+The oscillator initializer is inlined. Math callees, the Rust caller and interrupt
 preemption are additional. These are not a complete stack or CPU guarantee.
 The firmware must measure sustained state, worst-case decode time, interrupt
 headroom and buffer overruns before enabling speaker playback. Upstream phase
@@ -100,7 +123,9 @@ reset, invalid-bit/tone/erasure handling, PCM scaling, all pitch codes and
 generated corruption. The standalone `tests/safety.c` passes ASan/UBSan and
 float-cast-overflow checks over 12,048 generated units, invalid-state/input
 cases and 36 direct synthesis cases covering minimum/maximum harmonic counts
-and every voiced/unvoiced transition. It uses no received speech. Example
+and every voiced/unvoiced transition. Staged tests also cover cancellation at
+every step, idle/double completion, pending replacement, corrupted progress
+and a non-finite partial accumulation. It uses no received speech. Example
 commands outside a parent workspace:
 
 ```sh
@@ -119,6 +144,12 @@ and state for a given quality setting. Changing quality preserved decoder
 statuses but changed the waveform. Repeated host measurements showed lower
 median and upper-percentile cost, including maximum-harmonic unvoiced cases.
 These measurements cannot establish Cortex-M4F deadlines.
+
+The staged implementation was separately compared against the retained
+pre-staging library over 710 published-example units and 4,096 generated units.
+Every unit's PCM, status and original codec-history bytes matched exactly;
+the four added progress bytes were clear on completion. This checks that
+yielding between harmonics preserves accumulation and random-number order.
 
 On one private published-example clip, automated transcription showed no
 degradation from the quality change. This is a limited regression check,

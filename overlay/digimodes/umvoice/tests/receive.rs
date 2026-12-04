@@ -26,7 +26,7 @@ fn sequence(seed: u32) -> Vec<f32> {
 
 #[test]
 fn fixed_size_and_in_place_initialization() {
-    assert_eq!(size_of::<State>(), 4136);
+    assert_eq!(size_of::<State>(), 4140);
     let mut storage = Box::<State>::new_uninit();
     let address = storage.as_mut_ptr();
     let state = State::init_in_place(&mut storage, 1);
@@ -126,4 +126,129 @@ fn every_pitch_and_deterministic_corruption_stays_bounded() {
         state.decode(&input, &mut output);
         assert!(output.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
     }
+}
+
+#[test]
+fn staged_output_is_atomic_and_matches_whole_units() {
+    let mut a = Box::<State>::new_uninit();
+    let mut b = Box::<State>::new_uninit();
+    let whole = State::init_in_place(&mut a, 17);
+    let staged = State::init_in_place(&mut b, 17);
+    let mut random = 0x950u32;
+    for n in 0..640 {
+        let input = if n < 128 {
+            bits(n as u8)
+        } else {
+            let mut input = [0; 49];
+            for bit in &mut input {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                *bit = (random & 1) as u8;
+            }
+            input
+        };
+        let mut expected = [0; FRAME_SAMPLES];
+        let expected_status = whole.decode_pcm(&input, &mut expected);
+        let mut output = [1234; FRAME_SAMPLES];
+        match staged.begin(&input) {
+            Err(status) => {
+                assert_eq!(status, expected_status);
+                assert_eq!(expected, [0; FRAME_SAMPLES]);
+            }
+            Ok(()) => {
+                let mut completed = false;
+                for _ in 0..14 {
+                    match staged.step_pcm(&mut output) {
+                        None => assert_eq!(output, [1234; FRAME_SAMPLES]),
+                        Some(status) => {
+                            assert_eq!(status, expected_status);
+                            assert_eq!(output, expected);
+                            completed = true;
+                            break;
+                        }
+                    }
+                }
+                assert!(completed, "at most fourteen four-harmonic steps");
+            }
+        }
+    }
+}
+
+#[test]
+fn reset_cancels_every_partial_stage_and_idle_steps_mute() {
+    for stop_after in 0..=14 {
+        let mut a = Box::<State>::new_uninit();
+        let mut b = Box::<State>::new_uninit();
+        let state = State::init_in_place(&mut a, 9);
+        let fresh = State::init_in_place(&mut b, 9);
+        let mut output = [1234; FRAME_SAMPLES];
+        assert_eq!(state.begin(&bits(119)), Ok(()));
+        for step in 0..stop_after {
+            assert_eq!(
+                state.step_pcm(&mut output),
+                (step == 13).then_some(DecodeStatus::Decoded)
+            );
+        }
+        state.reset(9);
+        assert_eq!(
+            state.step_pcm(&mut output),
+            Some(DecodeStatus::NumericalFault)
+        );
+        assert_eq!(output, [0; FRAME_SAMPLES]);
+        let mut expected = [0; FRAME_SAMPLES];
+        assert_eq!(
+            state.decode_pcm(&bits(64), &mut output),
+            DecodeStatus::Decoded
+        );
+        assert_eq!(
+            fresh.decode_pcm(&bits(64), &mut expected),
+            DecodeStatus::Decoded
+        );
+        assert_eq!(output, expected);
+    }
+}
+
+#[test]
+fn pending_replacement_and_invalid_starts_cannot_publish_stale_pcm() {
+    let mut storage = Box::<State>::new_uninit();
+    let state = State::init_in_place(&mut storage, 1);
+    for stop_after in 0..14 {
+        state.reset(1);
+        assert_eq!(state.begin(&bits(119)), Ok(()));
+        let mut output = [1234; FRAME_SAMPLES];
+        for _ in 0..stop_after {
+            assert_eq!(state.step_pcm(&mut output), None);
+        }
+        assert_eq!(state.begin(&bits(64)), Err(DecodeStatus::NumericalFault));
+        assert_eq!(
+            state.step_pcm(&mut output),
+            Some(DecodeStatus::NumericalFault)
+        );
+        assert_eq!(output, [0; FRAME_SAMPLES]);
+    }
+    for (input, expected) in [
+        ([255; 49], DecodeStatus::InvalidBits),
+        (bits(120), DecodeStatus::Erasure),
+        (bits(126), DecodeStatus::UnsupportedTone),
+    ] {
+        assert_eq!(state.begin(&input), Err(expected));
+        let mut output = [1234; FRAME_SAMPLES];
+        assert_eq!(
+            state.step_pcm(&mut output),
+            Some(DecodeStatus::NumericalFault)
+        );
+        assert_eq!(output, [0; FRAME_SAMPLES]);
+    }
+    let mut output = [1234; FRAME_SAMPLES];
+    assert_eq!(state.begin(&bits(119)), Ok(()));
+    for _ in 0..14 {
+        state.step_pcm(&mut output);
+    }
+    assert!(output.iter().any(|&x| x != 0));
+    assert_eq!(
+        state.step_pcm(&mut output),
+        Some(DecodeStatus::NumericalFault)
+    );
+    assert_eq!(output, [0; FRAME_SAMPLES]);
 }

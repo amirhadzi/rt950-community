@@ -42,6 +42,14 @@ Changes by the RT-950 community project, December 2026:
    optimize its sample loops. Parameter decoding and the bridge retain `-Os`.
    No fast-math or timing-limit relaxation is used. Host checks follow the same
    compiler policy; native timing still requires measurement on the handset.
+9. Split synthesis into global phase preparation and consecutive whole-harmonic
+   ranges. The bridge processes at most four harmonics per step, accumulating
+   in its existing PCM scratch buffer. Four progress bytes record the next and
+   final harmonics and pending state. Final validation/history commit and output
+   conversion occur only on completion; reset and terminal errors cancel partial
+   work. The whole-unit API wraps the same stages. This preserves arithmetic,
+   random-call and accumulation order while allowing a caller to budget work
+   across ADC wakes. It does not relax per-call or cumulative timing limits.
 
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

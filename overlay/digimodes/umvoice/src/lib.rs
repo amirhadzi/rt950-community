@@ -14,7 +14,7 @@ mod codec {
     /// final storage with `init_in_place`; there is no large value constructor.
     #[repr(C, align(4))]
     pub struct State {
-        words: [u32; 1034],
+        words: [u32; 1035],
     }
 
     /// A return value describes codec processing, not over-air payload integrity.
@@ -29,6 +29,8 @@ mod codec {
 
     unsafe extern "C" {
         fn umvoice_init(state: *mut State, seed: u32);
+        fn umvoice_begin(state: *mut State, bits: *const u8) -> i32;
+        fn umvoice_step_pcm(state: *mut State, out: *mut i16) -> i32;
         fn umvoice_decode_float(state: *mut State, bits: *const u8, out: *mut f32) -> i32;
         fn umvoice_decode_pcm(state: *mut State, bits: *const u8, out: *mut i16) -> i32;
     }
@@ -55,10 +57,37 @@ mod codec {
             }
         }
 
-        /// Clear speech history and reset the instance's pseudo-random sequence.
+        /// Cancel partial synthesis, clear history and reset the random sequence.
         pub fn reset(&mut self, seed: u32) {
             // SAFETY: exclusive initialized state with the verified C layout.
             unsafe { umvoice_init(self, seed) }
+        }
+
+        /// Prepare one unit without publishing PCM. Includes parameter decoding,
+        /// enhancement and global phase initialization, but no harmonic samples.
+        /// An error clears history; the caller must publish silence if needed.
+        /// Beginning while another unit is pending fails and cancels that unit.
+        pub fn begin(&mut self, bits: &[u8; FRAME_BITS]) -> Result<(), DecodeStatus> {
+            // SAFETY: exclusive initialized state and a fixed-size input. C
+            // validates bits and rejects replacement of pending synthesis.
+            match unsafe { umvoice_begin(self, bits.as_ptr()) } {
+                0 => Ok(()),
+                value => Err(status(value)),
+            }
+        }
+
+        /// Process at most four complete harmonics. `None` leaves `out` untouched.
+        /// Completion validates, scales and writes all samples, commits history,
+        /// then returns `Some(Decoded)`. Errors write silence and clear history.
+        /// Stepping an idle/completed/reset instance returns `NumericalFault`.
+        /// The final validation/commit belongs to this call's timing budget.
+        pub fn step_pcm(&mut self, out: &mut [i16; FRAME_SAMPLES]) -> Option<DecodeStatus> {
+            // SAFETY: exclusive state/output with fixed lengths. Pending calls
+            // write no output; every terminal path writes all output elements.
+            match unsafe { umvoice_step_pcm(self, out.as_mut_ptr()) } {
+                5 => None,
+                value => Some(status(value)),
+            }
         }
 
         /// Decode one 20 ms unit. Each input byte must be zero or one.
@@ -87,7 +116,7 @@ mod codec {
         }
     }
 
-    const _: () = assert!(core::mem::size_of::<State>() == 4136);
+    const _: () = assert!(core::mem::size_of::<State>() == 4140);
     const _: () = assert!(core::mem::align_of::<State>() == 4);
 }
 

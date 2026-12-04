@@ -33,6 +33,34 @@ static void synthesis_boundaries(void) {
     }
 }
 
+static void staged_corruption(void) {
+    umvoice_state state;
+    uint8_t bits[49]={0};
+    int16_t pcm[160];
+    pitch(bits,119);
+    for(int fault=0;fault<4;++fault) {
+        umvoice_init(&state,1);
+        assert(umvoice_begin(&state,bits)==0);
+        if (fault==0) state.next_harmonic=0;
+        if (fault==1) state.next_harmonic=57;
+        if (fault==2) state.last_harmonic=255;
+        if (fault==3) state.pending=2;
+        for(int i=0;i<160;++i) pcm[i]=1234;
+        assert(umvoice_step_pcm(&state,pcm)==4);
+        for(int i=0;i<160;++i) assert(pcm[i]==0);
+        assert(!state.pending);
+    }
+    umvoice_init(&state,1);
+    assert(umvoice_begin(&state,bits)==0);
+    assert(umvoice_step_pcm(&state,pcm)==5);
+    state.pcm[5]=NAN;
+    int status=5;
+    for(int i=0;i<14 && status==5;++i) status=umvoice_step_pcm(&state,pcm);
+    assert(status==4);
+    for(int i=0;i<160;++i) assert(pcm[i]==0);
+    assert(!state.pending);
+}
+
 int main(void) {
     umvoice_state state;
     float pcm[160];
@@ -63,6 +91,7 @@ int main(void) {
     assert(umvoice_decode_float(&state,bits,pcm)==3);
     for(int i=0;i<160;++i) assert(pcm[i]==0.0f);
     synthesis_boundaries();
+    staged_corruption();
     puts("umvoice ASan/UBSan generated-bit checks passed");
     return 0;
 }

@@ -157,48 +157,14 @@ umvoice_mbe_spectralAmpEnhance (umvoice_parms * cur_mp)
     }
 }
 
-void
-umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_parms * prev_mp, uint32_t *rng)
+int
+umvoice_mbe_synthesis_begin (float *aout_buf, umvoice_parms * cur_mp, umvoice_parms * prev_mp, uint32_t *rng)
 {
-
-  int i, l, n, maxl;
-  enum { uvquality = 1 };
-  float *Ss, loguvquality;
-  float C1, C2, C3, C4;
-  float deltaphil, deltawl, thetaln, aln;
+  int l, n, maxl;
+  float *Ss;
   int numUv;
-  float cw0, pw0, cw0l, pw0l;
-  float uvsine, uvrand, uvthreshold, uvthresholdf;
-  float uvstep, uvoffset;
-  float qfactor;
-  float rphase[uvquality], rphase2[uvquality];
-  umvoice_mbe_osc voiced_old, voiced_new, unvoiced_old[uvquality], unvoiced_new[uvquality];
-
+  float cw0, pw0;
   const int N = 160;
-
-  uvthresholdf = (float) 2700;
-  uvthreshold = ((uvthresholdf * M_PI) / (float) 4000);
-
-  // voiced/unvoiced/gain settings
-  uvsine = (float) 1.3591409f *M_E;
-  uvrand = (float) 2.0f;
-
-  // One unvoiced oscillator per harmonic bounds native synthesis work.
-  // Host tests use the same policy; no runtime configuration or error I/O.
-  // calculate loguvquality
-  if (uvquality == 1)
-    {
-      loguvquality = (float) 1 / M_E;
-    }
-  else
-    {
-      loguvquality = logf ((float) uvquality) / (float) uvquality;
-    }
-
-  // calculate unvoiced step and offset values
-  uvstep = (float) 1.0f / (float) uvquality;
-  qfactor = loguvquality;
-  uvoffset = (uvstep * (float) (uvquality - 1)) / (float) 2;
 
   // count number of unvoiced bands
   numUv = 0;
@@ -255,7 +221,39 @@ umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_
         }
     }
 
-  for (l = 1; l <= maxl; l++)
+  return maxl;
+}
+
+/* Complete each harmonic before yielding, so oscillator state stays local.
+ * Calls must cover consecutive, non-overlapping ranges in increasing order. */
+void
+umvoice_mbe_synthesis_range (float *aout_buf, umvoice_parms * cur_mp, umvoice_parms * prev_mp, uint32_t *rng, int first, int last)
+{
+  int i, l, n;
+  enum { uvquality = 1 };
+  float *Ss, loguvquality;
+  float C1, C2, C3, C4;
+  float cw0, pw0, cw0l, pw0l;
+  float uvsine, uvrand, uvthreshold, uvthresholdf;
+  float uvstep, uvoffset;
+  float qfactor;
+  float rphase[uvquality], rphase2[uvquality];
+  umvoice_mbe_osc voiced_old, voiced_new, unvoiced_old[uvquality], unvoiced_new[uvquality];
+  const int N = 160;
+
+  uvthresholdf = (float) 2700;
+  uvthreshold = ((uvthresholdf * M_PI) / (float) 4000);
+  uvsine = (float) 1.3591409f *M_E;
+  uvrand = (float) 2.0f;
+  // Fixed quality one in both host and ARM builds.
+  loguvquality = (float) 1 / M_E;
+  uvstep = (float) 1.0f / (float) uvquality;
+  qfactor = loguvquality;
+  uvoffset = (uvstep * (float) (uvquality - 1)) / (float) 2;
+  cw0 = cur_mp->w0;
+  pw0 = prev_mp->w0;
+
+  for (l = first; l <= last; l++)
     {
       cw0l = (cw0 * (float) l);
       pw0l = (pw0 * (float) l);
@@ -406,4 +404,11 @@ umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_
             }
         }
     }
+}
+
+void
+umvoice_mbe_synthesizeSpeechf (float *aout_buf, umvoice_parms * cur_mp, umvoice_parms * prev_mp, uint32_t *rng)
+{
+  int last = umvoice_mbe_synthesis_begin(aout_buf, cur_mp, prev_mp, rng);
+  umvoice_mbe_synthesis_range(aout_buf, cur_mp, prev_mp, rng, 1, last);
 }
