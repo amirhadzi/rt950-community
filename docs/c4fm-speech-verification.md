@@ -1335,3 +1335,93 @@ deferred before it starts. Both RF checks restored the original records,
 baud and Home state and closed the port. Native intelligible speech remains
 unverified; the next work is reducing active receive cost while retaining the
 existing timing and memory limits.
+
+## Active receiver optimization and staged preparation
+
+The MLSE detector now evaluates its four predecessors explicitly and retains
+the first minimum-cost state during the same pass. Unsigned metric comparisons,
+unreachable-state handling and tie order remain unchanged. A cached reciprocal
+also replaces per-symbol division during sample normalization. One remainder
+correction recovers the exact quotient before the existing nearest-even rounding
+and sign handling. The cache occupies padding: Fit remains 32 bytes and the
+adaptive receiver remains 1,992 bytes. Model-table quantization is unchanged.
+
+Both optimizations together preserve complete frame bytes, headers, timestamps,
+voice fields, callback blocks and counters on all 15 retained inputs. Additional
+normalization checks cover every signed 16-bit sample for three fitted channels
+and denominator, rounding and range boundaries. The survivor change alone
+reduced the continuous-MLSE host benchmark by 10.8%; recorded DN inputs improved
+by 2.5-3.7%. These are host measurements, not handset timing results.
+
+The survivor-only image `c11638010c7e93ff` passed the full 51 Rust suites with
+1,761 executions and five Python suites with 60 tests. Its raw application is
+1,033,332 bytes. Static RAM and the nested stack bound are unchanged. The strict
+comparison against the corrected-level image passed, including the 176-byte
+masked refill chain. This intermediate image was retained but not installed.
+
+Codec preparation is now available as bounded stages. Its 620-byte workspace
+shares the existing 640-byte float output area before synthesis begins; codec
+state remains 4,140 bytes. A valid unit needs at most one staged start and 48
+advances, including harmonic synthesis. The synchronous interfaces retain their
+previous behavior. Native playback uses the staged interface and permits up to
+64 calls per wake, stopping after one completed unit or at a timing boundary.
+
+Every staged call reserves 1 ms. The cumulative 4 ms codec/DAC limit, 6.5 ms
+whole-wake limit, minimum clock and additional deferred-refill reserve remain
+intact. The old 2.5 ms start gate reserved 4 ms for indivisible preparation;
+the new admission rule is coupled to the staged interface. It must not be used
+with the old synchronous start. Deferred refill still cannot begin replacement
+work after cancellation.
+
+Checks cover 21,224 exact status, Ready-state, final-state and PCM comparisons,
+4,806 whole-frame comparisons through each output interface, sanitizer runs
+and reset at every stage boundary. Independent exceptional-history checks
+also match the previous implementation. Fifteen core tests and three scheduler
+tests pass, including 180 deferred-refill combinations. The old scheduler fails
+the new 4,205 us receive-delay regression at the intended start assertion.
+
+The combined image `1b17f5350c5767a2` passed 51 Rust suites with 1,766 executions
+and five Python suites with 60 tests. Its raw application is 1,033,780 bytes,
+512 bytes larger than the corrected-level build. The package retains 2,048
+free bytes and 460 padding bytes. Static RAM is unchanged at 72,564 bytes.
+
+The native C stack bound falls from 1,776 to 656 bytes. The conservative whole
+firmware bound nevertheless rises by 16 bytes to 24,624: the shared DSP feed
+frame grows from 832 to 848 bytes on the existing SSTV setup path. The full
+1,088-byte reserve remains intact, with 28 additional bytes. Fast flash uses
+241,180 of its 245,760-byte budget. Boot-picture preservation checks pass.
+
+The original strict comparison rejects the changed scheduler source as
+expected, and that result is retained. Separate compiled review confirms all
+eight protected audio helpers, the 349-instruction masked path and its
+176-byte stack chain, ADC/DAC interrupts, startup and initialized SRAM are
+unchanged. The native call site reaches staged preparation; the large
+synchronous wrappers are absent. The compiled scheduler retains its timing,
+route, PTT and deferred-copy checks.
+
+These checks support a guarded receive-only trial, not a formal 1 ms worst-case
+execution-time claim. Device timing under active RF and intelligible speaker
+output remain unverified.
+
+The combined build was subsequently installed and read back successfully.
+Settings, channel and APRS records, Hacker theme and calibration were retained.
+The first reference clip processed all 420 units without rejection, overflow,
+discarded work, budget failure or late ADC/DAC event. The longest staged start
+was 70 us, compared with 978 us for synchronous preparation in the previous
+matching clip. Remaining preparation now runs in advance calls; this comparison
+does not mean the same proportion of total codec work was removed. The longest
+advance was 627 us. All units completed in one or two ADC wakes, with no begin
+deferral and pre-synthesis time of 1,930-2,461 us.
+
+The second clip processed all 290 units with the expected 279 decoded and 11
+rejected outcomes. Its longest start and advance were 154 and 622 us. Again,
+all decisions completed in one or two wakes, with no overflow, discarded work,
+begin deferral, budget failure or late ADC/DAC event. Pre-synthesis time was
+1,840-2,409 us. The boot-wide maximum charged codec/DAC slice was 3,549 us.
+
+Each finite reference clip had one expected empty tail underflow, without an
+RF terminator. Both recorded one DAC start and continuing DMA activity, and
+restored the exact records, baud and Home state before closing the port.
+These were automated tests with receive search running and no coordinated RF
+signal. The operator was unavailable to listen. Active-signal throughput and
+physical speaker intelligibility therefore remain open checks.
