@@ -335,6 +335,37 @@ fn late_range_error_discards_all_provisional_symbols() {
 }
 
 #[test]
+fn idle_fec_preserves_candidate_delay_and_resumes_after_idle() {
+    let mut receiver = AdaptiveReceiver::new();
+    for _ in 0..100 {
+        receiver.service_fec(&mut |_| panic!("idle FEC emitted a header"));
+    }
+    assert!(receiver.fec.idle());
+    assert_eq!(receiver.stats.fec_attempts, 0);
+    let Capture::Legacy(legacy) = &mut receiver.capture else {
+        unreachable!()
+    };
+    legacy.lanes[2].flags = READY;
+    for remaining in (1..=4).rev() {
+        receiver.service_fec(&mut |_| panic!("FEC started before phase selection"));
+        assert!(receiver.fec.idle());
+        assert_eq!(receiver.stats.fec_attempts, 0);
+        let Capture::Legacy(legacy) = &receiver.capture else {
+            unreachable!()
+        };
+        assert_eq!(legacy.candidate_wait, remaining);
+    }
+    receiver.service_fec(&mut |_| panic!("incomplete FICH emitted a header"));
+    assert!(!receiver.fec.idle());
+    assert_eq!(receiver.stats.fec_attempts, 1);
+    for _ in 0..110 {
+        receiver.service_fec(&mut |_| {});
+    }
+    assert!(receiver.fec.idle());
+    assert_eq!(receiver.stats.fec_attempts, 1);
+}
+
+#[test]
 fn actual_waveforms_are_chunk_and_timestamp_wrap_equivalent() {
     let symbols = [
         fixtures::frame([0x60, 3, 2, 0], false),

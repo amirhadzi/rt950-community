@@ -681,7 +681,10 @@ impl AdaptiveReceiver {
         if self.fec.idle() {
             match &mut self.capture {
                 Capture::Legacy(legacy) => {
-                    if legacy.candidate_wait == 0 && legacy.lanes.iter().any(LegacyLane::ready) {
+                    if legacy.candidate_wait == 0 {
+                        if !legacy.lanes.iter().any(LegacyLane::ready) {
+                            return;
+                        }
                         legacy.candidate_wait = 5;
                     }
                     legacy.candidate_wait = legacy.candidate_wait.saturating_sub(1);
