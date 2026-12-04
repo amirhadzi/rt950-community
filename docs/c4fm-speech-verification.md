@@ -5,10 +5,11 @@ confirmed both the first reference rendering and the lighter quality-one
 rendering by listening. Host decoding of separate handset RF recordings also
 produced recognisable speech. The installed adaptive speech build processed all
 420 injected units in the first fixture and the expected 279 of 290 in the
-second, with nonzero PCM and fresh DAC DMA activity. A controlled carrier test
-with the transmitter microphone disconnected confirmed faint recorded speech
-from the handset. Clear native playback and intelligible live C4FM reception
-remain unresolved. This work does not add digital transmission.
+second, with nonzero PCM and fresh DAC DMA activity. The playback-gain build
+plays the known reference intelligibly during a controlled ordinary-FM carrier
+test with the transmitter microphone disconnected. The same reference is
+masked by noise during a C4FM carrier, and intelligible live C4FM reception
+remains unresolved. This work does not add digital transmission.
 
 ## Supported input
 
@@ -1523,3 +1524,32 @@ The gain build was then installed successfully. The reported build matches,
 settings, channel and APRS records are unchanged, and Hacker theme and
 calibration remain valid. The radio returned Home and the serial port closed.
 No listening result is claimed for the new level until a separate trial.
+
+The isolated second-reference trial subsequently passed with all 290 input
+units, the expected 279 decoded and 11 rejected outcomes, no discarded work,
+overflow, budget faults or late ADC/DAC events, and one expected empty tail
+underflow. The operator heard clearly louder, understandable recorded speech
+at the same volume setting. All decisions completed in one or two wakes;
+the longest staged start and advance were 97 and 646 us.
+
+A separate live DN transmission still produced noise without recognisable
+words: 730 RF units, 656 decoded, 73 rejected, 16 underflows and no overflow,
+budget fault or late ADC/DAC event. One accepted unit is not assigned a
+disposition by these aggregate counters.
+
+The same injected reference was then played during a confirmed DN carrier,
+again with the transmitter microphone disconnected. The frozen session
+accounts for all 290 decisions in one, two and three wakes (98, 186 and six),
+without discarded work, pending underflow, budget failure or late ADC/DAC event.
+Its raw PCM peak and DMA-activity count match the ordinary-FM trial. The
+operator heard noise and described any voice as buried in it. The generic
+assessment is retained as failed because five RF units and one extra decode
+arrived between its baseline snapshot and the injected session; the frozen
+session measurements are separate evidence.
+
+This comparison supports receiver audio masking the native playback, rather
+than loss of injected codec work, as a remaining problem. It does not locate
+the analogue summing point or prove that an independent receiver-audio mute
+exists. All three trials restored the original records, baud and Home state
+and closed the serial port. Live reception also still has rejected units and
+continuity gaps that the playback gain does not address.
