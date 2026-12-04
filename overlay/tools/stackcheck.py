@@ -120,14 +120,16 @@ def functions(elf):
                 sizes.setdefault(int(fields[1], 16) & ~1, set()).add(size)
     bounds = {a: a + next(iter(v)) for a, v in sizes.items() if len(v) == 1}
     out = subprocess.run(["arm-none-eabi-objdump", "-d", "--no-show-raw-insn", elf], capture_output=True, text=True, check=True).stdout
-    funcs, cur, restored = {}, None, 0
+    funcs, cur, restored, restore_start = {}, None, 0, None
+    direct_entries = set()
     for line in out.splitlines():
         m = HDR.match(line)
         if m:
             a = int(m.group(1), 16)
-            cur = {"name": m.group(2), "addr": a, "frame": 0, "calls": set(), "self_grows": False, "end": bounds.get(a)}
+            cur = {"name": m.group(2), "addr": a, "frame": 0, "calls": set(), "self_grows": False, "self_tails": [], "end": bounds.get(a)}
             funcs[cur["addr"]] = cur
             restored = 0
+            restore_start = None
             continue
         address = re.match(r"\s*([0-9a-f]+):", line)
         if cur is not None and address and cur["end"] is not None and int(address[1], 16) >= cur["end"]:
@@ -146,7 +148,7 @@ def functions(elf):
             restore = (8 if d else 4) * n
         elif base == "add" and re.match(r"sp, (sp, )?#", args):
             restore = int(re.search(r"#(\d+)", args).group(1))
-        elif re.search(r"\[sp\], #(\d+)", args):
+        elif base in ("ldr", "str", "ldrd", "strd", "ldrb", "strb", "ldrh", "strh", "ldrsb", "ldrsh") and re.search(r"\[sp\], #(\d+)", args):
             restore = int(re.search(r"\[sp\], #(\d+)", args).group(1))
         if ins.startswith("push") or ins.startswith("stmdb") and args.startswith("sp!"):
             cur["frame"] += 4 * regs(args)[0]
@@ -157,17 +159,34 @@ def functions(elf):
             cur["frame"] += int(re.search(r"#(\d+)", args).group(1))
         elif re.search(r"\[sp, #-(\d+)\]!", args):
             cur["frame"] += int(re.search(r"\[sp, #-(\d+)\]!", args).group(1))
-        elif linked or base in BRANCHES:
-            m2 = re.match(r"([0-9a-f]+) <", args)
+        elif linked or base in BRANCHES or base in ("cbz", "cbnz"):
+            m2 = re.search(r"(?:^|,\s*)([0-9a-f]+) <", args)
             if m2:
                 target = int(m2.group(1), 16)
                 cur["calls"].add(target)
-                if target == cur["addr"] and (linked or restored < cur["frame"]):
-                    cur["self_grows"] = True
-        restored = restored + restore if restore else 0
+                direct_entries.add(target)
+                if target == cur["addr"]:
+                    if linked:
+                        cur["self_grows"] = True
+                    else:
+                        cur["self_tails"].append((restore_start, int(address[1], 16), restored))
+        if restore:
+            if restored == 0:
+                restore_start = int(address[1], 16)
+            restored += restore
+        else:
+            restored, restore_start = 0, None
     for f in funcs.values():
+        for start, tail, restored in f["self_tails"]:
+            # A byte total is insufficient if another direct branch can enter
+            # after the first restore, including directly at the self-tail.
+            # Targets at the first restore execute the complete epilogue.
+            complete = start is not None and restored == f["frame"]
+            if f["frame"] and (not complete or any(start < t <= tail for t in direct_entries)):
+                f["self_grows"] = True
         # Keep linked calls and self branches without a complete immediately
-        # preceding epilogue. Only proven restored tails/zero-frame loops vanish.
+        # preceding unconditional epilogue with no alternate entry partway in.
+        # Only proven restored tails/zero-frame loops vanish.
         f["calls"] = {t for t in f["calls"] if t in funcs and (t != f["addr"] or f["self_grows"])}
     return funcs
 

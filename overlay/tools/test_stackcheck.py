@@ -134,6 +134,46 @@ class RecordedRecursion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "function extent"):
             stackcheck.deepest({0: {"name": "unknown", "end": None, "frame": 0, "calls": set()}}, 0)
 
+    def test_tail_epilogue_cannot_be_entered_partway_through(self):
+        for branch, target, grows in (("beq", 0x6008, True), ("beq", 0x6006, True),
+                                      ("cbz", 0x6006, True), ("beq", 0x6004, False)):
+            operand = ("r0, " if branch == "cbz" else "") + f"{target:x} <tail+offset>"
+            disassembly = f"""00006000 <tail>:
+    6000:\tpush\t{{r4, r5, r6, lr}}
+    6002:\t{branch}\t{operand}
+    6004:\tpop\t{{r4, r5}}
+    6006:\tpop\t{{r6, lr}}
+    6008:\tb.w\t6000 <tail>
+"""
+            symbols = "1: 00006001 12 FUNC LOCAL DEFAULT 1 tail"
+            with patch.object(stackcheck.subprocess, "run", side_effect=[SimpleNamespace(stdout=symbols), SimpleNamespace(stdout=disassembly)]):
+                funcs = stackcheck.functions("unused")
+            self.assertEqual(0x6000 in funcs[0x6000]["calls"], grows, (branch, target))
+
+    def test_conditional_post_index_is_not_a_proven_restore(self):
+        disassembly = """00006000 <tail>:
+    6000:\tstr.w\tr8, [sp, #-4]!
+    6004:\tldreq.w\tr8, [sp], #4
+    6008:\tb.w\t6000 <tail>
+"""
+        symbols = "1: 00006001 12 FUNC LOCAL DEFAULT 1 tail"
+        with patch.object(stackcheck.subprocess, "run", side_effect=[SimpleNamespace(stdout=symbols), SimpleNamespace(stdout=disassembly)]):
+            funcs = stackcheck.functions("unused")
+        self.assertEqual(funcs[0x6000]["calls"], {0x6000})
+
+    def test_later_function_branch_into_self_tail_is_not_missed(self):
+        disassembly = """00006000 <tail>:
+    6000:\tpush\t{r4, lr}
+    6002:\tpop\t{r4, lr}
+    6004:\tb.w\t6000 <tail>
+00007000 <other>:
+    7000:\tb.w\t6004 <tail+0x4>
+"""
+        symbols = "1: 00006001 8 FUNC LOCAL DEFAULT 1 tail\n2: 00007001 4 FUNC LOCAL DEFAULT 1 other"
+        with patch.object(stackcheck.subprocess, "run", side_effect=[SimpleNamespace(stdout=symbols), SimpleNamespace(stdout=disassembly)]):
+            funcs = stackcheck.functions("unused")
+        self.assertEqual(funcs[0x6000]["calls"], {0x6000})
+
 
 if __name__ == "__main__":
     unittest.main()

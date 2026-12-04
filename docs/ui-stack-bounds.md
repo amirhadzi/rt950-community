@@ -6,7 +6,9 @@ An unrecognised call cycle fails the check. Sorting calls only makes the report
 stable; it is not the recursion bound.
 Only instructions within unambiguous ELF function extents are used, excluding
 linker fill that can resemble branches. An unlinked self-branch is omitted only
-for a zero-frame loop or a complete immediately preceding stack restoration.
+for a zero-frame loop or a complete immediately preceding unconditional stack
+restoration. Direct branch targets may enter at the first restore, but none may
+enter later in the epilogue or at the self-tail and skip restores.
 Single-register stack pre-index saves and post-index restores are counted too.
 
 `canvas::Rec` accepts at most four nested `OP_BAND` records. A fifth entry marks
