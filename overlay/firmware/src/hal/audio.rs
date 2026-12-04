@@ -7,12 +7,13 @@
 //!   so the trigger is TMR4 CH4, the other timer compare ADC1's ordinary group takes. Only its internal compare
 //!   event is used: TMR4 CH4's pin, PB9 (Bluetooth power), stays a general-purpose output, so the channel's
 //!   output never reaches it.
-//! - **Playback:** DAC1 (PA4, output buffer off as stock), triggered by TMR6's update at
+//! - **Playback:** DAC1 (PA4, output buffer off for TX as stock), triggered by TMR6's update at
 //!   [`ferrite_core::audio::DAC_HZ`], DMA2 channel 3 from [`DAC_BUF`]; each half played signals [`DAC_HALF`] for
 //!   the DSP task to refill. PC12 high routes DAC1 into the BK4829's microphone input while it plays, low after
 //!   (stock: set at 0x080064EA, cleared at 0x08006578).
 //!   With `c4fm-speech`, receive playback uses the same DAC buffer at 8 kHz with
-//!   PC12 low. The radio task owns speaker-amplifier routing and authorization.
+//!   PC12 low and the output buffer on, like the local beep path. The radio task
+//!   owns speaker-amplifier routing and authorization.
 //!
 //! The software reads (battery PA1, mic level PA0, the sensors: [`super::adc::read`]) go through ADC1's preempted
 //! group, so they run between captures without stopping them. All of it is bench-confirm: nothing here has run
@@ -231,8 +232,10 @@ fn play_start_at(hz: u32, inject: bool) {
     wr(c + CH_DTCNT, DAC_BUF.len() as u32);
     wr(c + CH_CTRL, DMA_DTD_M2P | DMA_MINCM | DMA_LM | DMA_PWIDTH_16 | DMA_MWIDTH_16 | DMA_CHPL_HIGH | DMA_HDTIEN | DMA_FDTIEN);
     modify(c + CH_CTRL, 0, DMA_EN);
-    // DAC1: channel 2 (the PA drive, `hal::pa`) left exactly as it is.
-    modify(DAC_CTRL, !DAC_CTRL_CH2_MASK, DAC_CTRL_EN1 | DAC_CTRL_TEN1 | DAC_CTRL_TSEL1_TMR6 | DAC_CTRL_D1OBDIS | DAC_CTRL_D1DMAEN);
+    // RX uses the buffered speaker path, like tone::start. TX retains stock's
+    // unbuffered mic path. Channel 2 (the PA drive, `hal::pa`) is untouched.
+    let buffer = if inject { DAC_CTRL_D1OBDIS } else { 0 };
+    modify(DAC_CTRL, !DAC_CTRL_CH2_MASK, DAC_CTRL_EN1 | DAC_CTRL_TEN1 | DAC_CTRL_TSEL1_TMR6 | buffer | DAC_CTRL_D1DMAEN);
     wr(TMR6 + TMR_DIV, 0);
     wr(TMR6 + TMR_PR, reload(hz) - 1);
     wr(TMR6 + TMR_CTRL2, TMR_CTRL2_PTOS_OVF);
