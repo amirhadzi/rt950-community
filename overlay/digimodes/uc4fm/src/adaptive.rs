@@ -129,6 +129,42 @@ impl Search {
             sample
         })
     }
+    fn current_pair(&self) -> [i16; 2] {
+        // Called after push: the oldest sample of the just-updated phase is
+        // four positions after next, regardless of the wrapping clock.
+        let mut first = usize::from(self.next) + 4;
+        if first >= 100 {
+            first -= 100;
+        }
+        let mut second = first + 5;
+        if second >= 100 {
+            second -= 100;
+        }
+        [self.samples[first], self.samples[second]]
+    }
+    #[optimize(speed)]
+    fn current_dot(&self) -> i32 {
+        let mut index = usize::from(self.next) + 4;
+        if index >= 100 {
+            index -= 100;
+        }
+        let mut dot = 0;
+        for &expected in &SYNC {
+            dot += i32::from(expected) * i32::from(self.samples[index]);
+            index += 5;
+            if index >= 100 {
+                index -= 100;
+            }
+        }
+        dot
+    }
+    fn scalar_possible(&self, phase: usize, dot: i32) -> bool {
+        let sum = self.sums[phase];
+        scalar_candidate(
+            i64::from(20 * dot - 12 * sum),
+            20 * self.energies[phase] - i64::from(sum) * i64::from(sum),
+        )
+    }
     fn end_time(&self, phase: usize) -> u32 {
         let current = (usize::from(self.next) + 99) % 100 % 5;
         self.time.wrapping_sub(((current + 5 - phase) % 5) as u32)
@@ -143,7 +179,7 @@ impl Search {
             .map(|(&s, &y)| i32::from(s) * i32::from(y))
             .sum()
     }
-    fn coarse_statistics(&self, phase: usize, history: &[i16; 20], dot: i32) -> (i64, i64) {
+    fn coarse_statistics(&self, phase: usize, history: &[i16; 2], dot: i32) -> (i64, i64) {
         // Both gates use the same observed window. Remove its first two
         // samples to obtain the fit's 18-symbol statistics without rescanning.
         let first = i32::from(history[0]);
@@ -849,20 +885,24 @@ impl AdaptiveReceiver {
                 self.fec.reset();
             }
             if self.search.filled[phase] == 20 && (search || self.cohort.scalar_valid) {
-                let history = self.search.history(phase);
-                let dot = Search::dot(&history);
-                if let Some(setup) = self.search.scalar_with_dot(phase, &history, dot) {
-                    // Boundary detection stays live during active FICH and
-                    // the old post-CRC holdoff. Truncated predecessors must
-                    // not consume a successor under an earlier header.
-                    if (self.cohort.scalar_valid && scalar_allowed)
-                        || (!self.cohort.scalar_valid && search)
-                    {
-                        self.scalar_start(phase, setup, &history, &mut emit);
+                let dot = self.search.current_dot();
+                let mut qualified = false;
+                if self.search.scalar_possible(phase, dot) {
+                    let history = self.search.history(phase);
+                    if let Some(setup) = self.search.scalar_with_dot(phase, &history, dot) {
+                        qualified = true;
+                        // Preserve scalar residual failure followed by coarse
+                        // evaluation and the original admission ordering.
+                        if (self.cohort.scalar_valid && scalar_allowed)
+                            || (!self.cohort.scalar_valid && search)
+                        {
+                            self.scalar_start(phase, setup, &history, &mut emit);
+                        }
                     }
-                } else if search {
-                    let (variance, correlation) =
-                        self.search.coarse_statistics(phase, &history, dot);
+                }
+                if !qualified && search {
+                    let pair = self.search.current_pair();
+                    let (variance, correlation) = self.search.coarse_statistics(phase, &pair, dot);
                     if adaptive_fit::coarse(variance, correlation) {
                         // The successor may need the adaptive path even while
                         // its truncated scalar predecessor still owns FEC.

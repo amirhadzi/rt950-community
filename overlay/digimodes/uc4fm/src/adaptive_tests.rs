@@ -126,7 +126,8 @@ fn shared_coarse_statistics_match_independent_full_window_sums() {
             .map(|(&s, &y)| i64::from(s) * i64::from(y))
             .sum();
         let reference = (18 * energy - sum * sum, 18 * dot - 12 * sum);
-        let actual = search.coarse_statistics(phase, &history, Search::dot(&history));
+        let actual =
+            search.coarse_statistics(phase, &[history[0], history[1]], Search::dot(&history));
         assert_eq!(actual, reference, "phase={phase}, tick={tick}");
         assert_eq!(
             adaptive_fit::coarse(actual.0, actual.1),
@@ -363,6 +364,27 @@ fn idle_fec_preserves_candidate_delay_and_resumes_after_idle() {
     }
     assert!(receiver.fec.idle());
     assert_eq!(receiver.stats.fec_attempts, 1);
+}
+
+#[test]
+fn current_ring_statistics_match_materialized_window() {
+    let mut search = Search::new();
+    search.time = u32::MAX - 200;
+    let mut rng = 0x173a_f592u32;
+    for n in 0..100_000 {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let sample = match n % 19 {
+            0 => i16::MIN,
+            1 => i16::MAX,
+            _ => rng as i16,
+        };
+        let phase = search.push(sample);
+        let history = search.history(phase);
+        assert_eq!(search.current_dot(), Search::dot(&history));
+        assert_eq!(search.current_pair(), [history[0], history[1]]);
+    }
 }
 
 #[test]
