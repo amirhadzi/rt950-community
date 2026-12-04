@@ -2,10 +2,11 @@
 
 The offline Fusion DN/V/D2 decoder produces intelligible speech. The operator
 confirmed both the first reference rendering and the lighter quality-one
-rendering by listening. The latest native build completed the first injected
-clip, but the second still loses units during playback. Handset speaker clarity
-and live C4FM speech reception remain separate, unverified checks. This work
-does not add digital transmission.
+rendering by listening. Host decoding of separate handset RF recordings also
+produced recognisable speech. The latest native diagnostic build processed all
+420 injected units and measured nonzero PCM and DAC DMA activity. Handset
+speaker audibility and native C4FM speech reception remain unverified. This
+work does not add digital transmission.
 
 ## Supported input
 
@@ -906,3 +907,33 @@ software-controlled output routing during the injected test. It does not measure
 DAC voltage or sound at the speaker. Records and cable baud were restored, Home
 was reached and COM closed. No RT-950 RF transmission was made. Listening and
 native over-the-air speech remain unverified.
+
+### Additional received-signal checks
+
+Replaying an earlier 89.936-second passive recording with the unchanged frozen
+host model recovered 24 CRC-valid FICH records in five bursts. All identified
+the Data FR type; none supplied DN/V/D2 speech units. The original handset
+receiver had accepted no headers. This recording came from a different RF
+source and receive configuration from the controlled local speech tests.
+Station identity and data payload contents were not decoded.
+
+A second host model, fitted only to each candidate's known sync symbols,
+recovered 13 matching headers. All matched distinct frozen-model headers
+within one 24 kHz sample. One adjacent pair had overlapping payload windows,
+so this comparison used metadata-only mode and extracted no voice. The
+original recording lost four USB blocks, totalling 64 ms, without gap padding.
+Its recovered bursts are incomplete. Three other completed passive recordings
+produced no valid headers with either model.
+
+These are two model variants applied to the same recording with shared FICH
+validators, not independent receivers or proof of native decoding. Captures,
+station details and decoded header bytes remain private.
+
+Two fresh receive-only captures on 4 December used the installed diagnostic
+build and the handset whip indoors. The operator reported that this setup may
+compromise reception. The UHF capture lasted 120.224 seconds with 7,514 USB
+blocks; the VHF capture lasted 120.208 seconds with 7,513 blocks. Neither had
+reported loss or sequence discontinuity. Neither host model recovered a valid
+header, and the handset accepted no RF speech units. These results do not
+establish whether a suitable signal was present. Both sessions restored
+channel, settings, APRS records and cable baud, returned Home and closed COM.
