@@ -677,3 +677,63 @@ No coordinated signal was available. These observations therefore establish
 neither reception success nor a sensitivity or decoder failure. They had no
 codec-budget, ADC-late or DAC-late increments, used no USB audio capture, and
 restored all original records and cable baud before closing the port at Home.
+
+## Local RF controls, 4 December 2026
+
+The operator supplied an FT-991A at a reported 5 W into a dummy load, with the
+RT-950 receiving on its whip at 433.475 MHz. An initial split-frequency setup
+selected a different transmit VFO; those early attempts are not evidence of
+correctly transmitted C4FM. The operator subsequently confirmed split was off.
+
+Ordinary FM voice was intelligible from the RT-950 speaker. A second ordinary
+FM transmission was recorded with the C4FM receiver's Raw9 audio route active;
+the operator also confirmed their words were intelligible in that recording.
+Both recordings had zero reported USB block loss or sequence discontinuity.
+This demonstrates useful received modulation reaches the digital audio input.
+It does not establish accurate C4FM symbol levels or native digital speech.
+
+A fresh, separate transmission reported as C4FM DN was then captured while
+the RT-950 remained on Signals/C4FM. The 53.008-second capture contained 636,096
+samples at 12 kHz in 3,313 blocks, with no reported missing blocks or sequence
+discontinuities. The received level rose during the transmission, but the
+handset accepted no RF speech units or valid FICH. Offline resampling to
+24 kHz and replay also found no sync candidates or valid FICH. USB-only AGC,
+filtering and mu-law encoding are part of this recorded path.
+
+Raw ADC windows show lower-rail hits during both noise and stronger signals.
+One ordinary FM voice window had no rail hits, while stronger Raw9 windows
+had fewer hits than background noise. These observations do not establish
+transmitter overload or a fault caused by the 144 MHz clock. Similar raw
+asymmetry was recorded earlier at 120 MHz.
+
+Some earlier observation windows were interrupted by screen or mode changes.
+The private logger now records and stops on such a departure instead of
+continuing to imply that C4FM acquisition remains active. Stopping restores
+the saved channel and settings, which can return the display to the usual
+APRS memory. The completed FM controls and final DN capture restored their
+records and baud and closed COM. The RT-950 did not transmit.
+
+Live C4FM speech is still unverified. The current investigation is the received
+waveform and sync acquisition, before the successfully exercised native codec.
+Actual recordings, station settings and setup photographs remain private.
+
+An offline diagnostic subsequently recovered valid DN headers from that same
+recording. A fixed five-tap equalizer was fitted using only the middle 16
+symbols of one known 20-symbol sync pattern. All input samples used in the
+fit were inside that sync; no header or voice bits entered the fit. Independent
+least-squares and convolution implementations reproduced the coefficients
+and both corrected PCM files. Candidate selection was exploratory, so other
+frames in this recording are not a blind validation set.
+
+The corrected recording yielded 12 CRC-valid FICH through the unchanged Rust
+receiver, covering three frame numbers. Its correlation, symbol-error, FEC
+and CRC checks were not relaxed. A three-tap correction still yielded none
+through that receiver. Frozen-coefficient checks on noise and the ordinary FM
+controls found no valid headers within the documented search bounds.
+
+The five-tap replay extracted 60 V/D2 voice units, but 29 failed padding checks.
+Only 31 units, or 0.62 seconds, were synthesized across a 7.9-second output
+containing missing-frame and rejected-unit silence. This is evidence of
+recoverable C4FM framing, not intelligible speech. The coefficients remain
+diagnostic until another capture and native-path tests establish their value.
+The installed firmware has not changed.
