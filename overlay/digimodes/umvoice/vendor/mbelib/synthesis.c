@@ -16,6 +16,7 @@
  */
 /* Modified subset: see PATCHES.md. */
 #include <math.h>
+#include <string.h>
 #include "codec.h"
 #undef M_PI
 #undef M_E
@@ -87,6 +88,17 @@ umvoice_mbe_initMbeParms (umvoice_parms * cur_mp, umvoice_parms * prev_mp, umvoi
   umvoice_mbe_moveMbeParms (prev_mp, prev_mp_enhanced);
 }
 
+/* Classify without a floating comparison, so NaNs reach the original powf
+ * without an extra exception. Positive normal inputs use hardware square roots;
+ * subnormals keep the library path regardless of target flush-to-zero mode. */
+static float quarter_power(float x) {
+  uint32_t bits;
+  memcpy(&bits, &x, sizeof(bits));
+  if (bits >= UINT32_C(0x00800000) && bits < UINT32_C(0x7f800000))
+    return sqrtf(sqrtf(x));
+  return powf(x, 0.25f);
+}
+
 void
 umvoice_mbe_spectralAmpEnhance (umvoice_parms * cur_mp)
 {
@@ -110,7 +122,7 @@ umvoice_mbe_spectralAmpEnhance (umvoice_parms * cur_mp)
     {
       if (cur_mp->Ml[l] != 0)
         {
-          Wl[l] = sqrtf (cur_mp->Ml[l]) * powf ((((float) 0.96f * M_PI * ((R2m0 + R2m1) - ((float) 2 * Rm0 * Rm1 * cosf (cur_mp->w0 * (float) l)))) / (cur_mp->w0 * Rm0 * (R2m0 - R2m1))), (float) 0.25f);
+          Wl[l] = sqrtf (cur_mp->Ml[l]) * quarter_power ((((float) 0.96f * M_PI * ((R2m0 + R2m1) - ((float) 2 * Rm0 * Rm1 * cosf (cur_mp->w0 * (float) l)))) / (cur_mp->w0 * Rm0 * (R2m0 - R2m1))));
 
           if ((8 * l) <= cur_mp->L)
             {

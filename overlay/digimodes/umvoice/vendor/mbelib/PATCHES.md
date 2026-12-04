@@ -72,5 +72,15 @@ Changes by the RT-950 community project, December 2026:
     phase preparation, quality and timing guards remain unchanged. Differential
     checks compare PCM, status and every state byte after each stage.
 
+13. Evaluate the enhancement quarter power with two square roots only for
+    positive normal floats. Classify by copied representation bits, without a
+    floating comparison; signed zeros, subnormals, negatives, infinities and
+    NaNs retain `powf(x, 0.25f)`. The library therefore still supplies exceptional
+    results and side effects. Normal values can round differently from `powf`;
+    this change does not promise bit-identical float state or PCM. No fast-math,
+    parameter-limit, quality, RNG or timing-guard change is made. The standalone
+    quarter-power regression checks exceptional return bits, errno and floating
+    flags, plus normal-input rounding against the host library.
+
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

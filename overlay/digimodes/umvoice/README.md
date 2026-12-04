@@ -112,14 +112,14 @@ allocations or data-dependent retries. Parameter
 and synthesis loops have fixed maximum dimensions, with at most 56 harmonics,
 160 samples per unit and one unvoiced oscillator per harmonic.
 
-With GCC 10.3.1 for Cortex-M4F, the synthesis object contains 4,600 bytes of
+With GCC 10.3.1 for Cortex-M4F, the synthesis object contains 4,672 bytes of
 text and read-only data and the bridge contains 1,162 bytes. The work/publication
 split adds 134 bridge bytes over the prior staged implementation. These object sizes
 do not establish the complete firmware's flash budget; unused entry points
 can be removed at link time. The crate archive has no mutable global state.
 
 Compiler stack reports give 1,224 bytes for parameter decoding and 80 for
-`umvoice_begin`. Its global phase initializer uses 56 bytes. `umvoice_step_pcm`
+`umvoice_begin`. Its global phase initializer uses 64 bytes. `umvoice_step_pcm`
 uses 16 bytes, `umvoice_advance` 32, `umvoice_publish_pcm` 24 and the harmonic range 120.
 The oscillator initializer is inlined. Math callees, the Rust caller and interrupt
 preemption are additional. These are not a complete stack or CPU guarantee.
@@ -146,7 +146,19 @@ gcc $flags -Os -c vendor/mbelib/bridge.c -o bridge.o
 gcc $flags -O3 -c vendor/mbelib/synthesis.c -o synthesis.o
 gcc $flags -O1 tests/safety.c ambe2450.o bridge.o synthesis.o -lm -o safety-test
 ./safety-test
+gcc $flags -O3 tests/quarter_power.c -lm -o quarter-power-test
+./quarter-power-test
 ```
+
+The enhancement quarter power uses two square roots for positive normal
+floats. Other inputs retain `powf`, including subnormals that could depend on
+target flush-to-zero settings. The helper is inlined as integer classification
+and two hardware square roots on Cortex-M4F; its enhancement caller retains
+a 72-byte local frame. The library dependency remains for the fallback.
+`tests/quarter_power.c` compares exceptional return bits, errno and floating
+flags in four rounding modes, and one million positive normal inputs against
+the host library. Normal-input results may round differently, so full codec
+float state and PCM are not guaranteed to match the earlier implementation.
 
 Private host comparisons covered 420 published-example units and 4,096
 generated units. Changing the compiler optimization preserved complete output
@@ -163,6 +175,19 @@ yielding between harmonics preserves accumulation and random-number order.
 The work/publication split repeats that comparison while delaying publication
 and rejecting attempted replacement of each completed frame; final PCM and
 all codec state bytes still match.
+
+The separate quarter-power comparison covered 21,224 stateful units, including
+both published examples, generated inputs, every pitch/HOC row and invalid-input
+recovery. Decoder statuses, RNG and progress matched. Both examples retained
+identical 16-bit PCM; their float-output SNR against the previous implementation
+was 151.55 and 150.37 dB. Generated/extreme inputs changed 224 samples by one
+16-bit count each. Enhanced amplitudes and float PCM can differ; prior-state
+differences were confined to inactive amplitude entries beyond the current
+harmonic count. Active predictor values remained exact in this corpus. Another
+360 direct enhancement cases covered singular energies, tiny amplitudes and
+the existing parameter limits without a finite-classification or post-limit
+acceptance difference. These host checks do not establish universal numerical
+equivalence or handset timing.
 
 On one private published-example clip, automated transcription showed no
 degradation from the quality change. This is a limited regression check,
