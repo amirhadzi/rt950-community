@@ -61,11 +61,11 @@ reduce synthesis work. It needs no heap allocation.
 The host renderer has nine passing validation, ordering, timing, concealment
 and output-bound tests. A separate ASan/UBSan run exercised the host C bridge
 with 20,000 generated valid units plus malformed argument cases. The native
-codec's six Rust tests, strict Clippy check and a separate sanitizer run over
+codec's original six Rust tests, strict Clippy check and a separate sanitizer run over
 12,048 generated units passed. These checks establish software behavior for the
 tested cases, not radio sensitivity or real-time performance.
 
-The native codec state occupies 4,136 bytes. A standalone Cortex-M4F link,
+The original native codec state occupied 4,136 bytes. A standalone Cortex-M4F link,
 including math/runtime support and a small proof entry point, occupied 26,140
 bytes of code and 104 bytes of initialized data. Those figures are not the
 incremental cost of the final firmware. The complete image still needs its own
@@ -179,3 +179,46 @@ the radio returned Home and the port was closed. No RF transmission occurred.
 A successful USB-fed test would still bypass RF reception and payload
 extraction. Speaker intelligibility needs listening confirmation, and live
 Fusion DN speech remains a separate controlled RF test.
+
+## Optimized native speech, 4 December 2026
+
+Private build `43d4db6ca39e5d27` uses quality 1 synthesis, with only the
+synthesis translation unit compiled at `-O3`. The parameter decoder and
+bridge remain at `-Os`; fast-math is disabled. The operator confirmed that
+the optimized offline reference sample was intelligible. This is an offline
+listening result, not confirmation of handset playback.
+
+The full build passed 36 Rust suites with 1,613 test executions and five
+Python suites with 45 tests, plus ARM, flash-placement, nested-stack,
+packaging and backup-aware dry-run checks. The retained native call graph
+passed its strict audit with a deepest C stack bound of 1,800 bytes.
+
+| Resource | Optimized speech build |
+| --- | ---: |
+| Packaged application image | 1,033,216 bytes |
+| Application flash remaining | 3,072 bytes |
+| Fast flash | 240,772 of 245,760 bytes |
+| Static RAM | 72,364 bytes |
+| Stack region | 25,940 bytes |
+| Nested stack bound | 24,416 bytes |
+| Reserve / additional margin | 1,088 / 436 bytes |
+
+Package SHA-256:
+`2d4188cdfa5aefc08d0c4668cb7f0609470a113ffd62e6e90ebdd50db98ab8c8`
+
+Installation and readback succeeded. Settings, channel and APRS records
+matched their saved bytes, with theme 3 selected. Package checks retained
+all 24,499 original boot-picture bytes and 704 repeater records.
+
+The next USB injection attempt accepted ten units and processed six before
+the unchanged timing guard stopped playback. The maximum whole-unit
+synthesis time was 5,494 microseconds, still above the 4,000-microsecond
+limit. The budget counter increased by one; no overflow, underrun, ADC late
+or DAC late increment was recorded. The processor remained at 120 MHz.
+
+This establishes reduced execution time for the tested units, but does not
+establish sustained handset speech. All settings, channel, APRS and cable
+baud were restored, the radio returned Home, and the port was closed. No RF
+transmission occurred. Work now splits synthesis into bounded stages while
+retaining the timing guards; subsequent slice timings must not be compared
+to these whole-unit timings as if they measured the same operation.
