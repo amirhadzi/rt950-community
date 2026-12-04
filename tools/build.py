@@ -197,7 +197,11 @@ def verify_build(args):
             if speech:
                 run(sys.executable, str(ROOT / "tools" / "check_rx_audio.py"),
                     "--source", str(source / "firmware/src/hal/audio.rs"),
-                    "--regs", str(source / "firmware/src/hal/regs.rs"))
+                    "--regs", str(source / "firmware/src/hal/regs.rs"),
+                    "--probe", str(source / "crates/ferrite-core/src/c4voice/probe.rs"))
+                if probe:
+                    run(sys.executable, str(ROOT / "tools" / "check_speech_scheduler.py"),
+                        "--source", str(source / "firmware/src/tasks/speech.rs"))
                 run("cargo", "test", "--locked", "-p", "uc4fm", "--features", "payload", "--test", "receive", "--test", "payload")
                 run("cargo", "test", "--locked", "-p", "umvoice", "--features", "codec", "--test", "receive")
                 voice_features = "c4fm-speech" + (",rx-audio-probe" if probe else "")
