@@ -6,7 +6,7 @@ the existing C4FM selection. Other Fusion payload types and D-STAR speech are
 not decoded. FICH CRC validation does not validate the speech payload.
 
 The native path takes 24 kHz discriminator samples. Its decoder, AMBE state,
-seven compressed units and two 160-sample PCM frames share the DSP decoder slot.
+twelve compressed units and two 160-sample PCM frames share the DSP decoder slot.
 Five units arrive in each complete 100 ms radio frame. Parameter preparation
 and bounded harmonic stages run after ADC work. A unit can span ADC wakes;
 only its completed 160-sample frame becomes playable. At most one unit completes
@@ -14,11 +14,13 @@ per wake. The codec retains one completed lookahead frame in its existing float
 workspace until a PCM slot is free. It can prepare ahead while both PCM slots
 are occupied. The encoded input is released after parameter preparation; result
 counters advance only when its final PCM is published. No PCM slot is overwritten.
-The existing DAC DMA buffer plays 8 kHz PCM after two PCM frames and the
-lookahead frame are ready and Radio grants the route. This third-frame startup
-reserve avoids beginning with only eight milliseconds left in the PCM queue.
-Removing the redundant input-sample cadence fields pays for the extra packed
-queue entry without increasing the speech state. The ADC continues running. PC12 remains low and Radio retains speaker control.
+Normal 8 kHz playback waits for those three completed frames plus seven queued
+encoded units, then Radio grants the route. A terminator or 160 ms of accepted-input
+quiet releases the reserve gate, with a separate escape for fully decoded short
+tails. The five additional packed entries add 35 bytes before alignment. See the
+[startup reserve](c4fm-speech-startup.md) for latency, short-tail handling and
+resource limits. The ADC continues running. PC12 remains low and Radio retains
+speaker control.
 
 The native codec uses one unvoiced oscillator per harmonic, with its synthesis
 file compiled at `-O3`. Its parameter decoder and validation bridge retain
@@ -61,10 +63,12 @@ Counters are cumulative and do not establish intelligibility on their own.
 ## Scheduling checks
 
 Host tests exercise the actual queues with five-unit bursts every 100 ms,
-192-sample ADC wakes, 128-sample DAC halves and a delayed Radio grant. All 704
+192-sample ADC wakes, 128-sample DAC halves and a delayed Radio grant. All 880
 combinations of two/three-wake processing patterns averaging at most 2.5 wakes
 per unit, both DMA phases, eight ADC arrival offsets and tested jitter patterns
-up to plus or minus 8 ms preserve all 420 units and 67,200 samples in order.
+including plus or minus 8 ms and up to 50 ms of added burst delay preserve all
+420 units and 67,200 samples in order. Separate cases cover one-, two- and
+five-unit short streams, termination, quiet timeout and delayed grants.
 A sustained three-wake workload fails the throughput check as expected. These
 synthetic timing checks do not establish the handset's processing speed or
 promise tolerance of arbitrary burst delays. Exact-codec tests separately cover
