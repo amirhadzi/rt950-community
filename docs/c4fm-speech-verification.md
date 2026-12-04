@@ -1250,3 +1250,51 @@ a reproducible 1 kHz signal in the ADC input before or after speaker enable.
 Their low probe level, strong receive noise, USB AGC/companding and approximate
 host-to-sample alignment make weak coupling inconclusive. No independent
 receiver-to-speaker mute path has been established from the available source.
+
+The second injected fixture subsequently passed on the same installed build:
+290 accepted units produced the expected 279 decoded and 11 rejected units,
+with no overflow, budget failure, late ADC/DAC event or discarded work. All
+290 codec decisions completed in one or two ADC wakes. Pre-synthesis time
+ranged from 1,845 to 2,474 us. One empty tail underflow followed the finite
+clip. This was an automated timing test, not a listening confirmation.
+
+An earlier attempt stopped before playback because B was in VFO mode. The
+existing receive-only memory was reselected before the successful run. The
+private beep-control helper now checks that MENU has actually opened a screen
+before sending BACK, to guard against an unexpected Home-screen action. The
+cause of the mode change was not established. Both the precondition failure
+and successful timing report are retained.
+
+A separate one-minute receive-only comparison with USB audio enabled measured
+77-79% awake-time load at 144 MHz, compared with 93-94% before the CPU changes.
+It captured 3,765 blocks, 722,880 samples or 60.24 seconds, with no missing
+blocks or sequence discontinuities. No RF speech unit or timing fault was
+reported. This did not combine USB streaming with speech playback. Cleanup
+restored the original records, baud and Home state and closed the port.
+
+Build `7452419c438b9038` removes the experimental one-eighth output attenuation
+and uses the normal signed PCM range, with listening level set by the volume
+knob. The scheduler model now requires its nonzero input samples to retain
+their amplitude through ordinary and deferred copies. Both tests pass for the
+new production source and reject the old attenuated version. Core DAC tests
+retain their zero and signed endpoint checks.
+
+The same build subtracts the bounded MLSE observation and prediction in i32
+before widening for the unchanged signed square. Independent checks cover all
+196,608 possible residuals and exact output parity on all 15 inputs. The final
+ARM image uses the intended subtraction and signed wide multiply. This is an
+active-receiver optimization; its handset timing benefit is not yet measured.
+
+All 51 Rust suites with 1,761 executions and five Python suites with 60 tests
+passed. The raw application is 1,033,268 bytes, 40 bytes smaller, with 2,048
+packaged bytes free and 972 padding bytes. Static RAM, the nested stack bound
+and its 1,088-byte reserve remain unchanged, with 44 additional stack bytes.
+
+The original strict refill comparison correctly rejected the changed copy
+frame and is retained. A separate review of the exact compiled change checked
+all 65,536 signed input encodings and midpoint silence for missing samples.
+The seven other protected helpers, masks, UART polling, interrupt handlers,
+playback startup and initialized SRAM are unchanged. The copy frame fell from
+56 to 48 bytes and its masked chain from 184 to 176 bytes. Register allocation
+and spill changes were reviewed explicitly. This permits a bounded hardware
+trial; it does not establish speaker intelligibility or active RF headroom.
