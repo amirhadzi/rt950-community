@@ -12,6 +12,12 @@ mod afsk_slot;
 #[cfg(feature = "dv-metadata")]
 pub use afsk_slot::AfskSlot;
 
+#[cfg(feature = "dv-metadata")]
+#[path = "sstv_slot.rs"]
+mod sstv_slot;
+#[cfg(feature = "dv-metadata")]
+pub use sstv_slot::SstvSlot;
+
 #[path = "pager_flex_calibration.rs"]
 mod pager_flex_calibration;
 
@@ -70,7 +76,10 @@ pub enum Decoder {
     Flex(FlexRx, crate::pagerrx::Coupling),
     Pocsag(upocsag::Receiver<80>, crate::pagerrx::Coupling),
     /// SSTV pictures (chapter 27a), while the SSTV screen is open.
+    #[cfg(not(feature = "dv-metadata"))]
     Sstv(usstv::Decoder),
+    #[cfg(feature = "dv-metadata")]
+    Sstv(SstvSlot),
     /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
     Acars(crate::acarsrx::Demod),
     /// Morse in FM audio, while a personal build's reader is up (`hacker`).
@@ -231,6 +240,9 @@ impl Decoder {
     }
 
     pub fn sstv() -> Self {
+        #[cfg(feature = "dv-metadata")]
+        { Decoder::Sstv(SstvSlot::new()) }
+        #[cfg(not(feature = "dv-metadata"))]
         Decoder::Sstv(usstv::Decoder::new(RATE_HZ))
     }
 
@@ -291,6 +303,8 @@ impl Decoder {
     /// SSTV-2.5: a mode started by hand (its VIS code; 0 stops the picture being received).
     pub fn sstv_force(&mut self, vis: u8, mut found: impl FnMut(Found)) {
         if let Decoder::Sstv(d) = self {
+            #[cfg(feature = "dv-metadata")]
+            let d = d.get_mut();
             let mut out = SstvOut(&mut found);
             match usstv::Mode::by_vis(vis) {
                 Some(m) => d.force(m, &mut out),
@@ -318,6 +332,8 @@ impl Decoder {
     #[inline]
     pub fn push(&mut self, block: &[i16], mut found: impl FnMut(Found)) {
         if let Decoder::Sstv(d) = self {
+            #[cfg(feature = "dv-metadata")]
+            let d = d.get_mut();
             push_sstv(d, block, &mut found);
         } else {
             self.push_other(block, &mut found);
@@ -330,6 +346,8 @@ impl Decoder {
     #[inline]
     pub fn push_split_sstv(&mut self, block: &[i16], mut found: impl FnMut(Found), mut picture: impl FnMut(Found)) {
         if let Decoder::Sstv(d) = self {
+            #[cfg(feature = "dv-metadata")]
+            let d = d.get_mut();
             push_sstv(d, block, &mut picture);
         } else {
             self.push_other(block, &mut found);
@@ -441,33 +459,16 @@ impl<'a> PagerSink<'a> {
     }
 }
 
-// Whole-enum const assignments become anonymous templates after LTO. Keep this
-// SSTV template named and in fast rodata when metadata increases the enum size.
-// Other builds retain their existing, audited initialization and flash budget.
-#[cfg(feature = "dv-metadata")]
-#[link_section = ".rodata.decoder_initializers"]
-static INITIAL_SSTV: Decoder = Decoder::Sstv(usstv::Decoder::dormant());
-
-#[cfg(feature = "dv-metadata")]
-#[inline]
-fn initialize(d: &mut Decoder, initial: &'static Decoder) {
-    const { assert!(!core::mem::needs_drop::<Decoder>()) };
-    // SAFETY: only the immutable SSTV template above is passed here. Its active
-    // variant contains inline modem state and immutable lookup references, with
-    // no interior mutation, shared mutable references or owned resources. Copying
-    // it creates independent state. The aligned, exclusively borrowed destination
-    // cannot overlap the static; Decoder::set has already replaced it with Off.
-    // Copy directly into the slot, avoiding a decoder-sized interrupt-stack value.
-    unsafe { core::ptr::copy_nonoverlapping(initial, d, 1) };
-}
-
 #[inline(never)]
 fn set_sstv(d: &mut Decoder) {
     #[cfg(feature = "dv-metadata")]
-    initialize(d, &INITIAL_SSTV);
+    { *d = Decoder::Sstv(const { SstvSlot::new() }); }
     #[cfg(not(feature = "dv-metadata"))]
     { *d = const { Decoder::Sstv(usstv::Decoder::dormant()) }; }
     if let Decoder::Sstv(sstv) = d {
+        #[cfg(feature = "dv-metadata")]
+        let _ = sstv.get_mut();
+        #[cfg(not(feature = "dv-metadata"))]
         sstv.arm(RATE_HZ);
     }
 }
@@ -726,6 +727,10 @@ impl Page {
 #[cfg(test)]
 #[path = "afsk_slot_tests.rs"]
 mod afsk_slot_tests;
+
+#[cfg(test)]
+#[path = "sstv_slot_tests.rs"]
+mod sstv_slot_tests;
 
 #[cfg(test)]
 mod tests {

@@ -191,6 +191,7 @@ def verify_build(args):
                 run("cargo", "test", "--locked", "-p", "udstar", "-p", "uc4fm", "--test", "receive")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "dv-metadata", "--lib", "digital")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "dv-metadata", "--lib", "decoders::afsk_slot_tests::")
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "dv-metadata", "--lib", "decoders::sstv_slot_tests::")
                 run("cargo", "test", "--locked", "-p", "ferrite-radio", "--features", "dv-metadata", "--lib", "digital_gain_tests::")
             if probe:
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "rx-audio-probe", "--lib", "rxprobe")
