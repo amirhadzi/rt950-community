@@ -35,9 +35,11 @@ retries, listen before sending and pause on link loss or a state mismatch.
 The current packet path uses 1,200 bit/s Bell 202 and AX.25. With no digipeater,
 18 bytes of header and FCS plus a 12 to 20 byte game payload give a 30 to 38 byte
 packet. Its body takes about 200 to 253 ms before bit stuffing, or 240 to 304 ms
-with maximum stuffing. Adding the current 300 ms preamble, 20 ms trail and
-100 ms unkey interval gives a conservative 660 to 724 ms slot. Both players'
-exchange takes roughly 1.3 to 1.5 seconds before contention or retries.
+with maximum stuffing. Adding the default, configurable 300 ms preamble,
+20 ms trail and 100 ms unkey interval gives an estimate of 660 to 724 ms for
+framing and unkey time. Allow extra time for DAC drain, task scheduling and receiver settling.
+Both players' exchange therefore needs roughly 1.3 to 1.5 seconds plus those
+delays, contention and retries.
 
 Start RF play with slow, discrete turns. Smooth drawing cannot remove this
 input delay. The two BK radio chips expose an opposite-band receive path during
