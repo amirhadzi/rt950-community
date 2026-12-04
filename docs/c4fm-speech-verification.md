@@ -848,4 +848,17 @@ with 60 tests. Raw application size is 1,031,208 bytes, 5,024 fewer than the gai
 trial. The packaged application leaves 4,096 bytes plus 984 padding bytes.
 Fast flash uses 238,612 bytes. Static RAM remains 72,516 bytes, with the same
 24,512-byte nested stack bound, 1,088-byte reserve and 188 additional bytes.
-Installation and listening results are recorded separately below when completed.
+Exact compiled-code review passed. The protected refill instructions, literals,
+call graph and 184-byte stack chain match the baseline. Receive startup changes
+only the DAC1 output-buffer bit; the transmit register trace is unchanged. The
+AFSK initializer copies 1,848 bytes before setting its initialized marker, with
+no large temporary. The original strict whole-source comparison still records
+the intentional audio-source mismatch; a separate review accounts for it.
+
+Installation and readback passed with the settings, channel, APRS records and
+Hacker theme unchanged. A subsequent 420-unit injected trial decoded all units
+with zero rejects, overflow, codec-budget or ADC/DAC-late increments. It had one
+expected empty tail, restored all records and baud, returned Home and closed
+the port. The operator was away, so key beeps, the earlier tone probe and this
+playback remain untested by ear. This build has not established native RF
+speech or resolved the speaker silence by a listening test.
