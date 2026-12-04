@@ -151,12 +151,22 @@ fn service(playback: &mut Playback, slot: &mut Decoder, source: u32) {
         playback.drain = 0;
         REQUEST.store(source, Relaxed);
         if PERMIT.load(Relaxed) == source {
-            let _ = fill(voice, 0);
-            let _ = fill(voice, 1);
+            let first = fill(voice, 0);
+            let second = if first { fill(voice, 1) } else {
+                // Even an unexpectedly short first half must not expose stale
+                // DAC data or report the same exhausted tail twice.
+                for sample in &audio::DAC_BUF[ferrite_core::audio::BLOCK_DAC..] {
+                    sample.store(ferrite_core::audio::to_dac(0), Relaxed);
+                }
+                false
+            };
+            if !second { playback.drain = 2; }
             let _ = audio::rx_play_start();
         }
     }
-    if voice.idle() { REQUEST.store(0, Relaxed); PERMIT.store(0, Relaxed); audio::rx_play_stop(); }
+    // Software PCM can become empty while its last samples are still in DMA,
+    // including a short stream whose amplifier grant arrived after idle age.
+    if voice.idle() && !audio::rx_playing() { REQUEST.store(0, Relaxed); PERMIT.store(0, Relaxed); }
 }
 
 /// Bounded synthesis work after ADC processing, including modem FEC and USB.

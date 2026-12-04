@@ -8,8 +8,11 @@ use umvoice::{DecodeStatus, State};
 #[path = "c4voice/probe.rs"]
 pub mod probe;
 
-const UNITS: usize = 7; // five arrive together; two packed units absorb ADC/burst phase
+const UNITS: usize = 12; // two bursts plus phase margin, stored as seven-byte units
 const SAMPLES: usize = 160;
+const START_RESERVE: u8 = 7; // three decoded plus seven encoded units: two full bursts
+const START_QUIET: u32 = 24_000 * 160 / 1_000;
+const _: () = assert!(UNITS <= 15); // probe snapshot reserves four bits for queue length
 
 // A named modem template stays in fast flash. Codec state and speech queues are
 // initialized in their final slot; no whole-Voice template or stack copy exists.
@@ -84,6 +87,16 @@ impl Buffers {
         self.pcm_read = 0;
         self.pcm_len = 0;
         self.pcm_at = 0;
+    }
+
+    fn startup_ready(&self, held: bool, pending: bool, ended: bool, quiet: u32) -> bool {
+        let release = ended || quiet >= START_QUIET;
+        let full = self.pcm_len == 2 && self.pcm_at == 0 && held;
+        // A short stream must not wait forever for a second burst. Start only
+        // complete PCM frames, after all its encoded/working input is finished.
+        let tail = release && self.pcm_len != 0 && self.pcm_at == 0
+            && self.unit_len == 0 && !pending;
+        (full && (self.unit_len >= START_RESERVE || release)) || tail
     }
 
     fn enqueue(&mut self, bits: &[u8; 49]) -> bool {
@@ -168,7 +181,9 @@ impl Voice {
 
     pub fn stats(&self) -> Stats { self.stats }
     pub fn test_source(&self) -> bool { self.test }
-    pub fn prefilled(&self) -> bool { self.buffers.pcm_len == 2 && self.buffers.pcm_at == 0 && self.held }
+    pub fn prefilled(&self) -> bool {
+        self.buffers.startup_ready(self.held, self.pending, self.ended, self.quiet_samples)
+    }
     pub fn ready(&self) -> bool { self.initialized && !self.held && (self.pending || self.buffers.unit_len != 0) }
     /// Parameter preparation has completed; the next stage is harmonic work.
     pub fn in_progress(&self) -> bool { self.pending }
@@ -258,7 +273,11 @@ impl Voice {
     pub fn underflow(&mut self) {
         #[cfg(feature = "rx-audio-probe")]
         if self.test { probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 1); }
-        if !self.ended { self.stats.underflow = self.stats.underflow.saturating_add(1); }
+        // A terminator excuses only an exhausted tail, not unfinished speech
+        // discarded while the final queued units are still being synthesized.
+        if !self.ended || self.buffers.unit_len != 0 || self.pending || self.held {
+            self.stats.underflow = self.stats.underflow.saturating_add(1);
+        }
         self.buffers.clear();
         State::init_in_place(&mut self.codec, 1);
         self.pending = false;
@@ -295,7 +314,10 @@ impl Voice {
     #[cfg(feature = "rx-audio-probe")]
     pub fn test_unit(&mut self, packed: [u8; 7]) -> bool {
         if !self.test || packed[6] & 0xfe != 0 { return false; }
-        if self.buffers.enqueue_packed(&packed) { self.stats.test_units = self.stats.test_units.saturating_add(1); true }
+        if self.buffers.enqueue_packed(&packed) {
+            self.quiet_samples = 0;
+            self.stats.test_units = self.stats.test_units.saturating_add(1); true
+        }
         else { self.stats.overflow = self.stats.overflow.saturating_add(1); false }
     }
 }
@@ -326,7 +348,7 @@ mod tests {
     fn voice_storage_is_bounded() {
         assert!(core::mem::size_of::<Voice>() < 7400);
         assert!(core::mem::size_of::<Slot>() < 7400);
-        assert!(core::mem::size_of::<Buffers>() <= 696);
+        assert!(core::mem::size_of::<Buffers>() <= 730);
         let mut slot = std::boxed::Box::new(Slot::new());
         assert_eq!(slot.get_mut().stats(), Stats::default());
         assert!(!slot.get_mut().ready());
@@ -351,6 +373,7 @@ mod tests {
     fn completed_lookahead_never_overwrites_pcm_and_counts_only_at_publication() {
         let mut v = voice();
         for _ in 0..3 { assert!(v.buffers.enqueue_packed(&speech_unit())); finish_unit(&mut v); }
+        v.quiet_samples = START_QUIET;
         assert!(v.prefilled() && v.held && !v.ready());
         assert_eq!(v.stats.decoded, 2);
         assert_eq!(v.buffers.unit_len, 0);
@@ -387,6 +410,7 @@ mod tests {
         finish_unit(&mut v);
         v.buffers.enqueue_packed(&speech_unit()); finish_unit(&mut v);
         v.buffers.enqueue(&[255; 49]); assert!(v.synthesize_step());
+        v.quiet_samples = START_QUIET;
         assert!(v.held && v.prefilled()); assert_eq!(v.stats.rejected, 0);
         let mut prior = [0; 320]; fill(&mut v, &mut prior);
         assert_eq!(v.stats.rejected, 1);
@@ -433,6 +457,7 @@ mod tests {
     struct Cadence {
         b: Buffers, working: Option<(usize, u8)>, held: Option<usize>, made: usize,
         accepted: usize, overflow: usize, underflow: usize, played: std::vec::Vec<i16>,
+        quiet: u32, ended: bool, first_start: Option<usize>, last_stop: Option<usize>,
     }
     impl Cadence {
         fn publish(&mut self) {
@@ -448,7 +473,10 @@ mod tests {
                 if let Some(value) = self.b.take() { self.played.push(value); } else { missing = true; }
             }
             if missing {
-                self.underflow += 1; self.b.clear(); self.working = None; self.held = None;
+                if !self.ended || self.b.unit_len != 0 || self.working.is_some() || self.held.is_some() {
+                    self.underflow += 1;
+                }
+                self.b.clear(); self.working = None; self.held = None;
             } else { self.publish(); }
             !missing
         }
@@ -465,26 +493,38 @@ mod tests {
         }
     }
     fn cadence(wakes: &[u8], phase: usize, offset: i32, jitter: &[i32]) -> Cadence {
+        cadence_for(wakes, phase, offset, jitter, 420, false, 1)
+    }
+    fn cadence_for(wakes: &[u8], phase: usize, offset: i32, jitter: &[i32], units: usize, terminated: bool, grant: usize) -> Cadence {
         let mut m = Cadence { b: Buffers::new(), working: None, held: None, made: 0,
-            accepted: 0, overflow: 0, underflow: 0, played: std::vec::Vec::new() };
+            accepted: 0, overflow: 0, underflow: 0, played: std::vec::Vec::new(),
+            quiet: 0, ended: false, first_start: None, last_stop: None };
+        let batches = units.div_ceil(5);
+        let end_at = offset + (batches - 1) as i32 * 100 + jitter[(batches - 1) % jitter.len()] + 100;
         let (mut batch, mut running, mut request, mut next_dac, mut drain) = (0, false, None, 0, 0);
         for tick in 0..1125 {
-            while batch < 84 && tick as i32 * 8 >= offset + batch as i32 * 100 + jitter[batch % jitter.len()] {
-                for id in batch * 5..batch * 5 + 5 {
+            while batch < batches && tick as i32 * 8 >= offset + batch as i32 * 100 + jitter[batch % jitter.len()] {
+                for id in batch * 5..(batch * 5 + 5).min(units) {
                     let mut bits = [0; 7]; bits[0] = id as u8; bits[1] = (id >> 8) as u8;
-                    if m.b.enqueue_packed(&bits) { m.accepted += 1; } else { m.overflow += 1; }
+                    if m.b.enqueue_packed(&bits) { m.accepted += 1; m.quiet = 0; } else { m.overflow += 1; }
                 }
                 batch += 1;
             }
+            if terminated && tick as i32 * 8 >= end_at { m.ended = true; }
             if running && tick == next_dac {
                 next_dac += 2;
-                if drain != 0 { drain -= 1; if drain == 0 { running = false; request = None; } }
+                if drain != 0 { drain -= 1; if drain == 0 { running = false; request = None; m.last_stop = Some(tick); } }
                 else if !m.fill(128) { drain = 2; }
-            } else if !running && m.b.pcm_len == 2 && m.b.pcm_at == 0 && m.held.is_some() {
-                if request.is_some_and(|at| tick > at) {
-                    assert!(m.fill(256)); running = true; next_dac = tick + 2 + phase;
-                } else { request = Some(tick); }
+            } else if !running && m.b.startup_ready(m.held.is_some(), m.working.is_some(), m.ended, m.quiet) {
+                if request.is_some_and(|at| tick >= at + grant) {
+                    let first = m.fill(128);
+                    let second = first && m.fill(128); // missing half is zero-filled by HAL, not counted as speech
+                    if !second { drain = 2; }
+                    m.first_start.get_or_insert(tick);
+                    running = true; next_dac = tick + 2 + phase;
+                } else if request.is_none() { request = Some(tick); }
             }
+            m.quiet = m.quiet.saturating_add(192);
             m.work(wakes);
         }
         m
@@ -496,7 +536,7 @@ mod tests {
             let wakes: std::vec::Vec<_> = (0..4).map(|i| 2 + ((mask >> i) & 1) as u8).collect();
             if wakes.iter().map(|x| u32::from(*x)).sum::<u32>() > 10 { continue; }
             for phase in 0..=1 { for offset in 0..8 {
-                for jitter in [&[0][..], &[0, 1, -1, 1][..], &[0, 8, -8, 4][..], &[8, -8][..]] {
+                for jitter in [&[0][..], &[0, 1, -1, 1][..], &[0, 8, -8, 4][..], &[8, -8][..], &[0, 50, 0, 25][..]] {
                     let m = cadence(&wakes, phase, offset, jitter);
                     assert_eq!((m.accepted, m.made, m.overflow), (420, 420, 0), "{wakes:?}/{phase}/{offset}/{jitter:?}");
                     assert_eq!(m.underflow, 1); // finite fixture ends without an RF terminator
@@ -512,6 +552,70 @@ mod tests {
         let m = cadence(&[3], 0, 0, &[0]);
         assert!(m.overflow != 0 || m.underflow > 1);
         assert!(m.made < 420);
+    }
+
+    #[test]
+    fn startup_waits_for_encoded_reserve_and_short_tails_have_a_bounded_escape() {
+        let full = cadence(&[2], 0, 0, &[0, 50]);
+        assert_eq!(full.first_start, Some(20)); // second burst at152ms, grant at160ms
+        for units in [1, 2, 5] { for terminated in [false, true] { for grant in [1, 4] {
+            let m = cadence_for(&[2, 3, 1], 0, 0, &[0], units, terminated, grant);
+            assert_eq!((m.accepted, m.made, m.overflow), (units, units, 0));
+            assert_eq!(m.underflow, usize::from(!terminated));
+            let started = m.first_start.unwrap();
+            assert!(started * 8 >= if terminated { 100 } else { 160 });
+            assert!(started * 8 <= if terminated { 136 } else { 192 });
+            assert!(m.last_stop.unwrap() * 8 <= 336);
+            assert_eq!(m.played.len(), units * SAMPLES);
+            for (index, sample) in m.played.iter().enumerate() { assert_eq!(*sample, (index / SAMPLES) as i16); }
+        } } }
+    }
+
+    #[test]
+    fn reserve_timeout_and_termination_do_not_hide_unfinished_work() {
+        let mut v = voice();
+        assert!(!v.prefilled()); // neither timeout nor a terminator starts blank DAC
+        v.ended = true; v.quiet_samples = START_QUIET;
+        assert!(!v.prefilled());
+        v.buffers.enqueue_packed(&speech_unit()); finish_unit(&mut v);
+        assert!(v.prefilled());
+        v.buffers.pcm_at = 100;
+        assert!(!v.prefilled()); // startup requires complete PCM, never an abandoned fragment
+        v.reset();
+        for _ in 0..3 { v.buffers.enqueue_packed(&speech_unit()); finish_unit(&mut v); }
+        assert!(!v.prefilled());
+        for _ in 0..START_RESERVE { v.buffers.enqueue_packed(&speech_unit()); }
+        assert!(v.prefilled());
+        v.reset(); assert!(!v.prefilled() && !v.ready()); // cancellation erases the reserve
+        for pending in [false, true] {
+            v.reset(); v.ended = true;
+            v.buffers.enqueue_packed(&speech_unit());
+            if pending { assert!(!v.synthesize_step()); }
+            let before = v.stats.underflow;
+            v.underflow(); assert_eq!(v.stats.underflow, before + 1);
+        }
+        v.reset(); v.ended = true;
+        let before = v.stats.underflow;
+        v.underflow(); assert_eq!(v.stats.underflow, before);
+    }
+
+    #[cfg(feature = "rx-audio-probe")]
+    #[test]
+    fn only_accepted_test_input_refreshes_quiet_timeout_and_overflow_stays_visible() {
+        let mut v = voice(); v.test_start();
+        for _ in 0..UNITS { assert!(v.test_unit(speech_unit())); }
+        v.quiet_samples = 1234;
+        assert!(!v.test_unit(speech_unit())); assert_eq!(v.quiet_samples, 1234);
+        assert!(!v.test_unit([255; 7])); assert_eq!(v.quiet_samples, 1234);
+        assert_eq!(v.stats.overflow, 1); assert_eq!(v.stats.test_units, UNITS as u32);
+        v.buffers.consumed(); assert!(v.test_unit(speech_unit())); assert_eq!(v.quiet_samples, 0);
+        // Continuous ADC input advances the fallback even while full PCM holds synthesis.
+        v.reset(); v.test_start();
+        for _ in 0..5 { assert!(v.test_unit(speech_unit())); }
+        for _ in 0..3 { finish_unit(&mut v); }
+        for _ in 0..19 { v.push(&[0; 192], |_| {}); }
+        assert!(!v.prefilled()); v.push(&[0; 192], |_| {}); assert!(v.prefilled());
+        v.reset(); assert_eq!(v.quiet_samples, 0); assert!(!v.prefilled());
     }
 
     #[cfg(feature = "rx-audio-probe")]
