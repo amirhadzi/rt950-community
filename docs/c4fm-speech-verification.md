@@ -318,3 +318,55 @@ Settings, channel, APRS and cable baud were restored, the radio returned Home,
 and the port was closed. No RF transmission occurred. Further diagnostics will
 measure input arrival and work on the radio before choosing another buffer or
 codec change. The second clip and live RF speech remain unverified.
+
+## Instrumented playback, 4 December 2026
+
+Private build `6030fdcfcd873290` adds the bounded
+[speech timing probe](c4fm-speech-probe.md). Playback rules, codec quality,
+buffers and timing limits are unchanged. The exact image passed 36 Rust suites
+with 1,630 test executions and five Python suites with 57 tests, plus the ARM,
+native-code, stack, packaging and backup-aware dry-run checks.
+
+| Resource | Instrumented speech build |
+| --- | ---: |
+| Packaged application image | 1,035,264 bytes |
+| Application flash remaining | 1,024 bytes |
+| Fast flash | 242,252 of 245,760 bytes |
+| Static RAM | 72,476 bytes |
+| Stack region | 25,828 bytes |
+| Nested stack bound | 24,512 bytes |
+| Reserve / additional margin | 1,088 / 228 bytes |
+
+Package SHA-256:
+`8624bea3c0b36dfb83b744b78bad948cf2c6b0db7531a02e84334104e30283ff`
+
+Installation and readback succeeded. Settings, channel and APRS bytes matched,
+with theme 3 retained. Package verification preserved all 24,499 original
+boot-picture bytes and 704 repeater records.
+
+The same injected clip accepted all 420 units and decoded 369, with 11
+underruns. Overflow, rejected, codec-budget and ADC/DAC late deltas were zero.
+Maximum combined work was 3,630 microseconds per wake. The frozen probe header,
+layout, exact ELF provenance and session comparison passed. Its accounting
+balanced: 369 completed units, nine interrupted units and 42 discarded encoded
+units total 420. No completed retained frame was discarded.
+
+Completed units took one, two and three elapsed ADC wakes in counts of 141,
+161 and 67 respectively. Nine interrupted units occupied 24 wakes in total.
+These aggregate counts do not show the order or duration of consecutive slow
+units. Begin calls peaked at 2,302 microseconds and advance calls at 747.
+There were 310 pending-stage admission stops and no begin deferrals. Nine
+underruns had a working unit; one was empty. The last nonempty discard retained
+two queued units, a working unit and no software PCM samples.
+
+The longest measured DSP arrival gap between five-unit groups was 113 ms;
+the largest within-group gap was 5.5 ms. All units were accepted without
+overflow, so this grouping is valid. Arrival variation and groups of slower
+units remain possible contributors. The counts identify loss during incomplete
+processing, but do not establish the cause of every underrun or prove that
+more buffering alone would solve it.
+
+All settings, channel, APRS and cable baud were restored, Home was reached and
+the port closed. No RF transmission occurred. This still fails complete
+playback; speaker intelligibility, the second clip and live RF speech remain
+separate outstanding checks.
