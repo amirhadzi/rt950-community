@@ -1473,8 +1473,10 @@ C4FM frames. The operator confirmed the transmitter was in DN. It is retained
 as a failed FM control; all 290 injected decisions were accounted for in the
 frozen probe, without discarded work or timing faults. The private carrier
 harness now rejects newly arriving C4FM speech units before playback and checks
-again after playback. Absence of C4FM units alone does not prove an unmodulated
-carrier or identify what the listener hears.
+the resulting counters afterward for arrivals in the pre-start window. RF
+callbacks are suppressed during injection, so these counters cannot verify
+carrier mode throughout playback. They cannot prove an unmodulated carrier or
+identify what the listener hears.
 
 The subsequent test explicitly confirmed FM on the transmitter, disconnected
 its microphone and used its manual transmit control for the carrier. All 290
@@ -1487,3 +1489,37 @@ completed in one or two wakes, with longest staged start and advance times of
 This establishes native reference playback under that controlled carrier.
 It does not establish intelligible live C4FM. The radio returned Home with its
 records and baud restored, and the port closed.
+
+### Bounded playback gain
+
+Build `eb1da27bb7624b87` applies fourfold saturating gain to each published
+speech sample. The conversion runs once on the existing 160-sample PCM frame,
+after raw codec telemetry and outside the masked refill. Codec history,
+rejected silence, receive routing, buffers and timing limits are unchanged.
+Host analysis of the two retained references predicts additional clipping on
+0.430% and 0.817% of samples. This is a level trial, not a repair for RF errors.
+
+Sixteen focused Voice tests pass, including all 65,536 signed input values and
+buffered playback compared with independent raw codec output. The full image
+passes 51 Rust suites with 1,767 executions and five Python suites with 60
+tests. Strict Clippy checks encountered existing dependency and core warnings;
+package Clippy completes with the unchanged core warnings retained separately.
+
+The image adds 48 raw application bytes, reaching 1,033,828 bytes. Package
+free space remains 2,048 bytes, with 412 padding bytes. Static RAM remains
+72,564 bytes. The conservative nested stack bound is unchanged at 24,624 bytes,
+with the full 1,088-byte reserve and 28 additional bytes. Fast flash uses
+241,228 of its 245,760-byte budget. Boot-picture preservation checks pass.
+
+The strict comparison against the installed staged build passes: the eight
+protected helpers, 176-byte masked chain and initialized SRAM are unchanged.
+Separate compiled review confirms 160 in-place integer operations with signed
+saturation, raw telemetry before gain and queue publication afterward. The
+publication function's local frame grows from 24 to 32 bytes without changing
+the overall stack bound. Codec objects, ADC/DAC interrupts and playback startup
+remain unchanged. Target timing and physical listening still need verification.
+
+The gain build was then installed successfully. The reported build matches,
+settings, channel and APRS records are unchanged, and Hacker theme and
+calibration remain valid. The radio returned Home and the serial port closed.
+No listening result is claimed for the new level until a separate trial.
