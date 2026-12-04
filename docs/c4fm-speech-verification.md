@@ -1445,7 +1445,7 @@ with no discarded work or timing fault, while pre-synthesis time reached
 3,685 us. That is timing evidence under additional receiver load, not an
 intelligibility result or a controlled continuous-DN measurement.
 
-The repeated control used an unmodulated ordinary-FM carrier. No RF speech
+The repeated control used an ordinary-FM carrier. No C4FM RF speech
 units arrived; all 420 reference units decoded, with no rejected units,
 overflow, discarded work, budget fault or late ADC/DAC event. There was one
 expected empty tail underflow. Units completed in one, two and three wakes
@@ -1453,9 +1453,14 @@ with counts of 163, 256 and one respectively. The longest staged start was
 60 us and advance was 625 us. One DAC start and continuing DMA activity were
 observed throughout playback.
 
-For this valid control the operator heard recognisable speech, but reported
-that it was very quiet. This establishes audible native reference playback
-with the receive carrier quieted. It does not establish intelligible live
-C4FM reception or prove why the other tests sounded noisy. Speech level and
-possible mixing with receiver audio need further investigation. All three
-checks restored the original records, baud and Home state and closed the port.
+The operator initially reported quiet recognisable speech, then clear speech
+after raising the volume. A further repeat was described as clear without
+feedback. Both repeat sessions processed all 420 reference units with the
+same clean decode and timing outcome. The operator subsequently clarified
+that the audible speech was their own voice arriving live from the FM
+transmitter, not the injected reference. These results therefore establish
+ordinary FM audio reaching the speaker during the test, not native speech
+audibility. The intended unmodulated-carrier listening control was not
+established. Native reference audibility and live C4FM intelligibility remain
+unverified. All sessions restored the original records, baud and Home state
+and closed the port.
