@@ -1702,3 +1702,12 @@ output counters. RAM objects, initialized RAM and codec objects are identical.
 Independent reviews also check the DAC predicate, inlined output observation,
 publication and RF hook ordering. These checks support a bounded diagnostic
 trial; they do not establish new hardware timing or reception performance.
+
+Installation completed with the expected build and unchanged settings, channel
+and APRS records. Hacker theme and calibration remained valid. A subsequent
+15-second passive receive check at temporary level 0 recorded no RF or injected
+speech units, no playback shortages and no overflow or timing faults. The
+frozen schema-4 block matched the current session and accounted for all units,
+with 2,061 DSP wakes. Records and baud were restored, the radio returned Home,
+and the port closed. This validates diagnostic collection without a coordinated
+signal; live RF continuity and speech quality still need a new transmission.
