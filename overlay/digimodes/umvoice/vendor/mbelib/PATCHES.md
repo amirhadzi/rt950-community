@@ -57,5 +57,12 @@ Changes by the RT-950 community project, December 2026:
     work. Publication consumes the frame once. Whole-unit and combined-step
     wrappers consume immediately. Reset clears both partial and ready frames.
 
+11. Stop each inverse-DCT coefficient sum at `min(Ji, 6)`. All four HOC setup
+    loops explicitly assign zero above coefficient six. Keep the order and
+    arithmetic of every retained term, the parameter decoder's `-Os` setting,
+    fixed quality one and the existing timing guards. This removes cosine calls
+    multiplied by zero without adding tables or state. Differential checks cover
+    PCM, status and full parameter history against the unchanged decoder.
+
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

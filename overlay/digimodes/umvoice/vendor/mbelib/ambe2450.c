@@ -290,7 +290,8 @@ umvoice_mbe_decodeAmbe2450Parms (char *ambe_d, umvoice_parms * cur_mp, umvoice_p
       for (j = 1; j <= ji; j++)
         {
           sum = 0;
-          for (k = 1; k <= ji; k++)
+          /* HOC setup assigns zero to every coefficient above six. */
+          for (k = 1; k <= ji && k <= 6; k++)
             {
               if (k == 1)
                 {
