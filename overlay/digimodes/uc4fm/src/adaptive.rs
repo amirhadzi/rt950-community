@@ -39,6 +39,13 @@ const EMPTY_HEADER: Header = Header {
     golay_corrected: 0,
 };
 
+fn scalar_candidate(correlation: i64, variance: i64) -> bool {
+    // Preserve the original integer floor exactly:
+    // c² < floor(v * 2336 * 85 / 100) iff 5 * (c² + 1) <= v * 9928.
+    // This avoids a software wide division in every high-variance window.
+    variance >= SCALAR_VARIANCE * 16 * 16 && 5 * (correlation * correlation + 1) > variance * 9928
+}
+
 fn due(now: u32, then: u32) -> bool {
     now.wrapping_sub(then) < HALF_CLOCK
 }
@@ -110,7 +117,15 @@ impl Search {
     fn history(&self, phase: usize) -> [i16; 20] {
         let at = usize::from(self.next);
         let first = (at + (phase + 5 - at % 5) % 5) % 100;
-        core::array::from_fn(|i| self.samples[(first + 5 * i) % 100])
+        let mut index = first;
+        core::array::from_fn(|_| {
+            let sample = self.samples[index];
+            index += 5;
+            if index >= 100 {
+                index -= 100;
+            }
+            sample
+        })
     }
     fn end_time(&self, phase: usize) -> u32 {
         let current = (usize::from(self.next) + 99) % 100 % 5;
@@ -128,9 +143,7 @@ impl Search {
             .sum();
         let correlation = i64::from(20 * dot - 12 * sum);
         let variance = 20 * self.energies[phase] - i64::from(sum) * i64::from(sum);
-        if variance < SCALAR_VARIANCE * 16 * 16
-            || correlation * correlation < variance * SCALAR_VARIANCE * 85 / 100
-        {
+        if !scalar_candidate(correlation, variance) {
             return None;
         }
         let unit = (correlation / SCALAR_VARIANCE) as i32;
@@ -497,6 +510,26 @@ impl AdaptiveReceiver {
         self.push_inner(pcm, |_| {}, emit);
     }
 
+    fn filter_sample(&mut self, sample: i16) -> i16 {
+        let at = usize::from(self.filter_at);
+        self.filter[at] = sample;
+        let mut left = if at == 30 { 0 } else { at + 1 };
+        self.filter_at = left as u8;
+        let mut right = at;
+        let mut filtered = 0i32;
+        // The taps are symmetric. Pair samples before multiplying, with i32
+        // widening before addition. Sum of absolute products is bounded by
+        // 24980 * 32768, so regrouping is exact without intermediate overflow.
+        for &coefficient in &FILTER[..15] {
+            filtered += (i32::from(self.filter[left]) + i32::from(self.filter[right]))
+                * i32::from(coefficient);
+            left = if left == 30 { 0 } else { left + 1 };
+            right = if right == 0 { 30 } else { right - 1 };
+        }
+        filtered += i32::from(self.filter[left]) * i32::from(FILTER[15]);
+        (filtered / (16384 * 8)) as i16
+    }
+
     fn release_for_sync(&mut self, start: u32, emit: &mut impl FnMut(TimedFrame)) {
         if let Capture::Legacy(legacy) = &mut self.capture {
             if let Some(index) = legacy.complete_lane() {
@@ -764,18 +797,7 @@ impl AdaptiveReceiver {
     ) {
         for &sample in pcm {
             self.stats.samples = self.stats.samples.saturating_add(1);
-            let at = usize::from(self.filter_at);
-            self.filter[at] = sample;
-            self.filter_at = ((at + 1) % 31) as u8;
-            let filtered: i32 = FILTER
-                .iter()
-                .enumerate()
-                .map(|(i, &coefficient)| {
-                    i32::from(self.filter[(usize::from(self.filter_at) + i) % 31])
-                        * i32::from(coefficient)
-                })
-                .sum();
-            let value = (filtered / (16384 * 8)) as i16;
+            let value = self.filter_sample(sample);
             let phase = self.search.push(value);
             self.cohort.expire_scalar(self.search.time);
             let search = self.holdoff == 0;
@@ -800,7 +822,7 @@ impl AdaptiveReceiver {
                 self.capture = Capture::Legacy(const { Legacy::new() });
                 self.fec.reset();
             }
-            if self.search.filled[phase] == 20 {
+            if self.search.filled[phase] == 20 && (search || self.cohort.scalar_valid) {
                 let history = self.search.history(phase);
                 if let Some(setup) = self.search.scalar(phase, &history) {
                     // Boundary detection stays live during active FICH and

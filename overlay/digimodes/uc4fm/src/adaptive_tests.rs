@@ -4,6 +4,96 @@ use std::vec::Vec;
 mod fixtures;
 
 #[test]
+fn division_free_scalar_gate_preserves_integer_floor_boundaries() {
+    let original =
+        |c: i64, v: i64| v >= SCALAR_VARIANCE * 16 * 16 && c * c >= v * SCALAR_VARIANCE * 85 / 100;
+    // Full i16 histories imply v <= 400*32768². The covariance bound
+    // follows directly from c = sum((20*SYNC[i]-12) * sample[i]).
+    // The transformed products remain well below i64::MAX over this domain.
+    let vmax = 400i64 * 32768 * 32768;
+    assert!(vmax * 9928 < i64::MAX);
+    let cmax = SYNC
+        .iter()
+        .map(|&s| (20 * i64::from(s) - 12).abs())
+        .sum::<i64>()
+        * 32768;
+    assert!(5 * (cmax * cmax + 1) < i64::MAX);
+    let mut seed = 0x9500_f123_9876_5432u64;
+    for _ in 0..100_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let variance = (seed % (vmax as u64 + 1)) as i64;
+        let threshold = variance * SCALAR_VARIANCE * 85 / 100;
+        let root = (threshold as f64).sqrt() as i64;
+        for c in root.saturating_sub(2)..=root + 2 {
+            for sign in [-1, 1] {
+                assert_eq!(
+                    scalar_candidate(c * sign, variance),
+                    original(c * sign, variance)
+                );
+            }
+        }
+    }
+    for variance in SCALAR_VARIANCE * 16 * 16 - 4..=SCALAR_VARIANCE * 16 * 16 + 4 {
+        for c in 34_000..36_000 {
+            assert_eq!(scalar_candidate(c, variance), original(c, variance));
+        }
+    }
+}
+
+#[test]
+fn paired_fir_is_exact_for_extremes_impulses_and_every_ring_position() {
+    assert!(FILTER.iter().eq(FILTER.iter().rev()));
+    assert_eq!(
+        FILTER.iter().map(|&x| i32::from(x).abs()).sum::<i32>(),
+        24980
+    );
+    assert!(24980i64 * 32768 < i64::from(i32::MAX));
+    let mut receiver = AdaptiveReceiver::new();
+    let mut history = [0i16; 31];
+    let mut at = 0;
+    let mut seed = 0x09_50_95_00u32;
+    for index in 0..100_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let sample = match index / 31 {
+            0 => i16::MIN,
+            1 => i16::MAX,
+            2 => {
+                if index % 2 == 0 {
+                    i16::MIN
+                } else {
+                    i16::MAX
+                }
+            }
+            3..=33 => {
+                if index % 31 == index / 31 - 3 {
+                    i16::MAX
+                } else {
+                    0
+                }
+            }
+            _ => seed as i16,
+        };
+        history[at] = sample;
+        at = (at + 1) % 31;
+        let reference: i64 = FILTER
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| i64::from(history[(at + i) % 31]) * i64::from(c))
+            .sum();
+        assert_eq!(
+            receiver.filter_sample(sample),
+            (reference / (16384 * 8)) as i16
+        );
+        assert_eq!(usize::from(receiver.filter_at), at);
+        assert_eq!(receiver.filter, history);
+    }
+}
+
+#[test]
 fn shared_history_phase_and_scalar_age_survive_clock_wrap() {
     for initial in [0, u32::MAX - 3, u32::MAX - 100] {
         let mut search = Search::new();
