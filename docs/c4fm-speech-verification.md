@@ -1774,3 +1774,21 @@ zero accepted or injected units and no playback or timing faults. Session and
 accounting checks passed. Records and baud were restored, the radio returned
 Home, and the port closed. This checks installation and passive operation;
 marked-unit processing and audible improvement await a new live transmission.
+
+The subsequent live trial sounded much better to the operator, but speech
+remained very choppy, with only occasional word endings initially reported.
+One settled reception plateau accounted for all 845 accepted units as 770
+decoded and 75 rejected publications. Reception later resumed. Final accounting
+was 1,115 accepted, 997 decoded, 113 rejected and five unpublished units discarded
+at route exit. All five units and all 224 discarded published PCM samples match
+the final route-exit snapshot. No earlier working, queued, held or published
+audio loss was recorded, confirming the intended preservation behaviour.
+
+There were still 109 observed arrival gaps over 150 ms and 84 empty playback
+shortages, with no pending-work shortages or BEGIN deferrals. Maximum observed
+BEGIN and advance times were 209 and 671 microseconds. No overflow, timing-budget
+faults or late ADC/DAC events occurred. The 16.56-second maximum arrival gap
+includes a pause between reception periods. Different transmission patterns
+prevent a controlled loss-rate comparison with the earlier build. Improved
+sound quality does not yet establish continuous intelligible speech. Records
+and baud were restored, the radio returned Home, and the port closed.
