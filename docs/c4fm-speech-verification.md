@@ -222,3 +222,56 @@ baud were restored, the radio returned Home, and the port was closed. No RF
 transmission occurred. Work now splits synthesis into bounded stages while
 retaining the timing guards; subsequent slice timings must not be compared
 to these whole-unit timings as if they measured the same operation.
+
+## Staged native speech, 4 December 2026
+
+Private build `2818f00b6d1ab4ab` separates parameter preparation from bounded
+four-harmonic synthesis steps. The 4,000-microsecond synthesis and
+6,500-microsecond complete ADC-wake limits remain enabled. A unit can span
+several wakes; `max_us` now measures cumulative synthesis within one wake.
+
+The exact image passed 36 Rust suites with 1,623 test executions and five
+Python suites with 57 tests, plus ARM, flash-placement, package and
+backup-aware dry-run checks. The native audit covers all three linked C
+entrypoints. Its deepest bound is 1,784 bytes. The stack checker now accounts
+for bounded UI recursion and context-dependent paths; earlier stack figures
+above used the older analysis and are not current clearance evidence.
+
+| Resource | Staged speech build |
+| --- | ---: |
+| Packaged application image | 1,034,240 bytes |
+| Application flash remaining | 2,048 bytes |
+| Fast flash | 241,092 of 245,760 bytes |
+| Static RAM | 72,372 bytes |
+| Stack region | 25,932 bytes |
+| Nested stack bound | 24,504 bytes |
+| Reserve / additional margin | 1,088 / 340 bytes |
+
+Package SHA-256:
+`eb598e74e4bea4ecd66e0b2477b94fc1662a512332b6faa84fe3c20b1138c3f5`
+
+Installation and readback succeeded. Settings, channel and APRS bytes
+matched, with theme 3 retained. Package verification preserved all 24,499
+original boot-picture bytes and 704 repeater records.
+
+The first injected 420-unit clip accepted 419 units and decoded 326, with
+one overflow and 26 underruns. No codec-budget, ADC-late or DAC-late increment
+occurred. Maximum synthesis work per wake was 3,638 microseconds.
+
+A repeat used the host's high-resolution performance counter and rechecked
+absolute send deadlines after sleeping. All 420 units were accepted with no
+overflow, but only 318 decoded, with 27 underruns. Maximum host send lateness
+was 1.33 milliseconds. Budget and ADC/DAC late counters again stayed clear.
+The synthesis maximum remained 3,638 microseconds; that maximum is sticky
+across sessions, so it does not identify this repeat's individual slice times.
+
+These runs establish improved bounded execution on this fixture, but fail
+the continuous-playback acceptance check. An underrun currently clears queued
+compressed units and partial synthesis. The repeat shows that loss at input
+acceptance is not required for the continuity failure. Scheduling, PCM reserve
+and the timing of DAC refills remain under investigation; a clean USB feed
+alone does not validate sustained speech or RF decoding.
+
+Both runs restored settings, channel, APRS and cable baud, returned Home and
+closed the port. No RF transmission occurred. The second reference clip and
+live RF speech tests remain gated on a complete first-clip playback result.
