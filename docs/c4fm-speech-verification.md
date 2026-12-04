@@ -412,3 +412,51 @@ aggregate counters still do not correlate each underrun with a specific gap.
 Both runs restored settings, channel, APRS and cable baud, returned Home and
 closed the port. No RF transmission occurred. The second clip and RF listening
 remain gated on complete first-clip playback.
+
+## Encoded reserve and synthesis loads, 4 December 2026
+
+Private build `434225eb2a26fe65` adds the
+[encoded startup reserve](c4fm-speech-startup.md) and a narrowly scoped alias
+contract in harmonic synthesis. The latter removes repeated parameter loads
+while preserving PCM, status and all state bytes in the 21,224-unit host
+comparison. Separate checks cover whole-frame APIs and 36 explicit voiced and
+unvoiced transition cases. ARM synthesis stack use is unchanged.
+
+The exact image passed 36 Rust suites with 1,633 test executions and five Python
+suites with 57 tests, plus native-code, resource, packaging and backup-aware
+dry-run checks. The actual firmware source also passed the timing-guard and
+short-DMA-tail model. These checks do not establish handset continuity.
+
+| Resource | Encoded-reserve build |
+| --- | ---: |
+| Packaged application image | 1,035,264 bytes |
+| Application flash remaining | 1,024 bytes |
+| Fast flash | 242,492 of 245,760 bytes |
+| Static RAM | 72,516 bytes |
+| Stack region | 25,788 bytes |
+| Nested stack bound | 24,512 bytes |
+| Reserve / additional margin | 1,088 / 188 bytes |
+
+Package SHA-256:
+`bdc6a71e281c02b9ea93fddca8673fb77e04f681d048ea7f9032ed1915db4d7a`
+
+Installation and readback succeeded. Settings, channel, APRS and theme 3 were
+preserved; package checks retained all boot-picture bytes and repeater records.
+
+The first injected clip accepted 420 units and decoded 412, with zero overflow,
+rejections, codec-budget or ADC/DAC late increments. Two underruns occurred:
+one empty tail and one with work pending. Frozen accounting was exact: 412
+completed, one interrupted and seven discarded encoded units. The last loss
+had seven queued units, work pending and no software PCM. No retained ready
+frame was discarded. This still fails complete playback.
+
+The largest valid batch arrival gap was 120.5 ms, with 5 ms within a batch.
+Begin and advance calls peaked at 1,414 and 736 microseconds; combined work
+peaked at 3,628. The one/two/three-wake completion histogram was 152/215/45.
+No non-tail empty underrun occurred in this run. The remaining loss happened
+with input available, but these aggregate measurements do not show its temporal
+sequence or establish a worst-case execution bound.
+
+All records and cable baud were restored, the radio returned Home and the
+port closed. No RF transmission occurred. Further codec work is needed before
+advancing to the second clip or live RF speech testing.
