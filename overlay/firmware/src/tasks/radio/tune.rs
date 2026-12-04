@@ -197,7 +197,9 @@ impl Radio {
         // APRS-55: the APRS slot's FM receive gets the data set-up; any other tune puts the voice one back.
         let data = (s as usize) < SLOTS && self.aprs_slots & 1 << s != 0 && !slot.am;
         #[cfg(feature = "dv-metadata")]
-        let data = data || ferrite_core::digital::flat_receive(self.digital_rx, s, f, slot.am);
+        let flat = ferrite_core::digital::flat_receive(self.digital_rx, s, f, slot.am);
+        #[cfg(feature = "dv-metadata")]
+        let data = data || flat;
         let setup = RxSetup { freq: self.sqcal.rx_word(f), narrow: slot.narrow, am: slot.am, rx_tone: slot.rx_tone, rx_tail: slot.rx_tail, data };
         // SQL-1: stock's thresholds for this frequency and the slot's level (stock writes them at each receive
         // setup); only when they differ from what the chip has; before receive on (SQL-18.9).
@@ -217,6 +219,9 @@ impl Radio {
             radio_chip::rx_data(&mut self.chip(n), data);
             self.data_rx[n as usize] = Some(data);
         }
+        // Gain-only digital comparison; a light retune may leave data=true for APRS.
+        #[cfg(feature = "dv-metadata")]
+        radio_chip::rx_digital_gain(&mut self.chip(n), flat);
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench")]
         if let Some(bits) = self.rxaf.filter(|_| !slot.am) {

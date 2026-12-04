@@ -56,7 +56,7 @@ clock-240 = []
 # enabling the command line does not enable raw bench commands or diagnostics.
 hacker = ["ferrite-app/hacker", "ferrite-core/hf-digital", "ferrite-ui/hacker", "line-cmds"]
 radio-game = ["ferrite-app/radio-game"]
-dv-metadata = ["hacker", "ferrite-app/dv-metadata", "ferrite-core/dv-metadata"]
+dv-metadata = ["hacker", "ferrite-app/dv-metadata", "ferrite-core/dv-metadata", "ferrite-radio/dv-metadata"]
 # Private, bounded RX audio isolation experiment. Not part of release profiles.
 rx-audio-probe = ["dv-metadata", "ferrite-app/rx-audio-probe", "ferrite-core/rx-audio-probe"]
 c4fm-speech = ["dv-metadata", "ferrite-app/c4fm-speech", "ferrite-core/c4fm-speech"]
