@@ -862,3 +862,19 @@ expected empty tail, restored all records and baud, returned Home and closed
 the port. The operator was away, so key beeps, the earlier tone probe and this
 playback remain untested by ear. This build has not established native RF
 speech or resolved the speaker silence by a listening test.
+
+### Measured speaker-path diagnostic build
+
+Build `4f8b2bb1d2f33f85` adds the restricted
+[output diagnostic](c4fm-output-probe.md). Its exact verification passed 44 Rust
+suites with 1,675 test executions and five Python suites with 60 tests. Forty
+private host tests also passed for exact-image lookup, fixed-format parsing,
+current-session checks, playback and cleanup after failures.
+
+Raw application size is 1,031,708 bytes, leaving 4,096 packaged bytes plus 484
+padding bytes. Fast flash uses 238,988 bytes. Static RAM is 72,564 bytes: the new
+40-byte output object plus eight alignment bytes accounts for the increase.
+The nested stack bound remains 24,512 bytes, with the full 1,088-byte reserve
+and 140 additional bytes. The added DAC interrupt counter raises its direct
+stack chain from 88 to 96 bytes; it does not raise the priority group's maximum.
+These checks describe the exact binary, not speaker audibility.
