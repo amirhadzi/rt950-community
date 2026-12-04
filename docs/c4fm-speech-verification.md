@@ -737,3 +737,19 @@ containing missing-frame and rejected-unit silence. This is evidence of
 recoverable C4FM framing, not intelligible speech. The coefficients remain
 diagnostic until another capture and native-path tests establish their value.
 The installed firmware has not changed.
+
+Further sync-only fitting used an early portion of the recording, froze its
+coefficients, and evaluated a later portion. The best unchanged Rust replay
+recovered 22 headers, including a terminator, and 105 V/D2 units. Fourteen units
+failed padding checks; speech remained fragmented. Noise and both FM controls
+again produced no valid headers. This temporal exclusion within an already
+explored recording still does not substitute for a fresh capture.
+
+The sampled DN ADC window contained 6,771 of 48,000 samples at codes 0 through
+4, with minimum 0, maximum 3,189 and mean 1,241. Background windows contained
+17.18 to 18.46 percent near the lower rail. The ordinary FM voice window had
+none. These measurements justify a separate receive-gain experiment; they
+do not identify RF overload or prove that clipping causes the decode failure.
+Re-encoding already CRC-valid FICH for waveform diagnosis also showed a strong
+inter-symbol distortion component. Those reconstructed headers were not used
+to invent missing received headers or speech bits.
