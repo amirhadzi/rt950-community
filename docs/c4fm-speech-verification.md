@@ -370,3 +370,45 @@ All settings, channel, APRS and cable baud were restored, Home was reached and
 the port closed. No RF transmission occurred. This still fails complete
 playback; speaker intelligibility, the second clip and live RF speech remain
 separate outstanding checks.
+
+## Zero-coefficient optimization, 4 December 2026
+
+Private build `aef337a63ed1c22f` omits inverse-DCT terms whose coefficients are
+explicitly zero. The unchanged and modified codecs produced identical status,
+PCM and all 4,140 state bytes after each stage over 21,224 units. Separate
+whole-PCM and float API comparisons each covered 4,806 units. Sanitizers and
+11 codec tests passed. These comparisons establish equivalence for those inputs,
+not a handset speed measurement.
+
+The exact firmware passed the same 36 Rust suites with 1,630 test executions,
+five Python suites with 57 tests, and full resource, native-code, package and
+backup-aware dry-run checks. Final image, static RAM, fast flash and stack
+figures are unchanged from the instrumented build above. Installation and
+readback succeeded, with all custom assets and settings preserved.
+
+Package SHA-256:
+`8e275128fefaa36fc3fb05946bb39c76e35a1526c7cf31ecd0c08791ae3c144c`
+
+| Injected first clip | Accepted | Decoded | Overflow | Underflow |
+| --- | ---: | ---: | ---: | ---: |
+| First attempt | 419 | 399 | 1 | 6 |
+| Repeat | 420 | 414 | 0 | 3 |
+
+Both attempts had zero rejected, codec-budget, ADC-late and DAC-late deltas.
+Begin calls peaked at 1,338 and 1,415 microseconds, compared with 2,302 in the
+instrumented baseline. Advance calls peaked at 753 microseconds. Combined
+work maxima were 3,606 and 3,677 microseconds. These runs improve completion
+counts but still fail the complete-playback check.
+
+The first attempt's overflow invalidates interpretation of the modulo-five
+arrival groups. The repeat had valid grouping and a largest DSP arrival gap
+of 142 ms, with 5 ms within a group. All units were accounted for: 414 completed,
+one interrupted and five discarded from the encoded queue. Its completed
+one/two/three-wake histogram was 148/204/62. Two underruns were empty, including
+the finite tail, and one had work pending. No completed retained frame was lost.
+This supports investigating both input reserve and remaining synthesis work;
+aggregate counters still do not correlate each underrun with a specific gap.
+
+Both runs restored settings, channel, APRS and cable baud, returned Home and
+closed the port. No RF transmission occurred. The second clip and RF listening
+remain gated on complete first-clip playback.
