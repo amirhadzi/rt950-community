@@ -1425,3 +1425,37 @@ restored the exact records, baud and Home state before closing the port.
 These were automated tests with receive search running and no coordinated RF
 signal. The operator was unavailable to listen. Active-signal throughput and
 physical speaker intelligibility therefore remain open checks.
+
+## Controlled RF and quiet-carrier speaker checks
+
+A subsequent controlled DN transmission on the installed staged build produced
+725 accepted RF speech units, 666 decoded and 52 rejected outcomes, no queue
+overflow and 17 underflows. Budget and ADC/DAC late counters stayed clear. The
+seven-unit difference between accepted input and published outcomes cannot be
+assigned a cause from these RF counters alone. Underflows also occurred during
+the transmission, so they cannot all be treated as an exhausted tail. The
+operator heard noise without recognisable words. The earlier overflow problem
+did not recur, but live speech continuity and intelligibility remain unresolved.
+
+The first attempt to play the reference clip over a quiet FM carrier still
+received C4FM data and is not a valid FM control. Its generic result correctly
+fails because RF decisions before the injected session contaminate the counter
+deltas. The frozen session nevertheless accounts for all 420 injected units,
+with no discarded work or timing fault, while pre-synthesis time reached
+3,685 us. That is timing evidence under additional receiver load, not an
+intelligibility result or a controlled continuous-DN measurement.
+
+The repeated control used an unmodulated ordinary-FM carrier. No RF speech
+units arrived; all 420 reference units decoded, with no rejected units,
+overflow, discarded work, budget fault or late ADC/DAC event. There was one
+expected empty tail underflow. Units completed in one, two and three wakes
+with counts of 163, 256 and one respectively. The longest staged start was
+60 us and advance was 625 us. One DAC start and continuing DMA activity were
+observed throughout playback.
+
+For this valid control the operator heard recognisable speech, but reported
+that it was very quiet. This establishes audible native reference playback
+with the receive carrier quieted. It does not establish intelligible live
+C4FM reception or prove why the other tests sounded noisy. Speech level and
+possible mixing with receiver audio need further investigation. All three
+checks restored the original records, baud and Home state and closed the port.
