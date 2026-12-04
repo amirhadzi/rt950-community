@@ -182,7 +182,8 @@ umvoice_mbe_decodeAmbe2450Parms (char *ambe_d, umvoice_parms * cur_mp, umvoice_p
             {
               am = 2;
             }
-          sum = sum + ((float) am * Gm[m] * cosf ((M_PI * (float) (m - 1) * ((float) i - (float) 0.5f)) / (float) 8));
+          /* At m=1 the finite angle is exactly +0, whose cosine is one. */
+          sum = sum + ((float) am * Gm[m] * (m == 1 ? 1.0f : cosf ((M_PI * (float) (m - 1) * ((float) i - (float) 0.5f)) / (float) 8)));
         }
       Ri[i] = sum;
     }
@@ -301,7 +302,8 @@ umvoice_mbe_decodeAmbe2450Parms (char *ambe_d, umvoice_parms * cur_mp, umvoice_p
                 {
                   ak = 2;
                 }
-              sum = sum + ((float) ak * Cik[i][k] * cosf ((M_PI * (float) (k - 1) * ((float) j - (float) 0.5f)) / (float) ji));
+              /* Ji is positive; k=1 gives exactly +0 without a libm call. */
+              sum = sum + ((float) ak * Cik[i][k] * (k == 1 ? 1.0f : cosf ((M_PI * (float) (k - 1) * ((float) j - (float) 0.5f)) / (float) ji)));
             }
           Tl[l] = sum;
           l++;

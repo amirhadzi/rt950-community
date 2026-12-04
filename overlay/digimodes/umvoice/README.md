@@ -118,7 +118,7 @@ split adds 134 bridge bytes over the prior staged implementation. These object s
 do not establish the complete firmware's flash budget; unused entry points
 can be removed at link time. The crate archive has no mutable global state.
 
-Compiler stack reports give 1,224 bytes for parameter decoding and 80 for
+Compiler stack reports give 1,216 bytes for parameter decoding and 80 for
 `umvoice_begin`. Its global phase initializer uses 64 bytes. `umvoice_step_pcm`
 uses 16 bytes, `umvoice_advance` 32, `umvoice_publish_pcm` 24 and the harmonic range 120.
 The oscillator initializer is inlined. Math callees, the Rust caller and interrupt

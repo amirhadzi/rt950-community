@@ -82,5 +82,13 @@ Changes by the RT-950 community project, December 2026:
     quarter-power regression checks exceptional return bits, errno and floating
     flags, plus normal-input rounding against the host library.
 
+14. Replace only the cosine factors at `m == 1` in the Ri transform and `k == 1`
+    in the inverse DCT with `1.0f`. Their original angles are exactly positive
+    zero: all loop operands are finite and the divisors are positive. Retain
+    the surrounding multiply/add order. This removes eight plus `L` cosine
+    calls per unit without tables, state, quality or timing-limit changes.
+    Retained-library comparisons cover PCM, status and all state bytes after
+    each stage, including both whole-unit wrappers.
+
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.
