@@ -532,3 +532,70 @@ found no valid C4FM header and no RF speech units. No coordinated transmission
 was available, so this does not establish receiver sensitivity or a decoder
 failure. USB audio streaming was disabled. Both observations restored the exact
 settings, channel, APRS and cable baud, returned Home and closed the port.
+
+## Deferred refill trial, 4 December 2026
+
+Private build `51b855f97fc24e40` combines the
+[bounded deferred refill](c4fm-speech-refill.md) with removal of constant-zero
+cosine calls. The latter preserves PCM, status and all codec state bytes in
+21,224 staged comparisons and 4,806 comparisons of each whole-unit API.
+The C4FM screen now describes experimental DN speech; the D-STAR and
+metadata-only builds retain their existing wording.
+
+The exact build passed 36 Rust suites with 1,634 test executions and five
+Python suites with 57 tests. The portable scheduler model separately passed
+against the exact prepared source. Native-code, resource, packaging and
+backup-aware dry-run checks passed. The clock remains 120 MHz.
+
+| Resource | Deferred-refill build |
+| --- | ---: |
+| Packaged application image | 1,036,288 bytes |
+| Application flash remaining | 0 bytes |
+| Raw application / packaging padding | 1,036,136 / 152 bytes |
+| Fast flash | 243,516 of 245,760 bytes |
+| Static RAM | 72,516 bytes |
+| Stack region | 25,788 bytes |
+| Nested stack bound | 24,512 bytes |
+| Reserve / additional margin | 1,088 / 188 bytes |
+
+Package SHA-256:
+`9dc746098b362069de6bdd9726d944c0a2e8c849aeb979958be149c67cb0dec9`
+
+The protected copy and UART polling closure are integer-only and in fast
+flash. Conservative instruction and bus allowances estimate a longest UART
+service interval of 16.93 microseconds, or 33.87 with an additional factor of
+two. The test connection's 230400-baud byte interval is 43.40 microseconds.
+These are engineering estimates, not measured timing or formal worst-case
+bounds. Operation at 921600 baud during deferred refill remains unverified.
+Normal firmware does not expose the cable's hardware error counters, so
+complete fixture delivery does not establish zero UART framing or overrun
+events.
+
+Installation and asset readback succeeded. Settings, channel, APRS and theme 3
+matched their original records. Package checks preserved all original
+boot-picture bytes and repeater records.
+
+| Injected clip | Accepted | Decoded | Expected rejections | Lost units | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First, initial attempt | 420 | 420 | 0 | 0 | 2 empty |
+| First, repeat | 420 | 420 | 0 | 0 | 1 empty tail |
+| Second | 290 | 272 | 11 | 7 | 1 pending, 1 empty tail |
+
+All runs had zero overflow, codec-budget, ADC-late and DAC-late increments.
+The initial attempt processed every unit but had an additional empty-queue
+underrun; its maximum measured batch arrival gap was 210.5 ms. The repeat
+passed complete playback with a 176.5 ms maximum gap. Neither run discarded
+queued, working or retained ready frames.
+
+The second clip still fails. Its accounting is exact: 283 completed units,
+one interrupted unit and six discarded queued units total 290. The interrupted
+unit had occupied two elapsed ADC wakes. The completed one/two/three-wake
+histogram was 96/176/11; begin and advance maxima were 1,144 and 743
+microseconds. Maximum batch spacing was 169 ms. The cumulative combined-work
+maximum remained 3,642 microseconds from the first clip. This run does not
+establish that deferred refill alone resolves the processing shortage.
+
+Each attempt restored settings, channel, APRS and cable baud, returned Home
+and closed the port. No RF transmission occurred. Speaker intelligibility and
+live RF speech remain unverified; the operator's confirmation applies to the
+offline quality-one recording.
