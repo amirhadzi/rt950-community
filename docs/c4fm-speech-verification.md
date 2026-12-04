@@ -1567,3 +1567,23 @@ subsequent matched FM/DN recording trials each pass with all 290 units, the
 expected 279 decoded and 11 rejected outcomes, no discarded work or timing
 faults, and one expected empty tail underflow. Original failed assessments are
 retained. All sessions restore records and baud, return Home and close the port.
+
+### Phone recording comparison
+
+The operator supplied speaker recordings with the transmitter microphone
+disconnected, first in ordinary FM and then in C4FM DN, with the same radio
+volume and phone position. The first FM phone recording failed; a replacement
+was captured in a separate completed session. Its 290 injected units produced
+the expected 279 decoded and 11 rejected outcomes, without discarded work,
+overflow or timing faults. Records, baud and Home state were restored.
+
+The FM recording strongly matches the known reference. The DN recording has a
+much weaker matching component beneath stronger unwanted audio. Independent
+analysis reproduced the comparison. This supports receiver audio masking the
+reference, but does not establish intelligibility, calibrated sound levels or
+the electrical point where the signals combine. The operator cannot hear the
+reference in DN. Actual recordings and detailed fingerprints remain private.
+
+These comparisons do not establish usable live C4FM speech. The next hardware
+check should use live DN speech after a concrete receive-audio change. A silent
+DN transmission should not produce loud digital modulation at the speaker.
