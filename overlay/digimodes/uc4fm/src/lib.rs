@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 
 mod fec;
+#[cfg(feature = "mlse")]
+pub mod mlse;
 #[cfg(feature = "payload")]
 mod payload;
 mod receive;

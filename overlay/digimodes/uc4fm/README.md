@@ -94,6 +94,39 @@ rejection of every arbitrary corruption; CRC is the final integrity check.
 
 ## Resource bounds
 
+The optional `mlse` feature exposes a standalone channel sequence detector.
+It is not connected to `Receiver` or the radio receive path. The caller supplies
+64 complete Q12 channel predictions and the last two known symbol indices;
+there is no built-in measured channel, synchronization search or training.
+`quantize_ratio` provides integer nearest-even normalization, checking the
+original ratio against the accepted range of -16 through +16 before rounding.
+
+The detector retains 64 packed predecessor columns and two 16-element u32
+metric arrays, using 384 bytes plus a model reference and progress fields.
+The separately owned prediction table is 128 bytes. The host decoder layout is
+at most 400 bytes; finishing uses a 63-byte local tail buffer. These figures
+exclude acquisition, sample filters, FICH decoding and packet output storage.
+They are not a whole-receiver memory or target-stack estimate.
+
+Each observation evaluates at most 64 transitions using a signed wide square
+shifted right by three. For the full signed-i16 prediction range, the largest
+branch cost is 1,207,959,552; normalized costs are at most twice this and a new
+candidate at most three times it (3,623,878,656), below the u32 sentinel. Metric
+comparison is unsigned, unreachable paths are skipped, and costs are normalized
+after every symbol. Ties select the first predecessor/state index.
+
+After 64 observations, each additional call emits one provisional symbol.
+Finishing traces only the observed tail, adding no future samples. Bounded
+traceback does not guarantee the same decisions as unlimited traceback under
+arbitrary noise. An input error invalidates the whole frame, including earlier
+provisional output; callers must buffer it until completion and then apply
+their frame integrity checks. Reset, errors and finish cannot reuse old output.
+Public synthetic tests compare each emitted noisy decision against the complete
+path available at that moment, and cover extreme arithmetic, signed rounding,
+short tails, history wrapping and cancellation. Run them with
+`cargo test --features mlse,payload` in the standalone crate copy described below.
+No native timing or reception claim follows from these tests.
+
 Without `payload`, `Receiver` occupies 1,384 bytes on the tested x86_64 host.
 With `payload`, it occupies 2,072 bytes. Tests limit these configurations to
 2 KiB and 2,304 bytes respectively; compile-time assertions also check target layout. A constant idle

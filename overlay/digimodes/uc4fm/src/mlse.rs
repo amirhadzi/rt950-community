@@ -1,0 +1,228 @@
+//! Standalone, bounded-history sequence detector for a four-symbol channel.
+//!
+//! This component does not acquire sync, fit a channel, decode FICH, or connect
+//! to [`crate::Receiver`]. The caller supplies a fixed channel model and the
+//! state formed by the last two known symbols. Symbol indices are opaque 0..4
+//! values; the model defines their levels and polarity.
+//!
+//! A late input error invalidates the **whole frame**, including symbols already
+//! emitted by [`Decoder::push`]. Callers must retain provisional symbols until
+//! successful completion and apply their own frame integrity checks.
+
+/// Fractional bits in observations and complete channel predictions.
+pub const FRACTION_BITS: u32 = 12;
+/// Largest accepted observation magnitude, representing a normalized value 16.
+pub const INPUT_LIMIT: i32 = 16 << FRACTION_BITS;
+/// Packed predecessor columns retained by the detector.
+pub const HISTORY: usize = 64;
+/// Largest supported frame; reaching this length is valid, exceeding it is not.
+pub const MAX_SYMBOLS: usize = u16::MAX as usize;
+
+const INF: u32 = u32::MAX;
+// Any signed i16 prediction is accepted, including -32768. Widen before
+// squaring. After two transitions every state is reachable from every state,
+// so a normalized metric is <= 2B and the next candidate is <= 3B.
+const MAX_RESIDUAL: u64 = INPUT_LIMIT as u64 + 32768;
+const BRANCH_BOUND: u64 = (MAX_RESIDUAL * MAX_RESIDUAL) >> 3;
+const _: () = assert!(3 * BRANCH_BOUND < INF as u64);
+
+/// Invalid inputs cancel a decoder until an explicit reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidState,
+    ZeroDenominator,
+    OutOfRange,
+    TooLong,
+    Inactive,
+}
+
+/// Round an exact signed ratio to nearest-even Q12 without floating point.
+///
+/// Range is checked on the original ratio, before rounding. This matters for a
+/// value just beyond 16 that would otherwise round down to the accepted bound.
+/// A zero denominator and magnitudes greater than 16 are rejected. The widened
+/// operations also handle `i32::MIN` without an overflowing absolute value.
+pub fn quantize_ratio(numerator: i32, denominator: u32) -> Result<i32, Error> {
+    if denominator == 0 {
+        return Err(Error::ZeroDenominator);
+    }
+    let magnitude = (numerator as i64).unsigned_abs();
+    let divisor = denominator as u64;
+    if magnitude > 16 * divisor {
+        return Err(Error::OutOfRange);
+    }
+    let scaled = magnitude << FRACTION_BITS;
+    let mut rounded = scaled / divisor;
+    let remainder = scaled % divisor;
+    if 2 * remainder > divisor || (2 * remainder == divisor && rounded & 1 != 0) {
+        rounded += 1;
+    }
+    let signed = rounded as i32;
+    Ok(if numerator < 0 { -signed } else { signed })
+}
+
+/// Immutable complete predictions for all current/previous-two combinations.
+///
+/// Index is `current * 16 + previous1 * 4 + previous2`. Quantize the **complete
+/// prediction** to nearest-even Q12. Quantizing coefficients before summing is
+/// a different model and requires separate validation. All signed i16 values
+/// are supported by the metric overflow bound; no measured channel is built in.
+pub struct Model {
+    predictions: [i16; 64],
+}
+
+impl Model {
+    pub const fn new(predictions: [i16; 64]) -> Self {
+        Self { predictions }
+    }
+}
+
+/// Allocation-free 16-state detector with a 64-symbol traceback history.
+///
+/// History and two metric arrays use 384 bytes, plus a model reference and
+/// progress fields. The separately owned model uses 128 bytes. `finish` uses a
+/// 63-byte local tail buffer. There is no target timing claim or universal
+/// equivalence guarantee between bounded and unlimited traceback in noise.
+pub struct Decoder<'a> {
+    model: &'a Model,
+    history: [u32; HISTORY],
+    costs: [u32; 16],
+    next: [u32; 16],
+    count: u16,
+    active: bool,
+}
+
+impl<'a> Decoder<'a> {
+    /// `initial_state = previous1 * 4 + previous2`, both symbol indices 0..4.
+    pub fn new(model: &'a Model, initial_state: u8) -> Result<Self, Error> {
+        let mut decoder = Self {
+            model,
+            history: [0; HISTORY],
+            costs: [INF; 16],
+            next: [INF; 16],
+            count: 0,
+            active: false,
+        };
+        decoder.reset(initial_state)?;
+        Ok(decoder)
+    }
+
+    /// Cancel prior working/output state and start a new frame using this model.
+    pub fn reset(&mut self, initial_state: u8) -> Result<(), Error> {
+        self.active = false;
+        self.count = 0;
+        if initial_state >= 16 {
+            return Err(Error::InvalidState);
+        }
+        self.costs.fill(INF);
+        self.costs[initial_state as usize] = 0;
+        // Old history/next entries are never read before being replaced.
+        self.active = true;
+        Ok(())
+    }
+
+    /// Process one Q12 observation, returning at most one provisional symbol.
+    ///
+    /// The first output follows the 64th observation. Ties consistently select
+    /// the lowest predecessor/state index. Errors cancel the current frame;
+    /// discard all its earlier outputs, then reset before supplying more input.
+    pub fn push(&mut self, observation: i32) -> Result<Option<u8>, Error> {
+        if !self.active {
+            return Err(Error::Inactive);
+        }
+        if !(-INPUT_LIMIT..=INPUT_LIMIT).contains(&observation) {
+            self.active = false;
+            return Err(Error::OutOfRange);
+        }
+        if self.count as usize == MAX_SYMBOLS {
+            self.active = false;
+            return Err(Error::TooLong);
+        }
+
+        let mut packed = 0u32;
+        let mut minimum = INF;
+        for destination in 0..16 {
+            let mut best = INF;
+            let mut predecessor = 0;
+            for previous2 in 0..4 {
+                let previous = (destination & 3) * 4 + previous2;
+                let cost = self.costs[previous];
+                if cost == INF {
+                    continue;
+                }
+                let prediction = self.model.predictions[destination * 4 + previous2];
+                let residual = observation as i64 - prediction as i64;
+                // Signed wide square, then a nonnegative shift. Neither a
+                // signed 32-bit square nor unsigned multiplication of a
+                // negative two's-complement residual is equivalent.
+                let distance = ((residual * residual) as u64 >> 3) as u32;
+                let candidate = cost + distance;
+                // u32 comparisons are essential: valid candidates can exceed
+                // i32::MAX. Strict comparison preserves first-index ties.
+                if candidate < best {
+                    best = candidate;
+                    predecessor = previous2;
+                }
+            }
+            self.next[destination] = best;
+            minimum = minimum.min(best);
+            packed |= (predecessor as u32) << (2 * destination);
+        }
+        for state in 0..16 {
+            let cost = self.next[state];
+            self.costs[state] = if cost == INF { INF } else { cost - minimum };
+        }
+        let position = self.count as usize;
+        self.history[position % HISTORY] = packed;
+        self.count += 1;
+        if self.count as usize >= HISTORY {
+            let mut state = self.best_state();
+            for back in 0..HISTORY - 1 {
+                state = self.parent(state, position - back);
+            }
+            Ok(Some(state >> 2))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Finish a frame using only its observed symbols, then become inactive.
+    ///
+    /// Flushes at most 63 pending symbols in chronological order. An empty
+    /// frame emits nothing. Repeated finish, or push after finish, is an error.
+    /// No imaginary future samples are added to settle the last decisions.
+    pub fn finish(&mut self, mut emit: impl FnMut(u8)) -> Result<usize, Error> {
+        if !self.active {
+            return Err(Error::Inactive);
+        }
+        self.active = false;
+        let pending = (self.count as usize).min(HISTORY - 1);
+        let mut tail = [0u8; HISTORY - 1];
+        let mut state = self.best_state();
+        for (back, output) in tail.iter_mut().take(pending).enumerate() {
+            *output = state >> 2;
+            state = self.parent(state, self.count as usize - 1 - back);
+        }
+        for symbol in tail[..pending].iter().rev() {
+            emit(*symbol);
+        }
+        Ok(pending)
+    }
+
+    fn best_state(&self) -> u8 {
+        let mut best = 0;
+        for state in 1..16 {
+            if self.costs[state] < self.costs[best] {
+                best = state;
+            }
+        }
+        best as u8
+    }
+
+    fn parent(&self, state: u8, position: usize) -> u8 {
+        let previous2 = (self.history[position % HISTORY] >> (2 * state)) & 3;
+        (state & 3) * 4 + previous2 as u8
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<Decoder<'static>>() <= 400);
