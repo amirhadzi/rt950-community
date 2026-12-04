@@ -187,6 +187,10 @@ impl Voice {
     pub fn ready(&self) -> bool { self.initialized && !self.held && (self.pending || self.buffers.unit_len != 0) }
     /// Parameter preparation has completed; the next stage is harmonic work.
     pub fn in_progress(&self) -> bool { self.pending }
+    /// Already published samples. A working frame cannot also be held ready.
+    pub fn pcm_available(&self) -> usize {
+        usize::from(self.buffers.pcm_len) * SAMPLES - usize::from(self.buffers.pcm_at)
+    }
     pub fn take_discontinuity(&mut self) -> bool { core::mem::take(&mut self.discontinuity) }
 
     pub fn push(&mut self, samples: &[i16], mut header: impl FnMut(uc4fm::Header)) {
@@ -396,6 +400,36 @@ mod tests {
         }
         let actual: std::vec::Vec<_> = first.into_iter().chain(second).chain(tail).collect();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn available_pcm_excludes_working_and_held_frames_and_counts_rejected_silence() {
+        let mut v = voice();
+        v.buffers.enqueue_packed(&speech_unit());
+        assert!(!v.synthesize_step());
+        assert_eq!(v.pcm_available(), 0);
+        finish_unit(&mut v);
+        assert_eq!(v.pcm_available(), SAMPLES);
+        for _ in 0..2 { v.buffers.enqueue_packed(&speech_unit()); finish_unit(&mut v); }
+        assert!(v.held);
+        assert_eq!(v.pcm_available(), 320); // held float frame is not counted twice
+        for _ in 0..128 { v.sample().unwrap(); }
+        v.publish();
+        assert_eq!(v.pcm_available(), 192);
+        for _ in 0..32 { v.sample().unwrap(); }
+        assert_eq!(v.pcm_available(), 160);
+        v.publish();
+        assert_eq!(v.pcm_available(), 320);
+        for _ in 0..320 { v.sample().unwrap(); }
+        assert_eq!(v.pcm_available(), 0);
+        v.buffers.enqueue(&[255; 49]);
+        assert!(v.synthesize_step());
+        assert_eq!(v.stats.rejected, 1);
+        assert_eq!(v.pcm_available(), SAMPLES);
+        for _ in 0..128 { assert_eq!(v.sample(), Some(0)); }
+        assert_eq!(v.pcm_available(), 32);
+        v.reset();
+        assert_eq!(v.pcm_available(), 0);
     }
 
     #[test]

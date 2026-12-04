@@ -330,6 +330,26 @@ pub fn rx_playing() -> bool {
         && rd(ch(DMA2, 3) + CH_CTRL) & DMA_EN != 0
 }
 
+/// A delayed receive refill must still target the inactive half, with at least
+/// the requested number of 8 kHz transfers left before DMA returns to it. Zero
+/// is ambiguous at circular reload and is refused. Sixteen transfers allow at
+/// least 1.875 ms even at the latest phase of the next sample's timer period.
+#[cfg(feature = "c4fm-speech")]
+pub fn rx_refillable(half: u8, minimum: u32) -> bool {
+    let remaining = rd(ch(DMA2, 3) + CH_DTCNT);
+    let samples = match (half, remaining) {
+        (0, 1..=128) => remaining,
+        (1, 129..=256) => remaining - 128,
+        _ => 0,
+    };
+    samples >= minimum && rx_playing()
+}
+
+/// Preserve UART RX while the short receive-refill copy masks interrupts, using
+/// the same bounded polling path as a clock switch. Caller holds the mask.
+#[cfg(feature = "c4fm-speech")]
+pub fn rx_refill_poll() { super::uart::poll_rx(); }
+
 /// DMA2 channel 3: a playback half has gone out and may be refilled.
 pub fn dac_isr() {
     let sts = rd(DMA2 + DMA_STS);

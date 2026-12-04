@@ -68,10 +68,10 @@ fn valid(source: u32) -> bool {
         && super::hf_digital::source().0.is_some_and(|(_, actual, flat)| flat && actual == source)
 }
 
-pub(super) struct Playback { epoch: u32, adc_late: u32, dac_late: u32, drain: u8 }
+pub(super) struct Playback { epoch: u32, adc_late: u32, dac_late: u32, drain: u8, deferred: bool }
 
 impl Playback {
-    pub const fn new() -> Self { Self { epoch: 0, adc_late: 0, dac_late: 0, drain: 0 } }
+    pub const fn new() -> Self { Self { epoch: 0, adc_late: 0, dac_late: 0, drain: 0, deferred: false } }
     pub fn synced(&mut self) {
         self.epoch = epoch();
         self.adc_late = audio::ADC_LATE.load(Relaxed);
@@ -82,21 +82,31 @@ impl Playback {
         if self.epoch != epoch() {
             if let Decoder::C4fmVoice(voice, _) = slot { voice.get_mut().reset(); }
             self.drain = 0;
+            self.deferred = false;
         }
         self.synced();
     }
 }
 
+// Only bounded integer work: no publication, codec reset or other C calls.
+fn write_half(voice: &mut ferrite_core::c4voice::Voice, half: usize, masked: bool) -> bool {
+    let mut missing = false;
+    for chunk in audio::DAC_BUF[half * ferrite_core::audio::BLOCK_DAC..(half + 1) * ferrite_core::audio::BLOCK_DAC].chunks(8) {
+        if masked { audio::rx_refill_poll(); }
+        for sample in chunk {
+            let value = voice.sample().unwrap_or_else(|| { missing = true; 0 });
+            // Conservative fixed receive gain for this first playback experiment.
+            sample.store(ferrite_core::audio::to_dac(value / 8), Relaxed);
+        }
+    }
+    !missing
+}
+
 fn fill(voice: &mut ferrite_core::c4voice::Voice, half: usize) -> bool {
     voice.publish();
-    let mut missing = false;
-    for sample in &audio::DAC_BUF[half * ferrite_core::audio::BLOCK_DAC..(half + 1) * ferrite_core::audio::BLOCK_DAC] {
-        let value = voice.sample().unwrap_or_else(|| { missing = true; 0 });
-        // Conservative fixed receive gain for this first playback experiment.
-        sample.store(ferrite_core::audio::to_dac(value / 8), Relaxed);
-    }
-    if missing { voice.underflow(); } else { voice.publish(); }
-    !missing
+    let full = write_half(voice, half, false);
+    if full { voice.publish(); } else { voice.underflow(); }
+    full
 }
 
 /// Called before processing the next ADC half. 8 ms ADC wakes service a 16 ms DAC half.
@@ -104,13 +114,14 @@ pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u
     let started = time::cycles();
     #[cfg(feature = "rx-audio-probe")]
     PROBE.wake();
-    service(playback, slot, source);
+    playback.deferred = false;
+    if let Decoder::C4fmVoice(voice, _) = slot {
+        service(playback, voice.get_mut(), source, true);
+    } else { audio::rx_play_stop(); }
     time::cycles().wrapping_sub(started)
 }
 
-fn service(playback: &mut Playback, slot: &mut Decoder, source: u32) {
-    let Decoder::C4fmVoice(voice, _) = slot else { audio::rx_play_stop(); return };
-    let voice = voice.get_mut();
+fn service(playback: &mut Playback, voice: &mut ferrite_core::c4voice::Voice, source: u32, may_defer: bool) {
     if !valid(source) || FAULT.load(Relaxed) {
         if requested() != 0 || audio::rx_playing() { revoke(); }
         return;
@@ -132,7 +143,24 @@ fn service(playback: &mut Playback, slot: &mut Decoder, source: u32) {
     }
     if audio::rx_playing() {
         if PERMIT.load(Relaxed) != source { audio::rx_play_stop(); return; }
+        // Do not discard a nearly finished unit just because this wake's codec
+        // work follows DAC service. Leave the signal unread for a single retry
+        // after synthesis; another DMA edge then still increments DAC_LATE.
+        if may_defer && playback.drain == 0 && voice.in_progress()
+            && voice.pcm_available() < ferrite_core::audio::BLOCK_DAC && audio::DAC_HALF.signaled() {
+            playback.deferred = true;
+            return;
+        }
         if let Some(half) = audio::DAC_HALF.try_take() {
+            if playback.deferred && (playback.epoch != epoch()
+                || playback.adc_late != audio::ADC_LATE.load(Relaxed)
+                || playback.dac_late != audio::DAC_LATE.load(Relaxed)
+                || !audio::rx_refillable(half, 16)) {
+                // A stale or almost active half must never be written. Retain
+                // a visible failed-continuity counter, then cancel the session.
+                audio::DAC_LATE.fetch_add(1, Relaxed);
+                revoke(); voice.reset(); return;
+            }
             if playback.drain != 0 {
                 // A shortage was found in the inactive half. Preserve its valid
                 // partial tail plus the then-active half before shutting down.
@@ -143,8 +171,32 @@ fn service(playback: &mut Playback, slot: &mut Decoder, source: u32) {
                 if playback.drain == 0 {
                     REQUEST.store(0, Relaxed); PERMIT.store(0, Relaxed); audio::rx_play_stop();
                 }
-            } else if !fill(voice, usize::from(half)) {
-                playback.drain = 2;
+            } else {
+                let full = if playback.deferred {
+                    // Pending synthesis cannot also own a held float frame;
+                    // any completed frame was published by synthesize_step.
+                    // Keep all C work outside this bounded integer-only mask.
+                    let at = time::cycles();
+                    let copied = critical_section::with(|_| {
+                        (valid(source) && PERMIT.load(Relaxed) == source && audio::rx_refillable(half, 16))
+                            .then(|| write_half(voice, usize::from(half), true))
+                    });
+                    if time::cycles().wrapping_sub(at) / clock::mhz().max(1) > 1_000 {
+                        COUNTS[8].fetch_add(1, Relaxed); FAULT.store(true, Relaxed);
+                        revoke(); voice.reset(); return;
+                    }
+                    if !valid(source) || PERMIT.load(Relaxed) != source { revoke(); voice.reset(); return; }
+                    if copied.is_none() || playback.epoch != epoch()
+                        || playback.adc_late != audio::ADC_LATE.load(Relaxed)
+                        || playback.dac_late != audio::DAC_LATE.load(Relaxed)
+                        || !audio::rx_refillable(half, 1) {
+                        audio::DAC_LATE.fetch_add(1, Relaxed); revoke(); voice.reset(); return;
+                    }
+                    let full = copied.unwrap();
+                    if !full { voice.underflow(); }
+                    full
+                } else { fill(voice, usize::from(half)) };
+                if !full { playback.drain = 2; }
             }
         }
     } else if voice.prefilled() {
@@ -175,19 +227,32 @@ fn service(playback: &mut Playback, slot: &mut Decoder, source: u32) {
 /// The first over-budget slice disables speech until an explicit new session/test.
 /// Below 120 MHz, refuse before entering the codec and count a budget failure.
 /// DAC publication is charged even when no new codec stage is attempted.
-pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32, service_cycles: u32) {
+pub(super) fn synthesize(playback: &mut Playback, slot: &mut Decoder, source: u32, half_started: u32, service_cycles: u32, accept: bool) {
     let Decoder::C4fmVoice(voice, _) = slot else { return };
     let voice = voice.get_mut();
-    if !valid(source) || FAULT.load(Relaxed) { return; }
+    if !valid(source) || FAULT.load(Relaxed) {
+        if playback.deferred { revoke(); voice.reset(); playback.deferred = false; }
+        return;
+    }
+    // feed() may have replaced the pending RF unit or expired a test lease.
+    // A deferred wake never starts a replacement BEGIN with a smaller reserve.
+    let cancelled = playback.deferred && (voice.take_discontinuity() || !voice.in_progress());
+    if cancelled {
+        REQUEST.store(0, Relaxed); PERMIT.store(0, Relaxed); audio::rx_play_stop();
+        playback.drain = 0; playback.deferred = false;
+    }
     let mhz = clock::mhz();
     let divisor = mhz.max(1);
     let mut over_budget = service_cycles / divisor > 4_000
         || time::cycles().wrapping_sub(half_started) / divisor > 6_500;
     COUNTS[7].fetch_max(service_cycles / divisor, Relaxed);
-    if voice.ready() {
+    // A deferred refill needs its own 1 ms inside both unchanged hard limits.
+    // No new unit begins here: only the unit already in progress was deferred.
+    let reserve = if playback.deferred { 1_000 } else { 0 };
+    let begin = time::cycles();
+    if accept && !cancelled && voice.ready() {
         over_budget |= mhz < 120;
         if !over_budget {
-            let begin = time::cycles();
             // Begin plus at most fourteen four-harmonic steps. Preparation
             // starts within 2.5 ms of the ADC event. DAC service shares the
             // 4 ms hard cap; each following harmonic step reserves 1 ms.
@@ -196,7 +261,7 @@ pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32, ser
                 let total = now.wrapping_sub(half_started) / mhz;
                 if total > 6_500 { over_budget = true; break; }
                 if voice.in_progress() {
-                    if now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 || total >= 5_500 {
+                    if now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 - reserve || total >= 5_500 - reserve {
                         #[cfg(feature = "rx-audio-probe")]
                         PROBE.defer(true);
                         break;
@@ -220,7 +285,17 @@ pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32, ser
             }
         }
     }
-    if over_budget {
+    if playback.deferred && !over_budget {
+        let took = time::cycles().wrapping_sub(begin).saturating_add(service_cycles) / divisor;
+        let total = time::cycles().wrapping_sub(half_started) / divisor;
+        if took > 3_000 || total > 5_500 { over_budget = true; }
+        else { service(playback, voice, source, false); }
+        let took = time::cycles().wrapping_sub(begin).saturating_add(service_cycles) / divisor;
+        COUNTS[7].fetch_max(took, Relaxed);
+        over_budget |= took > 4_000 || time::cycles().wrapping_sub(half_started) / divisor > 6_500;
+    }
+    playback.deferred = false;
+    if over_budget && !FAULT.load(Relaxed) {
         COUNTS[8].fetch_add(1, Relaxed);
         FAULT.store(true, Relaxed);
         revoke();
