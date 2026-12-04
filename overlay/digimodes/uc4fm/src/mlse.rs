@@ -266,7 +266,10 @@ impl Trellis {
                     continue;
                 }
                 let prediction = model.predictions[destination * 4 + previous2];
-                let residual = observation as i64 - prediction as i64;
+                // The input gate above and the i16 prediction bound the
+                // subtraction to -98303..=98304. Subtract before widening so
+                // ARM can use a signed 32-by-32 multiply for the wide square.
+                let residual = i64::from(observation - i32::from(prediction));
                 // Signed wide square, then a nonnegative shift. Neither a
                 // signed 32-bit square nor unsigned multiplication of a
                 // negative two's-complement residual is equivalent.
