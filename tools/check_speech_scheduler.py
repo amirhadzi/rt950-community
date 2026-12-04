@@ -34,6 +34,8 @@ pub fn with<R>(f: impl FnOnce(&()) -> R) -> R {
         4=>{crate::tasks::test_revoke();},_=>{}
     }}result
 }
+// Keep conversion transparent here so DMA assertions detect attenuation or
+// lost PCM. The real converter's signed endpoints are tested in ferrite-core.
 pub mod audio { pub const BLOCK_DAC:usize=128; pub fn to_dac(x:i16)->u16{x as u16} }
 pub mod c4voice {
     pub mod probe {
@@ -359,7 +361,7 @@ __SPEECH__
             speech::permit(1);speech::service_dac(&mut playback,&mut slot,1);
             assert!(audio::rx_playing(),"lateidlegrant must preserveDMA tail");
             for (i,value) in audio::DAC_BUF.iter().enumerate(){
-                assert_eq!(value.load(Relaxed),if (i as u32)<samples{100}else{0},"startup{samples}/{i}");
+                assert_eq!(value.load(Relaxed),if (i as u32)<samples{800}else{0},"startup{samples}/{i}");
             }
             let mut emitted=Vec::new();let mut halves=0;
             while audio::rx_playing() && halves<4 {
@@ -369,8 +371,8 @@ __SPEECH__
                 speech::service_dac(&mut playback,&mut slot,1);halves+=1;
             }
             assert!(!audio::rx_playing());assert_eq!(halves,if samples>=256{3}else{2});
-            assert_eq!(emitted.iter().filter(|v|**v==100).count(),samples as usize);
-            assert!(emitted[..samples as usize].iter().all(|v|*v==100));
+            assert_eq!(emitted.iter().filter(|v|**v==800).count(),samples as usize);
+            assert!(emitted[..samples as usize].iter().all(|v|*v==800));
             assert!(emitted[samples as usize..].iter().all(|v|*v==0));
             if let Decoder::C4fmVoice(v,_)=&slot{assert_eq!(v.stats.underflow,1);}
         } }
@@ -432,7 +434,7 @@ __SPEECH__
                 assert_eq!(v.samples,samples+32);assert!(v.queued);assert_eq!(v.calls,left);
             }
             for (i,value) in audio::DAC_BUF.iter().enumerate(){
-                assert_eq!(value.load(Relaxed),if i/128==half as usize{100}else{0xaaaa});
+                assert_eq!(value.load(Relaxed),if i/128==half as usize{800}else{0xaaaa});
             }
         }}}}
         // Insufficient final-stage budget remains a real underflow, never
