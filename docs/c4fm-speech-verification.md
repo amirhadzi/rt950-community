@@ -599,3 +599,81 @@ Each attempt restored settings, channel, APRS and cable baud, returned Home
 and closed the port. No RF transmission occurred. Speaker intelligibility and
 live RF speech remain unverified; the operator's confirmation applies to the
 offline quality-one recording.
+
+## 144 MHz trial, 4 December 2026
+
+Private build `fb84e5454807a2c2` uses the existing optional 144 MHz normal
+clock configuration and version 2 of the discard probe. The low clock remains
+24 MHz; this is not a permanently fixed clock. The probe retains the accepted
+unit position at the last meaningful discard without increasing its 112-byte
+allocation. Codec arithmetic, queue sizes and timing limits are unchanged from
+the deferred-refill trial.
+
+The exact build passed 37 Rust suites with 1,648 test executions and five
+Python suites with 60 tests, including the clock-tree checks. The full native,
+resource, packaging and backup-aware dry-run checks passed. The retained ELF,
+linked codec objects and firmware feature fingerprint agree with the package.
+
+| Resource | 144 MHz build |
+| --- | ---: |
+| Packaged application image | 1,036,288 bytes |
+| Application flash remaining | 0 bytes |
+| Raw application / packaging padding | 1,036,136 / 152 bytes |
+| Fast flash | 243,540 of 245,760 bytes |
+| Static RAM | 72,516 bytes |
+| Stack region | 25,788 bytes |
+| Nested stack bound | 24,512 bytes |
+| Reserve / additional margin | 1,088 / 188 bytes |
+
+Package SHA-256:
+`dc18b90b04acaf358f526284ceda49967b56fc281d1afa130b3f2208e594ae49`
+
+The exact compiled refill path retains its integer-only fast-flash placement
+and stack frames. Allowing for the changed 36 MHz peripheral bus, the UART
+service gap estimate is 14.86 microseconds, or 29.72 with a factor of two.
+The complete masked copy estimate is 237.71 microseconds, or 475.42 with the
+same factor. These remain engineering estimates rather than measured timings
+or formal bounds. Speech with a 921600-baud cable link remains unverified.
+
+See the [clock experiment](clock144-experiment.md) for hardware limits and
+the RF and peripheral checks still required.
+
+Installation and asset readback succeeded. All settings, channel and APRS
+bytes matched, with the Hacker theme retained. The original boot picture and
+repeater records passed package preservation checks. The handset reported the
+expected build and 144 MHz normal clock.
+
+| Injected clip | Accepted | Decoded | Rejected | Lost units | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 420 | 420 | 0 | 0 | 1 empty tail |
+| Second | 290 | 279 | 11 | 0 | 1 empty tail |
+
+Both clips passed the complete injected-playback check. The harness also
+requires the reference's exact decoded/rejected totals, not just their sum.
+The second clip's aggregate rejection count agrees with the reference; the
+handset counters do not identify each rejection's subtype.
+
+All 710 units completed within one or two elapsed ADC wakes. First-clip counts
+were 167 in one wake and 253 in two; second-clip counts were 114 and 176. There
+were no working, queued or retained-ready discards, and frozen accounting and
+session checks agreed. Overflow, codec-budget, ADC-late and DAC-late increments
+were zero in both tests. The empty underrun at each finite recording's tail is
+expected and did not discard work.
+
+Begin/advance maxima were 979/628 microseconds for the first clip and 982/633
+for the second. Valid batch gaps reached 112 and 134.5 ms respectively.
+Cumulative charged-work maxima reached 3,510 then 3,520 microseconds. These
+measurements cover two short recordings, not every possible speech sequence
+or the additional work of receiving a valid RF transmission.
+
+Both runs restored the exact settings, channel, APRS and cable baud, returned
+Home and closed the port. No RF transmission occurred. The operator has
+confirmed the offline quality-one WAV is intelligible; physical speaker
+intelligibility and live RF speech remain separate, unverified checks.
+
+Subsequent 120-second receive-only observations on 439.7125 and 145.6125 MHz
+with this exact 144 MHz image found no valid C4FM header or RF speech units.
+No coordinated signal was available. These observations therefore establish
+neither reception success nor a sensitivity or decoder failure. They had no
+codec-budget, ADC-late or DAC-late increments, used no USB audio capture, and
+restored all original records and cable baud before closing the port at Home.
