@@ -241,6 +241,7 @@ impl Trellis {
     /// The first output follows the 64th observation. Ties consistently select
     /// the lowest predecessor/state index. Errors cancel the current frame;
     /// discard all its earlier outputs, then reset before supplying more input.
+    #[cfg_attr(feature = "adaptive", optimize(speed))]
     fn push(&mut self, model: &Model, observation: i32) -> Result<Option<u8>, Error> {
         if !self.active {
             return Err(Error::Inactive);
@@ -256,35 +257,37 @@ impl Trellis {
 
         let mut packed = 0u32;
         let mut minimum = INF;
-        for destination in 0..16 {
-            let mut best = INF;
+        let mut best_state = 0;
+        // Four explicit predecessors keep the hot ARM path free of the inner
+        // iterator/index loop. Visit them in original index order and use strict
+        // comparisons so equal metrics retain the same predecessor.
+        for (destination, predictions) in model.predictions.as_chunks::<4>().0.iter().enumerate() {
+            let previous = (destination & 3) * 4;
+            let mut best = Self::candidate(observation, predictions[0], self.costs[previous]);
             let mut predecessor = 0;
-            for previous2 in 0..4 {
-                let previous = (destination & 3) * 4 + previous2;
-                let cost = self.costs[previous];
-                if cost == INF {
-                    continue;
-                }
-                let prediction = model.predictions[destination * 4 + previous2];
-                // The input gate above and the i16 prediction bound the
-                // subtraction to -98303..=98304. Subtract before widening so
-                // ARM can use a signed 32-by-32 multiply for the wide square.
-                let residual = i64::from(observation - i32::from(prediction));
-                // Signed wide square, then a nonnegative shift. Neither a
-                // signed 32-bit square nor unsigned multiplication of a
-                // negative two's-complement residual is equivalent.
-                let distance = ((residual * residual) as u64 >> 3) as u32;
-                let candidate = cost + distance;
-                // u32 comparisons are essential: valid candidates can exceed
-                // i32::MAX. Strict comparison preserves first-index ties.
-                if candidate < best {
-                    best = candidate;
-                    predecessor = previous2;
-                }
+            let candidate = Self::candidate(observation, predictions[1], self.costs[previous + 1]);
+            if candidate < best {
+                best = candidate;
+                predecessor = 1;
+            }
+            let candidate = Self::candidate(observation, predictions[2], self.costs[previous + 2]);
+            if candidate < best {
+                best = candidate;
+                predecessor = 2;
+            }
+            let candidate = Self::candidate(observation, predictions[3], self.costs[previous + 3]);
+            if candidate < best {
+                best = candidate;
+                predecessor = 3;
             }
             self.next[destination] = best;
-            minimum = minimum.min(best);
-            packed |= (predecessor as u32) << (2 * destination);
+            // Subtracting the common minimum cannot change the best state.
+            // Remember its first index now instead of scanning all costs again.
+            if best < minimum {
+                minimum = best;
+                best_state = destination as u8;
+            }
+            packed |= predecessor << (2 * destination);
         }
         for state in 0..16 {
             let cost = self.next[state];
@@ -294,7 +297,7 @@ impl Trellis {
         self.history[position % HISTORY] = packed;
         self.count += 1;
         if self.count as usize >= HISTORY {
-            let mut state = self.best_state();
+            let mut state = best_state;
             for back in 0..HISTORY - 1 {
                 state = self.parent(state, position - back);
             }
@@ -325,6 +328,18 @@ impl Trellis {
             emit(*symbol);
         }
         Ok(pending)
+    }
+
+    #[inline(always)]
+    fn candidate(observation: i32, prediction: i16, cost: u32) -> u32 {
+        if cost == INF {
+            return INF;
+        }
+        // Only push calls this, after validating observation. The i16 model
+        // bounds the subtraction to -98303..=98304; widen before squaring.
+        // The unchanged 3B bound keeps reachable sums below the INF sentinel.
+        let residual = i64::from(observation - i32::from(prediction));
+        cost + (((residual * residual) as u64 >> 3) as u32)
     }
 
     fn best_state(&self) -> u8 {
