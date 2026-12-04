@@ -20,6 +20,10 @@ does not roll back arbitrary captured state. The recording buffers in `fresh`
 and `band_out` keep their capacity. `band_rec`'s temporary pixel buffer is
 smaller. `band_out` retains its maximum recording plus two full-width pixel
 rows. Both transfer more bands to reduce stack use.
+In-screen regions stream those consecutive pixel chunks through one address
+window, avoiding extra LCD command traffic as the buffer shrinks. The clock hook
+still runs after each chunk. Out-of-screen regions keep per-band windows because
+the physical controller clips address windows rather than their pixel payload.
 Current radio callers request at most 240 columns, so the 480-pixel minimum tail
 does not further clamp their width. The generic drawing API can accept larger
 values; future callers must preserve that condition or revisit this buffer size.

@@ -633,6 +633,8 @@ fn band_rec(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, rec: &
 static BAND_HOOK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 /// Decision 360: [`BAND_HOOK`]'s function, set once at start-up.
+/// It may retime the bus between completed transfers, but must not draw or
+/// change the panel's address window while a region's pixel stream is open.
 pub fn set_band_hook(f: fn()) {
     BAND_HOOK.store(f as usize, core::sync::atomic::Ordering::Relaxed);
 }
@@ -656,6 +658,13 @@ fn bands(lcd: &mut dyn Panel, px: &mut [u16], x: i32, y: i32, w: i32, h: i32, bg
     let mut by = y;
     let mut at = RleCache::default();
     let tb = crate::prof::now();
+    // These chunks are consecutive full rows. One window avoids another 11
+    // command/address bytes for every smaller stack buffer. Off-screen regions
+    // keep per-band windows: the physical panel clips windows, not pixel data.
+    let stream = x >= 0 && y >= 0 && w <= crate::panel::W - x && h <= crate::panel::H - y;
+    if stream {
+        lcd.window(x, y, x + w - 1, y + h - 1);
+    }
     while by < y + h {
         let bh = rows.min(y + h - by);
         let n = (w * bh) as usize;
@@ -673,7 +682,9 @@ fn bands(lcd: &mut dyn Panel, px: &mut [u16], x: i32, y: i32, w: i32, h: i32, bg
             }
         }
         let t0 = crate::prof::now();
-        lcd.window(x, by, x + w - 1, by + bh - 1);
+        if !stream {
+            lcd.window(x, by, x + w - 1, by + bh - 1);
+        }
         lcd.push_buf(&px[..n]);
         crate::prof::add(crate::prof::PUSH, t0);
         band_hook();
@@ -1098,6 +1109,56 @@ mod tests {
         };
         assert_eq!(REC_MAX_PX * 2, 1920);
         assert_eq!(banded_vs_direct("full-width maximum record", &draw), 1);
+    }
+
+    #[test]
+    fn bands_stream_partial_chunks_in_one_window_and_keep_clipped_fallback() {
+        struct Counted {
+            fb: FrameBuffer,
+            pending: bool,
+            windows: usize,
+            chunks: std::vec::Vec<usize>,
+        }
+        impl Panel for Counted {
+            fn window(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+                self.pending = true;
+                self.fb.window(x0, y0, x1, y1);
+            }
+            fn push(&mut self, c: u16, n: u32) {
+                if n != 0 && self.pending {
+                    self.windows += 1;
+                    self.pending = false;
+                }
+                self.fb.push(c, n);
+            }
+            fn push_buf(&mut self, px: &[u16]) {
+                if !px.is_empty() {
+                    if self.pending {
+                        self.windows += 1;
+                        self.pending = false;
+                    }
+                    self.chunks.push(px.len());
+                }
+                self.fb.push_buf(px);
+            }
+        }
+        for (y, h, expected_windows) in [(20, 37, 1), (315, 9, 5)] {
+            let mut panel = Counted { fb: FrameBuffer::new(), pending: false, windows: 0, chunks: std::vec::Vec::new() };
+            let mut want = FrameBuffer::new();
+            let mut px = [0; 480];
+            let draw = |p: &mut dyn Panel| {
+                for row in y..y + h {
+                    p.fill(0, row, 240, 1, 0x4000 + row as u16);
+                }
+            };
+            draw(&mut want);
+            bands(&mut panel, &mut px, 0, y, 240, h, 0, Src::Draw(&mut |b| draw(b)));
+            assert_eq!(panel.windows, expected_windows);
+            assert_eq!(panel.chunks.len(), ((h + 1) / 2) as usize);
+            assert_eq!(panel.chunks.last(), Some(&240), "one final partial band");
+            assert_eq!(panel.chunks.iter().sum::<usize>(), (240 * h) as usize);
+            assert_same(&panel.fb, &want, "continuous band pixels");
+        }
     }
 
     /// An empty region draws nothing, banded or over.
