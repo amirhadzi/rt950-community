@@ -527,8 +527,8 @@ progress, but the repeated second-clip loss prevents a reliable-playback claim.
 
 ## Passive C4FM observation, 4 December 2026
 
-A 120-second receive-only observation on 145.6125 MHz found no valid C4FM
-header and no RF speech units. No coordinated transmission was available,
-so this does not establish receiver sensitivity or a decoder failure. USB audio
-streaming was disabled for the observation. The exact settings, channel, APRS
-and cable baud were restored, Home was reached and the port closed.
+Separate 120-second receive-only observations on 145.6125 and 439.7125 MHz
+found no valid C4FM header and no RF speech units. No coordinated transmission
+was available, so this does not establish receiver sensitivity or a decoder
+failure. USB audio streaming was disabled. Both observations restored the exact
+settings, channel, APRS and cable baud, returned Home and closed the port.
