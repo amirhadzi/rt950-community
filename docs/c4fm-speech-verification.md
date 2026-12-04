@@ -937,3 +937,57 @@ reported loss or sequence discontinuity. Neither host model recovered a valid
 header, and the handset accepted no RF speech units. These results do not
 establish whether a suitable signal was present. Both sessions restored
 channel, settings, APRS records and cable baud, returned Home and closed COM.
+
+### Adaptive receiver host verification
+
+The optional speech build now selects the integer `AdaptiveReceiver`. The
+metadata-only receiver remains unchanged. Channel fitting uses known sync
+symbols and fixed acceptance rules; it does not use expected speech or decoded
+headers to choose a model. Complete payloads wait up to 99 observed samples
+to detect an overlapping successor; a recognised nonoverlapping successor can
+release them earlier. Reset, range errors and overlapping successors discard
+provisional payloads. A short sync-coalescing interval prevents the
+same received sync from repeatedly replacing its own model.
+
+The crate passed 52 tests with the adaptive feature and 13 default-feature
+tests. Independent checks covered 120 combinations of early overlapping syncs
+and 61 shortened-predecessor cases. Clean synthetic frames and counters match
+the existing receiver across both polarities, five phases and clock offsets.
+Payload publication is deliberately later, and EOF does not invent samples
+to release a held frame. Distorted signals with clock drift can still have
+tail-bit errors; a misleading scalar candidate can prevent adaptive recovery.
+
+Actual Rust replay then processed nine retained USB audio inputs, including a
+noise excerpt from the controlled recording. Every input used the same
+declared conversion: 12 to 24 kHz polyphase resampling, fixed
+half gain and nearest-even i16 quantization, with no clipping or equalization.
+The receiver applied its own FIR once. These inputs are not sample-identical
+to the handset's native ADC stream, and the fixed gain reduces weak-signal
+acquisition margin.
+
+| Recording | CRC-valid FICH | Complete frames | V/D2 units | Units with bad padding |
+| --- | ---: | ---: | ---: | ---: |
+| Controlled local DN | 101 | 94 | 465 | 30 |
+| Earlier local DN | 132 | 123 | 540 | 32 |
+| Local DN with receive-gain trial | 89 | 86 | 390 | 26 |
+| Earlier passive Data FR | 9 | 8 | 0 | 0 |
+
+All 311 complete-frame headers match distinct frozen-model reference headers
+within one 24 kHz sample. This comparison uses the same recordings and shared
+FICH validators; it does not independently validate every voice bit. The
+existing receiver recovered no frames from these same transformed inputs.
+The noise and two ordinary-FM controls produced no valid headers. Both indoor
+whip recordings also produced none, with signal presence still unknown.
+
+A reference host-codec rendering of the controlled recording completed with
+465 units, no nonfinite samples and no output limiting. It retains 1.6 seconds
+of missing-frame silence and silences the 30 units with bad padding. Two units
+were codec-flagged. The resulting 10.9-second recording has not been checked by
+ear. It does not establish intelligibility or playback from the handset.
+
+An isolated Cortex-M4 probe measured a 1,992-byte receiver, with an eight-byte
+constructor frame and no large anonymous initialization template. A separate
+typed SSTV initializer reduces its template from 6,944 to 6,048 bytes without
+growing the decoder union. These are isolated object measurements. Final
+linked flash, fast-table placement, nested stack and native timing remain
+required before extending the hardware claims above.

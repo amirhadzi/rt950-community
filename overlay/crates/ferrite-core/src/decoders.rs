@@ -639,6 +639,10 @@ fn push_psk31<F: FnMut(Found)>(d: &mut crate::psk31::Rx, run: u16, block: &[i16]
 }
 
 const _: () = assert!(core::mem::size_of::<Decoder>() <= BUDGET);
+// The installed speech image used 6,944 bytes for this shared slot. Keep that
+// tighter target bound when changing its modem or typed initializers.
+#[cfg(all(feature = "c4fm-speech", target_pointer_width = "32"))]
+const _: () = assert!(core::mem::size_of::<Decoder>() <= 6944);
 
 /// A pager message's characters kept: the event log's text field holds 64.
 pub const PAGE_TEXT: usize = 64;

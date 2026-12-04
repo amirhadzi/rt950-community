@@ -15,7 +15,7 @@ bench = []
 hf-digital = []
 dv-metadata = ["hf-digital", "dep:udstar", "dep:uc4fm"]
 rx-audio-probe = ["dv-metadata"]
-c4fm-speech = ["dv-metadata", "uc4fm/payload", "dep:umvoice", "umvoice/codec"]
+c4fm-speech = ["dv-metadata", "uc4fm/adaptive", "dep:umvoice", "umvoice/codec"]
 
 [dependencies]
 uafsk.workspace = true

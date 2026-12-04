@@ -204,6 +204,7 @@ def verify_build(args):
                     run(sys.executable, str(ROOT / "tools" / "check_speech_scheduler.py"),
                         "--source", str(source / "firmware/src/tasks/speech.rs"))
                 run("cargo", "test", "--locked", "-p", "uc4fm", "--features", "payload", "--test", "receive", "--test", "payload")
+                run("cargo", "test", "--locked", "-p", "uc4fm", "--features", "adaptive", "--lib", "--test", "receive", "--test", "payload", "--test", "mlse", "--test", "adaptive")
                 run("cargo", "test", "--locked", "-p", "umvoice", "--features", "codec", "--test", "receive")
                 voice_features = "c4fm-speech" + (",rx-audio-probe" if probe else "")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", voice_features, "--lib", "c4voice")

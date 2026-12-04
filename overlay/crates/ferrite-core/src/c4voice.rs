@@ -4,6 +4,13 @@
 use core::mem::MaybeUninit;
 use umvoice::{DecodeStatus, State};
 
+// Speech alone selects the experimental modem. Metadata-only builds and the
+// public uc4fm::Receiver retain their existing implementation.
+type Receiver = uc4fm::AdaptiveReceiver;
+const _: () = assert!(core::mem::size_of::<Receiver>() <= 2016);
+const _: () = assert!(core::mem::align_of::<Receiver>() <= 8);
+const _: () = assert!(!core::mem::needs_drop::<Receiver>());
+
 #[cfg(feature = "rx-audio-probe")]
 #[path = "c4voice/probe.rs"]
 pub mod probe;
@@ -16,7 +23,7 @@ const _: () = assert!(UNITS <= 15); // probe snapshot reserves four bits for que
 
 // A named modem template stays in fast flash. Codec state and speech queues are
 // initialized in their final slot; no whole-Voice template or stack copy exists.
-static INITIAL_RECEIVER: uc4fm::Receiver = uc4fm::Receiver::new();
+static INITIAL_RECEIVER: Receiver = Receiver::new();
 
 /// A safe, lazily initialized field for the decoder enum. Even a caller-created
 /// fresh Slot cannot expose uninitialized Voice state through its public API.
@@ -141,7 +148,7 @@ impl Buffers {
 }
 
 pub struct Voice {
-    receiver: uc4fm::Receiver,
+    receiver: Receiver,
     codec: MaybeUninit<State>,
     buffers: Buffers,
     stats: Stats,
@@ -158,7 +165,7 @@ pub struct Voice {
 impl Voice {
     /// Must be followed by init/reset in final storage before synthesis.
     pub const fn new() -> Self {
-        Self { receiver: uc4fm::Receiver::new(), codec: MaybeUninit::uninit(), buffers: Buffers::new(),
+        Self { receiver: Receiver::new(), codec: MaybeUninit::uninit(), buffers: Buffers::new(),
             stats: Stats { rf_units: 0, test_units: 0, decoded: 0, rejected: 0, overflow: 0, underflow: 0 },
             initialized: false, test: false, test_left: 0, quiet_samples: 0, discontinuity: false, ended: false, pending: false, held: false }
     }
