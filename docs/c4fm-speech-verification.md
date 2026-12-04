@@ -5,9 +5,10 @@ confirmed both the first reference rendering and the lighter quality-one
 rendering by listening. Host decoding of separate handset RF recordings also
 produced recognisable speech. The installed adaptive speech build processed all
 420 injected units in the first fixture and the expected 279 of 290 in the
-second, with nonzero PCM and fresh DAC DMA activity. Handset
-speaker audibility and native C4FM speech reception remain unverified. This
-work does not add digital transmission.
+second, with nonzero PCM and fresh DAC DMA activity. A controlled carrier test
+with the transmitter microphone disconnected confirmed faint recorded speech
+from the handset. Clear native playback and intelligible live C4FM reception
+remain unresolved. This work does not add digital transmission.
 
 ## Supported input
 
@@ -1464,3 +1465,25 @@ audibility. The intended unmodulated-carrier listening control was not
 established. Native reference audibility and live C4FM intelligibility remain
 unverified. All sessions restored the original records, baud and Home state
 and closed the port.
+
+### Isolating the recorded voice
+
+A second-reference attempt with the microphone disconnected still received
+C4FM frames. The operator confirmed the transmitter was in DN. It is retained
+as a failed FM control; all 290 injected decisions were accounted for in the
+frozen probe, without discarded work or timing faults. The private carrier
+harness now rejects newly arriving C4FM speech units before playback and checks
+again after playback. Absence of C4FM units alone does not prove an unmodulated
+carrier or identify what the listener hears.
+
+The subsequent test explicitly confirmed FM on the transmitter, disconnected
+its microphone and used its manual transmit control for the carrier. All 290
+reference units were accepted, with the expected 279 decoded and 11 rejected
+outcomes. There were no RF speech units, overflow, discarded work, budget
+faults or late ADC/DAC events; one empty tail underflow was expected. Units
+completed in one or two wakes, with longest staged start and advance times of
+97 and 629 us. The operator specifically heard faint, quiet recorded speech.
+
+This establishes native reference playback under that controlled carrier.
+It does not establish intelligible live C4FM. The radio returned Home with its
+records and baud restored, and the port closed.
