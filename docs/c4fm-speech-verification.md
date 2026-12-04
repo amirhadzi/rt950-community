@@ -275,3 +275,46 @@ alone does not validate sustained speech or RF decoding.
 Both runs restored settings, channel, APRS and cable baud, returned Home and
 closed the port. No RF transmission occurred. The second reference clip and
 live RF speech tests remain gated on a complete first-clip playback result.
+
+## Buffered speech, 4 December 2026
+
+Private build `6593e5f7ee0f9c7c` retains one completed frame in the codec's
+existing float workspace and waits for three completed frames before starting
+the DAC. Encoded input is released after preparation, and seven packed queue
+entries replace the old sample-clock scheduling fields. Playback service and
+publication now share the unchanged 4,000-microsecond work budget; the total
+ADC-wake limit remains 6,500 microseconds.
+
+The full image passed 36 Rust suites with 1,625 test executions and five Python
+suites with 57 tests. Separate checks covered the actual firmware timing guards,
+704 modeled cadence combinations, and 4,806 exact codec comparisons. The four
+linked native entrypoints passed the strict call-graph and stack audit. Modeled
+stage costs are not handset timing measurements.
+
+| Resource | Buffered speech build |
+| --- | ---: |
+| Packaged application image | 1,034,240 bytes |
+| Application flash remaining | 2,048 bytes |
+| Fast flash | 241,460 of 245,760 bytes |
+| Static RAM | 72,364 bytes |
+| Stack region | 25,940 bytes |
+| Nested stack bound | 24,512 bytes |
+| Reserve / additional margin | 1,088 / 340 bytes |
+
+Package SHA-256:
+`a07133c9692305f8f1f00432a02c4140c3fc038371d5f759e7c3912b7c87505e`
+
+Installation and readback succeeded, preserving settings, channel, APRS and
+theme 3. The package retained all original boot-picture bytes and repeater
+records.
+
+The same 420-unit injected clip accepted every unit with no overflow. It
+decoded 374 units, with 12 underruns and no codec-budget, ADC-late or DAC-late
+increment. Maximum combined work per wake was 3,633 microseconds. Host send
+lateness stayed below 1.4 milliseconds. This improves continuity but still
+fails the complete-playback check. The unchanged limits were not relaxed.
+
+Settings, channel, APRS and cable baud were restored, the radio returned Home,
+and the port was closed. No RF transmission occurred. Further diagnostics will
+measure input arrival and work on the radio before choosing another buffer or
+codec change. The second clip and live RF speech remain unverified.
