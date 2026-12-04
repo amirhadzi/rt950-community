@@ -878,3 +878,31 @@ The nested stack bound remains 24,512 bytes, with the full 1,088-byte reserve
 and 140 additional bytes. The added DAC interrupt counter raises its direct
 stack chain from 88 to 96 bytes; it does not raise the priority group's maximum.
 These checks describe the exact binary, not speaker audibility.
+
+The independent refill review passed after accounting for one compiler address
+simplification in UART polling: the same receive buffer is addressed directly,
+removing one addition. The protected call graph and 184-byte stack chain remain
+unchanged. Output observations and the bounded PCM-peak scan stay outside the
+masked refill and inside the existing service-time accounting.
+
+Installation and readback preserved settings, channel and APRS records, the
+Hacker theme and the verified boot artwork. A 420-unit injected trial decoded
+all units with zero rejects, overflow, budget failures or ADC/DAC-late increments.
+It recorded one expected empty tail and a maximum combined work time of
+3,520 microseconds. The new frozen diagnostic matched the current session:
+
+| Measurement | Result |
+| --- | --- |
+| Native PCM absolute peak before receive attenuation | 32,760 |
+| New DAC starts / refusals | 1 / 0 |
+| Observed DMA half/full flags | 526 |
+| Hardware observations | 1,052 |
+| PB8 and PE4 speaker-control output latches | High in every observation |
+| DAC, output buffer, DMA and timer enable bits | Set in every observation |
+| PC12 transmit-injection output latch | Low in every observation |
+
+This establishes nonzero published PCM, observed DMA activity and enabled
+software-controlled output routing during the injected test. It does not measure
+DAC voltage or sound at the speaker. Records and cable baud were restored, Home
+was reached and COM closed. No RT-950 RF transmission was made. Listening and
+native over-the-air speech remain unverified.
