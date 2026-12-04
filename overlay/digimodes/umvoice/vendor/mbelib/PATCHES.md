@@ -64,5 +64,13 @@ Changes by the RT-950 community project, December 2026:
     multiplied by zero without adding tables or state. Differential checks cover
     PCM, status and full parameter history against the unchanged decoder.
 
+12. Give only `synthesis_range` a disjoint writable PCM/RNG contract and
+    read-only parameter pointers. The bridge passes separate fields of its
+    owned state; other callers must likewise keep PCM, RNG and parameter
+    storage disjoint. This lets the compiler retain harmonic amplitudes and
+    RNG values across sample iterations. Arithmetic, random-call order,
+    phase preparation, quality and timing guards remain unchanged. Differential
+    checks compare PCM, status and every state byte after each stage.
+
 The original Rust wrapper, build script and bridge use the crate's ISC licence.
 Redistributions must retain the original notices as well as the patch record.

@@ -225,9 +225,11 @@ umvoice_mbe_synthesis_begin (float *aout_buf, umvoice_parms * cur_mp, umvoice_pa
 }
 
 /* Complete each harmonic before yielding, so oscillator state stays local.
- * Calls must cover consecutive, non-overlapping ranges in increasing order. */
+ * Calls must cover consecutive, non-overlapping ranges in increasing order.
+ * PCM and RNG storage must be disjoint from each other and both read-only
+ * parameter objects. The bridge passes separate fields of its owned state. */
 void
-umvoice_mbe_synthesis_range (float *aout_buf, umvoice_parms * cur_mp, umvoice_parms * prev_mp, uint32_t *rng, int first, int last)
+umvoice_mbe_synthesis_range (float *restrict aout_buf, const umvoice_parms *cur_mp, const umvoice_parms *prev_mp, uint32_t *restrict rng, int first, int last)
 {
   int i, l, n;
   enum { uvquality = 1 };

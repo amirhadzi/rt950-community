@@ -31,7 +31,9 @@ void umvoice_mbe_moveMbeParms(umvoice_parms *, umvoice_parms *);
 void umvoice_mbe_spectralAmpEnhance(umvoice_parms *);
 void umvoice_mbe_synthesizeSpeechf(float *, umvoice_parms *, umvoice_parms *, uint32_t *);
 int umvoice_mbe_synthesis_begin(float *, umvoice_parms *, umvoice_parms *, uint32_t *);
-void umvoice_mbe_synthesis_range(float *, umvoice_parms *, umvoice_parms *, uint32_t *, int, int);
+/* Writable PCM/RNG must not overlap each other or either parameter object.
+ * Only the range function has this contract; phase preparation mutates params. */
+void umvoice_mbe_synthesis_range(float *restrict, const umvoice_parms *, const umvoice_parms *, uint32_t *restrict, int, int);
 
 void umvoice_init(umvoice_state *, uint32_t);
 /* Begin prepares parameters. Advance returns 5 while working, otherwise retains
