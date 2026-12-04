@@ -27,6 +27,8 @@ file compiled at `-O3`. Its parameter decoder and validation bridge retain
 `-Os`; fast-math is disabled. This setting changes the synthesized waveform
 from quality three. The separate host reference renderer remains unchanged.
 Build and listening results are recorded in [verification](c4fm-speech-verification.md).
+An optional [144 MHz build experiment](clock144-experiment.md) selects the
+existing clock configuration for a separate image; the default remains 120 MHz.
 
 Retuning, a changed source, PTT, muting and a DAC takeover revoke playback.
 An interrupted payload or queue shortage clears interpolation history without

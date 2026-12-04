@@ -46,11 +46,31 @@ def read_profile(path):
     return name, settings
 
 
-def build_id(tree, kind, settings, features="hacker"):
+def clock_suffix(clock_mhz):
+    if clock_mhz not in (120, 144):
+        raise ValueError("Supported build clocks are 120 and experimental 144 MHz")
+    return "" if clock_mhz == 120 else "-144"
+
+
+def firmware_target(kind, clock_mhz=120):
+    suffix = clock_suffix(clock_mhz)
+    names = {"rx": "ferrite", "tx": "ferrite-tx", "tx-bench": "ferrite-txbench"}
+    arguments = [] if kind == "rx" else [kind]
+    if suffix:
+        # The clock is mkbtf's second argument, including for its empty RX kind.
+        arguments = ["" if kind == "rx" else kind, "clock-144"]
+    return arguments, names[kind] + suffix
+
+
+def build_id(tree, kind, settings, features="hacker", clock_mhz=120):
+    suffix = clock_suffix(clock_mhz)
     inputs = {"format": "rt950-community-build-v1", "upstream": REVISION,
               "tree": tree, "kind": kind, "features": features,
               "callsign": settings.get("RT950_CALLSIGN", ""),
               "palette": settings.get("RT950_PALETTE", "default")}
+    # Preserve every existing 120 MHz identity, including explicit --clock-mhz 120.
+    if suffix:
+        inputs["clock_mhz"] = clock_mhz
     for field, variable in (("art", "RT950_BOOT_IMAGE"), ("repeaters", "FERRITE_REPEATERS"), ("game", "RT950_DOOM_LEVEL")):
         if variable in settings:
             inputs[field] = hashlib.sha256(Path(settings[variable]).read_bytes()).hexdigest()
@@ -58,14 +78,14 @@ def build_id(tree, kind, settings, features="hacker"):
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def build_environment(tree, kind, settings, features="hacker"):
+def build_environment(tree, kind, settings, features="hacker", clock_mhz=120):
     env = os.environ.copy()
     for key in ("RT950_CALLSIGN", "RT950_BOOT_IMAGE", "RT950_PALETTE", "RT950_BACKUP",
                 "FERRITE_REPEATERS", "RT950_DOOM_LEVEL", "CARGO_TARGET_DIR", "FERRITE_OFFICIAL"):
         env.pop(key, None)
     env.update(settings)
     env["FERRITE_FEATURES"] = features
-    env["FERRITE_COMMIT"] = build_id(tree, kind, settings, features)
+    env["FERRITE_COMMIT"] = build_id(tree, kind, settings, features, clock_mhz)
     return env
 
 
@@ -74,6 +94,8 @@ def verify_build(args):
     name, settings = read_profile(args.profile)
     probe = getattr(args, "rx_audio_probe", False)
     speech = getattr(args, "c4fm_speech", False)
+    clock_mhz = getattr(args, "clock_mhz", 120)
+    firmware_arguments, firmware_name = firmware_target(args.kind, clock_mhz)
     if probe and not args.dv_metadata:
         raise ValueError("--rx-audio-probe requires --dv-metadata")
     if speech and not args.dv_metadata:
@@ -89,12 +111,12 @@ def verify_build(args):
         features += ",rx-audio-probe"
     if speech:
         features += ",c4fm-speech"
-    env = build_environment(tree, args.kind, settings, features)
+    env = build_environment(tree, args.kind, settings, features, clock_mhz)
     env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     # UI golden fixtures describe the community defaults, not arbitrary operator artwork
     # or theme names. Verify those defaults consistently, then check the selected profile
     # separately and build/package with its exact inputs below.
-    test_env = build_environment(tree, args.kind, {}, features)
+    test_env = build_environment(tree, args.kind, {}, features, clock_mhz)
     # An operator may supply an extracted ARM compiler for the firmware. Host
     # tests still compile the codec with the host C compiler and host libm.
     for key in ("UMVOICE_CC", "UMVOICE_AR", "UMVOICE_C_INCLUDE_DIR", "UMVOICE_MATH_DIR"):
@@ -115,6 +137,7 @@ def verify_build(args):
         variant += "-rxprobe"
     if speech:
         variant += "-speech"
+    variant += clock_suffix(clock_mhz)
     out = ROOT / "out" / name / variant
     out.mkdir(parents=True, exist_ok=True)
     with (source / ".git" / "rt950-build.lock").open("a") as lock:
@@ -135,6 +158,8 @@ def verify_build(args):
                         raise subprocess.CalledProcessError(proc.returncode, command)
                 if command[:2] == ("cargo", "test") and (not results or not all(results)):
                     raise RuntimeError(f"No passing tests in one or more selected suites: {command}")
+            if clock_mhz != 120:
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--lib", "clocktree::")
             run("cargo", "test", "--locked", "-p", "upocsag", "-p", "uflex", "--test", "codec")
             run("cargo", "test", "--locked", "--release", "-p", "uflex", "--test", "stream")
             run("cargo", "test", "--locked", "--release", "-p", "usstv", "--lib", "initialization_tests")
@@ -162,7 +187,6 @@ def verify_build(args):
             run("cargo", "test", "--locked", "-p", "ferrite-store", "--test", "operator_profile", image_inputs=True)
             run("cargo", "test", "--locked", "-p", "ferrite-store", "--features", "ferrite-app/line-cmds", "--test", "deferred_driver")
             run("cargo", "test", "--locked", "-p", "ferrite-ui", "--features", "std,clipcheck", "--lib")
-            upstream_names = {"rx": "ferrite", "tx": "ferrite-tx", "tx-bench": "ferrite-txbench"}
             if args.dv_metadata:
                 run("cargo", "test", "--locked", "-p", "udstar", "-p", "uc4fm", "--test", "receive")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "dv-metadata", "--lib", "digital")
@@ -173,8 +197,8 @@ def verify_build(args):
                 run("cargo", "test", "--locked", "-p", "umvoice", "--features", "codec", "--test", "receive")
                 voice_features = "c4fm-speech" + (",rx-audio-probe" if probe else "")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", voice_features, "--lib", "c4voice")
-            run("bash", "tools/mkbtf.sh", *([] if args.kind == "rx" else [args.kind]), image_inputs=True)
-            built = source / "target" / (upstream_names[args.kind] + ".ffw")
+            run("bash", "tools/mkbtf.sh", *firmware_arguments, image_inputs=True)
+            built = source / "target" / (firmware_name + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
             run(sys.executable, "tools/flash.py", "--dry-run", "-", str(built), "--dev-unsigned", *backup, image_inputs=True)
             sys.path.insert(0, str(source / "tools"))
@@ -182,7 +206,7 @@ def verify_build(args):
             import ffw
             manifest, entries, _ = ffw.check(str(built), dev_unsigned=True)
             image, _ = btf.unpack(entries["firmware.btf"])
-            expected_id = build_id(tree, args.kind, settings, features)
+            expected_id = build_id(tree, args.kind, settings, features, clock_mhz)
             if expected_id != manifest["build"] or expected_id.encode("ascii") not in image:
                 raise ValueError("Packaged build ID differs from the selected firmware inputs")
             print(f"Verified unofficial build ID {expected_id}", file=log)
@@ -215,6 +239,8 @@ def verify_build(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kind", choices=("rx", "tx", "tx-bench"), default="tx-bench")
+    parser.add_argument("--clock-mhz", type=int, choices=(120, 144), default=120,
+                        help="Normal clock; 144 MHz is an optional hardware experiment, default 120")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--game", action="store_true", help="Include the optional game; game_level assets remain private profile inputs")
     parser.add_argument("--dv-metadata", action="store_true", help="Experimental D-STAR headers and C4FM FICH reception; no voice codec")
