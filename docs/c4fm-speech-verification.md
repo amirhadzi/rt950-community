@@ -1178,6 +1178,12 @@ to different wakes. No hard-budget or late ADC/DAC event occurred; that does
 not make the unsuccessful speech test a pass. Cleanup verified all records,
 baud and Home state and closed the port.
 
+A subsequent one-minute receive-only comparison with USB audio off showed
+steady 71-72% awake-time load at 144 MHz, compared with 76% for the first CPU
+optimization and 85% before it. No RF speech unit was accepted and no
+work-budget, overflow or late ADC/DAC event was recorded. The indoor whip and
+absence of a coordinated signal still limit this to a receive-search workload.
+
 The next candidate targets both measured receive costs. Selected adaptive
 receiver helpers use the pinned compiler's speed optimization. Idle FEC work
 returns early only when no candidate is ready and no phase wait is pending.
@@ -1195,3 +1201,52 @@ checks covered 790,408 ADC updates, including full-range history values,
 both filters and all ring positions. These changes require final-image
 resource checks and handset timing; isolated object results are not a claim
 of sufficient runtime headroom.
+
+Build `5df125ae37683f15` passed 51 Rust suites with 1,761 test executions and
+five Python suites with 60 tests. The raw application is 1,033,308 bytes,
+288 bytes larger than the timing build. Its package leaves 2,048 free bytes
+and 932 padding bytes. Static RAM remains 72,564 bytes. The nested stack bound
+is 24,608 bytes, leaving 44 bytes beyond the full 1,088-byte reserve. This
+eight-byte increase is in the DSP poll frame; the smaller isolated adaptive
+receiver frame is not on the deepest nested stack path. The strict protected
+refill comparison against the timing build passed, including the unchanged
+184-byte masked stack chain and initialized SRAM. Boot-picture and repeater
+profile checks passed.
+
+The image was installed with unchanged settings, channel and APRS records,
+Hacker theme and valid calibration. Two runs of the 420-unit injected fixture
+completed with live receive processing: 420 decoded, no rejection, overflow,
+aborted unit or discarded audio, and no work-budget or late ADC/DAC event.
+Each finite clip ended with one empty tail underflow, without an RF terminator.
+In the first run, 167 units completed in one ADC wake and 253 in two; one begin
+was deferred and recovered. Pre-synthesis time ranged from 1,896 to 2,521 us.
+The independent maxima were 6 us wake delay, 961 us before modem feed and
+1,624 us in modem feed. Maximum charged codec/DAC work was 3,509 us.
+
+A one-minute receive-only check with USB audio off showed steady 58% awake-time
+load at 144 MHz, down from the original 85%. It accepted no RF speech unit and
+reported no overflow, budget failure or late ADC/DAC event. All checks restored
+the configuration and closed the port. These results cover receive search
+with injected speech, not a controlled active RF signal.
+
+Listening has not yet verified intelligible handset speech. The operator first
+reported silence and very faint normal beeps. After increasing the volume until
+beeps were clear, the repeated clip produced static. Three brief Raw9 isolation
+tones also produced choppy static. A matched Low key-beep control was very faint
+and uncertain, so it did not distinguish routing from signal level. Its first
+setting command was rejected; the corrected run verified exact restoration.
+
+The native output diagnostics showed nonzero PCM, one DAC start and continuing
+DMA activity. Source and retained assembly checks found matching buffer
+addresses, halfword transfers and DAC configuration. The retained reference
+rendering, however, averages about 16 dB below a Mid beep after the experimental
+one-eighth attenuation. Its rare high peaks make peak-only telemetry misleading.
+The next candidate removes that attenuation and retains the normal bounded
+signed-PCM-to-DAC conversion and physical volume control.
+
+Raw9 receiver audio remaining active alongside DAC speech is also a possible
+source of masking noise. The three USB isolation recordings did not demonstrate
+a reproducible 1 kHz signal in the ADC input before or after speaker enable.
+Their low probe level, strong receive noise, USB AGC/companding and approximate
+host-to-sample alignment make weak coupling inconclusive. No independent
+receiver-to-speaker mute path has been established from the available source.

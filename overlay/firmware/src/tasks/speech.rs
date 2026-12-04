@@ -95,8 +95,9 @@ fn write_half(voice: &mut ferrite_core::c4voice::Voice, half: usize, masked: boo
         if masked { audio::rx_refill_poll(); }
         for sample in chunk {
             let value = voice.sample().unwrap_or_else(|| { missing = true; 0 });
-            // Conservative fixed receive gain for this first playback experiment.
-            sample.store(ferrite_core::audio::to_dac(value / 8), Relaxed);
+            // Use the codec's signed PCM range. The volume knob sets listening level;
+            // extra attenuation here made ordinary speech nearly inaudible.
+            sample.store(ferrite_core::audio::to_dac(value), Relaxed);
         }
     }
     !missing
