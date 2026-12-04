@@ -469,3 +469,43 @@ fn owned_cancel_reset_errors_and_tail_match_borrowed_lifecycle() {
     owned.finish(|s| a.push(s)).unwrap();
     assert_eq!(a, decode(&model, 2, &[1234]));
 }
+
+#[test]
+fn inactive_zero_model_reset_initializes_every_state_and_discards_old_work() {
+    let zero = Model::new([0; 64]);
+    for initial in 0..16 {
+        // Exercise reset before the first begin, then reuse dirty history and
+        // metrics. Empty and traceback-boundary frames must match a new decoder.
+        let mut owned = const { OwnedDecoder::new() };
+        for count in [0, 1, 63, 64, 65] {
+            owned.reset(initial).unwrap();
+            let mut borrowed = Decoder::new(&zero, initial).unwrap();
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            for index in 0..count {
+                let value = [INPUT_LIMIT, -INPUT_LIMIT, 0, 1234][index % 4];
+                let result = owned.push(value);
+                assert_eq!(result, borrowed.push(value));
+                if let Some(symbol) = result.unwrap() { a.push(symbol); b.push(symbol); }
+            }
+            assert_eq!(owned.finish(|s| a.push(s)), borrowed.finish(|s| b.push(s)));
+            assert_eq!(a, b);
+            assert_eq!(a, full(&[0; 64], initial as usize,
+                &(0..count).map(|i| [INPUT_LIMIT, -INPUT_LIMIT, 0, 1234][i % 4]).collect::<Vec<_>>()));
+            assert_eq!(owned.reset(16), Err(Error::InvalidState));
+            assert_eq!(owned.push(0), Err(Error::Inactive));
+            assert_eq!(owned.finish(|_| panic!("inactive emitted")), Err(Error::Inactive));
+        }
+        // A nonzero channel makes the initial-state metrics observable. Compare
+        // against the independent full-history oracle, not only the shared core.
+        let predictions = channel();
+        owned.begin(&Model::new(predictions), initial).unwrap();
+        let values = observations(&predictions, initial as usize, &symbols(65));
+        let mut output = Vec::new();
+        for &value in &values {
+            if let Some(symbol) = owned.push(value).unwrap() { output.push(symbol); }
+        }
+        owned.finish(|s| output.push(s)).unwrap();
+        assert_eq!(output, full(&predictions, initial as usize, &values));
+    }
+}

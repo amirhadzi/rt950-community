@@ -113,6 +113,9 @@ They are not a whole-receiver memory or target-stack estimate.
 
 `OwnedDecoder` stores the 128-byte model and shared 388-byte trellis in 516 bytes,
 without a self-reference. Its constant `new()` is inactive with zero predictions.
+The typed inactive state is entirely zero, allowing direct construction without
+a nonzero ROM template. Reset initializes all costs before decoding can run, and
+each symbol replaces every next-metric entry before reading those entries.
 `begin(&model, initial_state)` copies the model into final storage and starts a
 frame. It refuses model replacement during an active frame without changing
 state. Finish or call `cancel()` before replacing the model. `reset(initial_state)`

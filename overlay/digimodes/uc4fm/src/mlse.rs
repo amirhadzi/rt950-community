@@ -147,8 +147,9 @@ pub struct OwnedDecoder {
 impl OwnedDecoder {
     #[inline]
     pub const fn new() -> Self {
-        // Evaluate the complete aggregate as a constant. Nested runtime
-        // aggregate construction can otherwise create a large stack temporary.
+        // The typed inactive value is all zero. Evaluating the whole aggregate
+        // here lets runtime construction clear final storage directly, without
+        // a large stack temporary or a nonzero ROM initializer to copy.
         const {
             Self {
                 model: Model::new([0; 64]),
@@ -212,8 +213,10 @@ impl Trellis {
     const fn new() -> Self {
         Self {
             history: [0; HISTORY],
-            costs: [INF; 16],
-            next: [INF; 16],
+            // No metrics are read while inactive. Reset establishes every cost
+            // before enabling push; push replaces every next entry before use.
+            costs: [0; 16],
+            next: [0; 16],
             count: 0,
             active: false,
         }
