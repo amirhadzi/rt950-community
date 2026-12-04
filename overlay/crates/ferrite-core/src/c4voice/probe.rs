@@ -1,0 +1,149 @@
+//! Private playback diagnostics. All updates are bounded RAM operations.
+//! See docs/c4fm-speech-probe.md for the stable memory-read layout.
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+const WORDS: usize = 28;
+const ACTIVE: u32 = 1;
+const WORKING: u32 = 2;
+
+#[repr(C)]
+pub struct Block { words: [AtomicU32; WORDS] }
+
+#[unsafe(no_mangle)]
+pub static RT950_C4FM_PROBE: Block = Block::new();
+
+impl Block {
+    const fn new() -> Self {
+        let mut words = [const { AtomicU32::new(0) }; WORDS];
+        words[0] = AtomicU32::new(0x4356_5031);
+        words[1] = AtomicU32::new(1);
+        words[2] = AtomicU32::new((WORDS * 4) as u32);
+        Self { words }
+    }
+    fn get(&self, at: usize) -> u32 { self.words[at].load(Relaxed) }
+    fn set(&self, at: usize, value: u32) { self.words[at].store(value, Relaxed); }
+    // Only DSP writes this block. Atomics permit independent terminal reads;
+    // multiword reads become coherent after the test stops, not during playback.
+    fn add(&self, at: usize, value: u32) { self.set(at, self.get(at).saturating_add(value)); }
+    fn max(&self, at: usize, value: u32) { self.set(at, self.get(at).max(value)); }
+    fn active(&self) -> bool { self.get(3) & ACTIVE != 0 }
+
+    pub fn frozen_word(&self, at: usize) -> Option<u32> {
+        if self.active() { None } else { self.words.get(at).map(|word| word.load(Relaxed)) }
+    }
+
+    pub fn start(&self) {
+        for word in &self.words[3..] { word.store(0, Relaxed); }
+        self.set(3, ACTIVE);
+    }
+    pub fn wake(&self) { if self.active() { self.add(23, 1); } }
+
+    /// Timer ticks must come from the sleeping-core-safe 2000 Hz time driver.
+    /// Groups are every five accepted test units, matching `voice-test batch`.
+    pub fn input(&self, ticks: u32) {
+        if !self.active() { return; }
+        let count = self.get(4);
+        if count == u32::MAX { return; }
+        if count.is_multiple_of(5) {
+            if count != 0 { self.max(5, ticks.wrapping_sub(self.get(26))); }
+            self.set(26, ticks);
+        } else { self.max(6, ticks.wrapping_sub(self.get(25))); }
+        self.set(25, ticks);
+        self.add(4, 1);
+    }
+    pub fn defer(&self, pending: bool) {
+        if self.active() { self.add(if pending { 10 } else { 9 }, 1); }
+    }
+    pub fn stage(&self, pending_before: bool, elapsed_us: u32, complete: bool) {
+        if !self.active() { return; }
+        self.max(if pending_before { 8 } else { 7 }, elapsed_us);
+        if !pending_before {
+            self.set(24, self.get(23));
+            self.set(3, self.get(3) | WORKING);
+        }
+        if complete {
+            let wakes = self.get(23).saturating_sub(self.get(24)).saturating_add(1);
+            self.add(10 + wakes.clamp(1, 4) as usize, 1);
+            self.max(27, wakes);
+            self.set(3, self.get(3) & !WORKING);
+        }
+    }
+    /// Snapshot: queued[3:0], pending[4], held[5], ended[6], test[7],
+    /// remaining PCM samples[17:8]. Reason1 is underflow,2 is reset/cancellation.
+    pub fn discard(&self, snapshot: u32, reason: u32) {
+        if !self.active() { return; }
+        let pending = snapshot & 16 != 0;
+        self.add(19, snapshot & 15);
+        if snapshot & 32 != 0 { self.add(20, 1); }
+        if pending {
+            self.add(15, 1);
+            if self.get(3) & WORKING != 0 {
+                self.add(16, self.get(23).saturating_sub(self.get(24)).saturating_add(1));
+            }
+        }
+        if reason == 1 {
+            if snapshot & 63 == 0 { self.add(17, 1); }
+            if pending { self.add(18, 1); }
+        }
+        // A later empty tail/stop must not erase the last loss snapshot.
+        if snapshot & 0x0003_ff3f != 0 {
+            self.set(21, reason);
+            self.set(22, snapshot);
+        }
+        self.set(3, if reason == 2 { 0 } else { ACTIVE });
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<Block>() == 112);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arrival_groups_use_wall_ticks_and_wrap_without_counting_intraburst_as_gap() {
+        let p = Block::new(); p.start();
+        for tick in [u32::MAX-99, u32::MAX-98, u32::MAX-98, u32::MAX-97, u32::MAX-97] { p.input(tick); }
+        for tick in [100, 100, 101, 103, 104] { p.input(tick); }
+        assert_eq!((p.get(4), p.get(5), p.get(6)), (10, 200, 2));
+    }
+    #[test]
+    fn histogram_and_deferrals_include_every_adc_wake() {
+        let p = Block::new(); p.start();
+        for wakes in [1, 2, 3, 6] {
+            p.wake(); p.stage(false, 900, wakes == 1);
+            for at in 1..wakes {
+                p.wake(); p.defer(true); p.stage(true, 170, at == wakes-1);
+            }
+        }
+        p.defer(false);
+        assert_eq!([p.get(11),p.get(12),p.get(13),p.get(14)], [1;4]);
+        assert_eq!((p.get(7),p.get(8),p.get(9),p.get(10),p.get(27)), (900,170,1,8,6));
+        assert_eq!(p.get(3), ACTIVE);
+    }
+    #[test]
+    fn discard_is_captured_before_clear_and_aborted_work_is_not_a_completion() {
+        let p = Block::new(); p.start(); p.wake(); p.stage(false, 100, false);
+        p.wake(); p.wake();
+        let snapshot = 4 | 16 | 128 | (63 << 8);
+        p.discard(snapshot, 1);
+        assert_eq!((p.get(15),p.get(16),p.get(18),p.get(19)), (1,3,1,4));
+        assert_eq!(p.get(22), snapshot);
+        assert_eq!(p.get(11)+p.get(12)+p.get(13)+p.get(14), 0);
+        assert_eq!(p.get(3), ACTIVE);
+        p.discard(128, 1); assert_eq!(p.get(17), 1); // empty finite-test tail
+        assert_eq!(p.get(22), snapshot); // an empty tail preserves useful loss evidence
+        p.discard(32 | 128, 2); assert_eq!(p.get(20), 1); assert_eq!(p.get(3), 0);
+        let count = p.get(23); p.wake(); p.input(42); assert_eq!(p.get(23), count);
+    }
+    #[test]
+    fn start_clears_only_measurements_and_counters_saturate() {
+        let p = Block::new(); p.start(); p.set(9, u32::MAX); p.defer(false);
+        assert_eq!(p.get(9), u32::MAX);
+        p.set(19, u32::MAX-1); p.discard(7 | 128, 1); assert_eq!(p.get(19), u32::MAX);
+        assert!(p.frozen_word(0).is_none());
+        p.discard(128, 2); assert_eq!(p.frozen_word(0), Some(0x43565031));
+        assert!(p.frozen_word(WORDS).is_none());
+        p.start(); assert_eq!((p.get(0),p.get(1),p.get(2),p.get(3)), (0x43565031,1,112,1));
+        for at in 4..WORDS { assert_eq!(p.get(at), 0); }
+    }
+}

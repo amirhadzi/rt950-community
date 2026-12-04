@@ -968,7 +968,7 @@ fn metres(dm: Option<i32>, out: &mut Line) {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(any(feature = "bench", all(feature = "c4fm-speech", feature = "rx-audio-probe")))]
 /// `digits` hex digits of v, capitals.
 pub fn hex(v: u32, digits: u32, out: &mut Line) {
     for i in (0..digits).rev() {

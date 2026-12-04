@@ -250,6 +250,8 @@ impl Decoder {
     #[inline(never)]
     pub fn set(&mut self, claim: Claim, kind: crate::msg::DecoderKind) {
         use crate::msg::DecoderKind;
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        if let Self::C4fmVoice(voice, _) = self { voice.probe_cancel(); }
         *self = Decoder::Off; // the old one dropped first (nothing of it is kept)
         // ferrite#73: each kind built in a frame of its own, as large as that decoder: one frame for all held SSTV's
         // 11 KB for any change, APRS's on or off too, on top of whatever the DSP task's interrupt preempted.

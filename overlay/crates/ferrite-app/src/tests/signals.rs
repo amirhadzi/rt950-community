@@ -322,6 +322,34 @@ fn voice_test_validates_whole_batch_and_keeps_test_input_distinct() {
     assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceTest(false))));
 }
 
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+#[test]
+fn voice_probe_streams_only_frozen_words_without_general_memory_access() {
+    use crate::term::cmd::{self, Done, List};
+    use ferrite_core::c4voice::probe::RT950_C4FM_PROBE as probe;
+    let mut a = S::opened();
+    while a.app.pop_cmd().is_some() {}
+    let dev = Device::default();
+    assert!(!cmd::writes(b"voice-test diag"));
+    assert!(cmd::writes(b"voice-test diag extra"));
+    probe.start();
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag", false).is_err());
+    probe.discard(128, 2);
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag", false), Ok(Done::List(List::VoiceDiag))));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag extra", false).is_err());
+    assert!(a.app.pop_cmd().is_none());
+    let mut out = cmd::Line::new();
+    for row in 0..7 {
+        assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, row, &mut out));
+        let mut expected = std::format!("  {:08X} ", row * 16);
+        for word in 0..4 { expected.push_str(&std::format!(" {:08X}", probe.frozen_word(row as usize * 4 + word).unwrap())); }
+        assert_eq!(out.as_bytes(), expected.as_bytes());
+    }
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, 7, &mut out));
+    #[cfg(not(feature = "bench"))]
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"mem32 20000000 28", false).is_err());
+}
+
 #[cfg(feature = "rx-audio-probe")]
 #[test]
 fn rxprobe_cancels_before_key_actions_even_before_a_snapshot() {

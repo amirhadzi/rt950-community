@@ -4,6 +4,10 @@
 use core::mem::MaybeUninit;
 use umvoice::{DecodeStatus, State};
 
+#[cfg(feature = "rx-audio-probe")]
+#[path = "c4voice/probe.rs"]
+pub mod probe;
+
 const UNITS: usize = 7; // five arrive together; two packed units absorb ADC/burst phase
 const SAMPLES: usize = 160;
 
@@ -17,6 +21,13 @@ pub struct Slot { value: MaybeUninit<Voice>, initialized: bool }
 
 impl Slot {
     pub const fn new() -> Self { Self { value: MaybeUninit::uninit(), initialized: false } }
+    #[cfg(feature = "rx-audio-probe")]
+    pub fn probe_cancel(&self) {
+        if self.initialized {
+            // SAFETY: get_mut sets this marker only after initializing Voice.
+            unsafe { self.value.assume_init_ref() }.probe_cancel();
+        }
+    }
     #[inline(never)]
     pub fn get_mut(&mut self) -> &mut Voice {
         if !self.initialized {
@@ -140,6 +151,8 @@ impl Voice {
     }
 
     pub fn reset(&mut self) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.probe_cancel();
         self.receiver.reset();
         self.buffers.clear();
         State::init_in_place(&mut self.codec, 1);
@@ -243,6 +256,8 @@ impl Voice {
     /// The DAC owner copies these into its fixed DMA buffer. None means midscale, never stale speech.
     pub fn sample(&mut self) -> Option<i16> { self.buffers.take() }
     pub fn underflow(&mut self) {
+        #[cfg(feature = "rx-audio-probe")]
+        if self.test { probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 1); }
         if !self.ended { self.stats.underflow = self.stats.underflow.saturating_add(1); }
         self.buffers.clear();
         State::init_in_place(&mut self.codec, 1);
@@ -254,10 +269,25 @@ impl Voice {
     }
     pub fn idle(&self) -> bool { !self.test && self.quiet_samples >= 24_000 / 2 && self.buffers.unit_len == 0 && self.buffers.pcm_len == 0 && !self.pending && !self.held }
 
+    /// Observe a decoder-slot replacement without changing decoder behavior.
+    #[cfg(feature = "rx-audio-probe")]
+    pub fn probe_cancel(&self) {
+        if self.test { probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 2); }
+    }
+
+    #[cfg(feature = "rx-audio-probe")]
+    fn probe_snapshot(&self) -> u32 {
+        u32::from(self.buffers.unit_len) | (u32::from(self.pending) << 4)
+            | (u32::from(self.held) << 5) | (u32::from(self.ended) << 6)
+            | (u32::from(self.test) << 7)
+            | ((u32::from(self.buffers.pcm_len) * SAMPLES as u32 - u32::from(self.buffers.pcm_at)) << 8)
+    }
+
     /// Only the explicitly gated firmware test command can enter this source.
     #[cfg(feature = "rx-audio-probe")]
     pub fn test_start(&mut self) {
         self.reset();
+        probe::RT950_C4FM_PROBE.start();
         self.test = true;
         self.test_left = 24_000 * 10;
     }

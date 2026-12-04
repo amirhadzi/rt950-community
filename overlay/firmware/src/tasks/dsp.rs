@@ -647,7 +647,11 @@ pub async fn task() {
             #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
             Either4::First(DspCmd::VoiceBits(bits)) => {
                 if super::speech::test_source() == text_source && text_source != 0 {
-                    if let Decoder::C4fmVoice(voice, _) = &mut slot { voice.get_mut().test_unit(bits); }
+                    if let Decoder::C4fmVoice(voice, _) = &mut slot {
+                        if voice.get_mut().test_unit(bits) {
+                            ferrite_core::c4voice::probe::RT950_C4FM_PROBE.input(embassy_time::Instant::now().as_ticks() as u32);
+                        }
+                    }
                 }
             }
             #[cfg(feature = "bench")]

@@ -1,0 +1,97 @@
+# Private speech timing probe
+
+This diagnostic exists only when both `c4fm-speech` and `rx-audio-probe` are
+compiled. It does not change the playback rules, buffer sizes or timing guards.
+It adds a 112-byte RAM block and bounded counter updates. Those updates remain
+inside the existing timing measurements. The exact image still needs its own
+flash, stack and timing checks.
+
+Run the approved five-unit-per-100-ms private playback fixture. Stop the test and
+return Home before requesting `voice-test diag`. The command accepts no address
+or length and exposes only these 28 words. General `mem` and `mem32` access stays
+behind `bench`, which this probe does not enable. The response contains seven
+rows of four uppercase eight-digit hexadecimal words. Each row starts with two
+spaces, an eight-digit byte offset, and two spaces before the first word:
+
+```text
+  00000000  43565031 00000001 00000070 00000000
+```
+
+Offsets are `00000000`, `00000010`, through `00000060`. No 112-byte snapshot is
+placed on the task stack; each word is loaded atomically as its row is written.
+An active test is refused. Do not start another test during the response; a
+restart produces a busy or incomplete response, which the host must reject.
+The simulator can show the empty header but supplies no handset measurements.
+
+The ELF symbol is `RT950_C4FM_PROBE`, a `repr(C)` array of 28 aligned 32-bit
+atomic words. Bind a capture to the exact build and retained ELF hash. An ELF
+symbol-table lookup such as `arm-none-eabi-nm -S --defined-only firmware.elf`
+can verify that this symbol is 112 bytes (`0x70`) in RAM. Its address is provenance
+only; the diagnostic command neither receives nor dereferences a user address.
+
+| Word | Meaning |
+| --- | --- |
+| 0 | Magic `0x43565031` |
+| 1 | Schema version, 1 |
+| 2 | Block size, 112 bytes |
+| 3 | Flags: bit 0 active test, bit 1 unit being processed; zero when frozen |
+| 4 | Test units accepted by DSP |
+| 5 | Largest gap between the first accepted units of consecutive five-unit groups, in 2000 Hz wall-clock ticks |
+| 6 | Largest gap between accepted units within a group, in the same ticks |
+| 7 | Longest begin call, microseconds |
+| 8 | Longest advance call, microseconds |
+| 9 | Begin admissions deferred because preceding ADC work exceeded 2.5 ms |
+| 10 | Pending-stage admissions stopped at the 3 ms work or 5.5 ms total admission limit |
+| 11 | Units completed in one elapsed ADC wake |
+| 12 | Units completed in two elapsed ADC wakes |
+| 13 | Units completed in three elapsed ADC wakes |
+| 14 | Units completed in four or more elapsed ADC wakes |
+| 15 | Incomplete working units discarded |
+| 16 | Sum of elapsed ADC wakes for those discarded working units |
+| 17 | Underflows with no queued input, working unit or retained ready unit |
+| 18 | Underflows with an incomplete working unit |
+| 19 | Encoded queue entries discarded by underflow or reset |
+| 20 | Completed retained float frames discarded before PCM publication |
+| 21 | Last nonempty discard reason: 1 underflow, 2 reset/cancellation |
+| 22 | State immediately before that discard, packed as described below |
+| 23 | ADC service wakes observed during the test |
+| 24 | ADC wake index where the most recent unit began |
+| 25 | Most recent accepted input's wall-clock tick value |
+| 26 | Most recent five-unit group's first wall-clock tick value |
+| 27 | Greatest completed-unit elapsed ADC wake count |
+
+Word 22 packs encoded queue length into bits 0 through 3, working into bit 4,
+retained ready frame into bit 5, received terminator into bit 6, test source into
+bit 7, and remaining software PCM samples into bits 8 through 17. It is captured
+before the destructive clear. A later empty tail or stop does not replace the
+last nonempty discard snapshot. The two DMA halves are outside this snapshot.
+
+Stage times include any immediate PCM publication performed by that call.
+Publication during DAC service is charged to the existing overall work counter,
+not to these begin/advance maxima. Word 10 counts admission stops after useful
+work as well as stops before a pending stage can run. The unit histogram measures
+inclusive elapsed ADC wakes from begin to ready, including intervening deferral
+wakes. It does not count C function calls. Aborted working units are recorded
+separately, so they cannot disappear into a success-only timing distribution.
+
+Arrival timing uses the existing TMR3 time driver, which continues while the
+CPU sleeps. One tick is 0.5 ms. DWT cycle differences are used only around an
+individual synchronous codec call. Five-unit arrival-group interpretation is
+valid only when all expected fixture units were accepted without overflow or
+loss; one missing unit shifts the subsequent modulo-five grouping. Host send
+and ACK timestamps do not establish these DSP arrival times.
+
+The header is present at boot with zero measurements. An accepted test start
+clears words 3 through 27 and sets active. Underflow captures losses and keeps
+the session active. Reset, lease expiry, cancellation and replacement of the
+voice decoder capture losses first and freeze the block. Another start clears
+it again. A frozen block is read-only until that next start. Counter increments
+saturate at `u32::MAX`; input timing stops updating once its accepted counter
+saturates. Wall-clock subtraction wraps modulo 32 bits, safe for this ten-second
+test lease; no interpretation of a multi-wrap interval is supported.
+
+After a complete stopped fixture, accepted units should equal completed histogram
+entries plus aborted working units plus discarded encoded queue entries. A
+retained-ready discard is already in the completed histogram, so do not add it
+again. PCM publication counters and listening evidence remain separate. An empty
+finite test can add one tail underflow because it contains no RF terminator.

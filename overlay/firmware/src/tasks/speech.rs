@@ -3,6 +3,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use ferrite_core::decoders::Decoder;
+#[cfg(feature = "rx-audio-probe")]
+use ferrite_core::c4voice::probe::RT950_C4FM_PROBE as PROBE;
 use crate::hal::{audio, clock, time};
 
 static SOURCE: AtomicU32 = AtomicU32::new(0);
@@ -100,6 +102,8 @@ fn fill(voice: &mut ferrite_core::c4voice::Voice, half: usize) -> bool {
 /// Called before processing the next ADC half. 8 ms ADC wakes service a 16 ms DAC half.
 pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u32) -> u32 {
     let started = time::cycles();
+    #[cfg(feature = "rx-audio-probe")]
+    PROBE.wake();
     service(playback, slot, source);
     time::cycles().wrapping_sub(started)
 }
@@ -182,10 +186,22 @@ pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32, ser
                 let total = now.wrapping_sub(half_started) / mhz;
                 if total > 6_500 { over_budget = true; break; }
                 if voice.in_progress() {
-                    if now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 || total >= 5_500 { break; }
-                } else if total > 2_500 { break; }
+                    if now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 || total >= 5_500 {
+                        #[cfg(feature = "rx-audio-probe")]
+                        PROBE.defer(true);
+                        break;
+                    }
+                } else if total > 2_500 {
+                    #[cfg(feature = "rx-audio-probe")]
+                    PROBE.defer(false);
+                    break;
+                }
                 if !valid(source) { revoke(); voice.reset(); break; }
+                #[cfg(feature = "rx-audio-probe")]
+                let stage = (voice.in_progress(), time::cycles());
                 let complete = voice.synthesize_step();
+                #[cfg(feature = "rx-audio-probe")]
+                PROBE.stage(stage.0, time::cycles().wrapping_sub(stage.1) / mhz, complete);
                 let took = time::cycles().wrapping_sub(begin).saturating_add(service_cycles) / mhz;
                 COUNTS[7].fetch_max(took, Relaxed);
                 let total = time::cycles().wrapping_sub(half_started) / mhz;
