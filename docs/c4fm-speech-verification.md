@@ -1,9 +1,11 @@
 # C4FM speech development
 
 The offline Fusion DN/V/D2 decoder produces intelligible speech. The operator
-confirmed the first reference example by listening. Native handset playback and
-live C4FM speech reception are separate checks and remain unverified at this
-stage. This work does not add digital transmission.
+confirmed both the first reference rendering and the lighter quality-one
+rendering by listening. The latest native build completed the first injected
+clip, but the second still loses units during playback. Handset speaker clarity
+and live C4FM speech reception remain separate, unverified checks. This work
+does not add digital transmission.
 
 ## Supported input
 
@@ -460,3 +462,73 @@ sequence or establish a worst-case execution bound.
 All records and cable baud were restored, the radio returned Home and the
 port closed. No RF transmission occurred. Further codec work is needed before
 advancing to the second clip or live RF speech testing.
+
+## Hardware square roots and complete first clip, 4 December 2026
+
+Private build `7c1715dcf4838eaf` replaces quarter powers of positive normal
+values with two hardware square roots. Other values retain the original
+library operation. The two reference clips retain identical PCM16 output;
+the broader generated corpus has at most one PCM count of difference in 224
+samples. Status, random-state progression and staged control flow agree across
+21,224 units. Exceptional-value, rounding-mode and sanitizer checks passed.
+
+The exact image passed 36 Rust suites with 1,633 test executions, five Python
+suites with 57 tests, and the full resource, native-code, packaging and
+backup-aware dry-run checks. It runs at the existing 120 MHz setting.
+
+| Resource | Hardware-square-root build |
+| --- | ---: |
+| Packaged application image | 1,035,264 bytes |
+| Application flash remaining | 1,024 bytes |
+| Fast flash | 242,532 of 245,760 bytes |
+| Static RAM | 72,516 bytes |
+| Stack region | 25,788 bytes |
+| Nested stack bound | 24,512 bytes |
+| Reserve / additional margin | 1,088 / 188 bytes |
+
+Package SHA-256:
+`6b52ec635637641001e108bd8fbacc0a771ae93f325d42aba126366f89a558ec`
+
+Installation and readback succeeded. All settings, channel and APRS bytes
+matched, with theme 3 retained. Package checks preserved all 24,499 original
+boot-picture bytes and 704 repeater records.
+
+| Injected clip | Accepted | Decoded | Expected rejections | Lost units | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First, 420 units | 420 | 420 | 0 | 0 | 1 empty tail |
+| Second, 290 units | 290 | 269 | 11 | 10 | 1 pending, 1 empty tail |
+| Second, repeat | 290 | 274 | 11 | 5 | 1 pending, 1 empty tail |
+
+All three runs had zero overflow, codec-budget, ADC-late and DAC-late increments.
+The first clip passed the complete injected-playback check. Its probe recorded
+no discarded work, a one/two/three-wake completion histogram of 153/234/33,
+and begin/advance maxima of 1,256/827 microseconds. Maximum charged work per
+wake was 3,634 microseconds. Its longest valid batch arrival gap was 145 ms.
+
+The second reference contains nine unsupported-tone and two erasure units.
+The host codec rejects these same eleven units; they are not new radio errors.
+Both attempts lost one working unit plus nine or four queued units at an
+underrun. No completed retained frame was discarded. Frozen session accounting
+balanced in every run.
+
+The second clip's begin/advance maxima were 1,151/748 and 1,156/791 microseconds.
+Its completion histograms were 95/178/7 and 97/179/9. Valid batch arrival gaps
+reached 168 and 160 ms, despite host send lateness below 1.6 ms. These maxima
+do not identify the timing of the shortage. The displayed combined-work maximum
+was already present before these runs and is not a new per-run measurement.
+
+The status bar's `spk` field indicates an external speaker-microphone accessory.
+It does not report speech playback or amplifier permission. Historical private
+reports named this field `bar_spk`; those values cannot establish audibility.
+
+Each run restored settings, channel, APRS and cable baud, returned Home and
+closed the port. No RF transmission occurred. The first passing clip is useful
+progress, but the repeated second-clip loss prevents a reliable-playback claim.
+
+## Passive C4FM observation, 4 December 2026
+
+A 120-second receive-only observation on 145.6125 MHz found no valid C4FM
+header and no RF speech units. No coordinated transmission was available,
+so this does not establish receiver sensitivity or a decoder failure. USB audio
+streaming was disabled for the observation. The exact settings, channel, APRS
+and cable baud were restored, Home was reached and the port closed.
