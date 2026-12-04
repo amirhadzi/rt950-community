@@ -38,7 +38,7 @@ impl Output {
     pub(super) fn reset(&self) {
         for word in &self.words[2..] { word.store(0, Relaxed); }
     }
-    pub fn enabled(&self) -> bool { super::RT950_C4FM_PROBE.active() }
+    pub fn enabled(&self) -> bool { super::RT950_C4FM_PROBE.injected() }
     pub fn frozen_word(&self, at: usize) -> Option<u32> {
         if self.enabled() { None } else { self.words.get(at).map(|word| word.load(Relaxed)) }
     }

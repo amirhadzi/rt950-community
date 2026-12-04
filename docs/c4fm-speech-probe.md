@@ -41,7 +41,7 @@ only; the diagnostic command neither receives nor dereferences a user address.
 | 6 | Largest gap between accepted units within a group, in the same ticks |
 | 7 | Longest begin call, microseconds |
 | 8 | Longest advance call, microseconds |
-| 9 | Begin admissions deferred because preceding ADC work exceeded 2.5 ms |
+| 9 | New-unit admissions stopped at the current work or total admission limit |
 | 10 | Pending-stage admissions stopped at the work or total admission limit, including the reduced allowance for a deferred DAC refill |
 | 11 | Units completed in one elapsed ADC wake |
 | 12 | Units completed in two elapsed ADC wakes |
@@ -78,6 +78,73 @@ The pre-synthesis timestamp excludes its own counter stores and subsequent
 admission checks; those operations remain charged to the unchanged timing
 limits. These measurements describe the injected test's live receive workload,
 not controlled RF acquisition or a worst-case execution bound.
+
+## RF continuity mode, version 4
+
+The same 136-byte block starts an RF session when DSP installs a new C4FM voice
+decoder claim. It does not allocate another buffer or change decoding, playback,
+queue limits or timing guards. Internal resets and missing frames keep this
+session running. Leaving the route or replacing the decoder records its final
+software state and freezes the block. Read it with the existing `voice-test diag`
+command after returning Home. No gain setting or received payload is included.
+
+Version 4 requires magic `0x43565031`, size 136 and flags exactly 4 for a frozen
+RF result. Flags 5 and 7 mean active RF and must be rejected by a frozen reader.
+An empty boot block is version 3, not RF evidence. Starting an injected test
+replaces the block with the unchanged version 3 layout; stopping that test leaves
+version 3 frozen until a new C4FM claim starts an RF session. RF mode does not
+enable or reset the separate injected-output measurements or their DMA counter.
+
+The following words change meaning in version 4. Words 7 through 10, 15,
+17 through 24 and 28 through 33 otherwise retain the descriptions above, with
+RF units in place of injected units. Word 20 is a completed but unpublished
+float frame and is therefore included in RF input accounting.
+
+| Word | RF meaning |
+| --- | --- |
+| 3 | Bit 2 identifies RF; bit 0 active and bit 1 working retain their meanings |
+| 4 | Accepted RF voice units, including padding-failed markers |
+| 5 | Largest gap between consecutive complete VD2 frame callbacks, in observed 24 kHz samples |
+| 6 | Count of those gaps strictly greater than 3600 samples (150 ms) |
+| 11 | Decoded units published to software PCM |
+| 12 | Rejected units published as silence, all codec rejection statuses combined |
+| 13 | Accepted units whose fixed VD2 padding failed |
+| 14 | Nonvoice header/mode clear events |
+| 16 | Already-published software PCM samples discarded before DAC copying |
+| 21 | Last nonempty discard reason, using the RF codes below |
+| 25 | Observed-sample clock at the latest complete VD2 frame callback |
+| 26 | Wrapping observed-sample clock since this RF claim |
+| 27 | Reset/clear events, reasons 2 through 6; excludes underflow events |
+
+RF discard reasons are 1 underflow, 2 route/claim exit, 3 arrival gap over 150 ms,
+4 nonvoice header/mode, 5 queue congestion and 6 an internal Voice reset. Every
+destructive software clear is observed first. The last nonempty snapshot survives
+later empty resets and the final stop. A first burst after a long wait may cause
+an empty reason-3 reset; it is excluded from the inter-frame gap statistics.
+
+The clock advances by the actual number of samples passed to Voice. Callback
+timestamps have input-block resolution, normally 192 samples or 8 ms. First
+arrival has no previous gap. Subtraction handles one clock wrap; intervals of
+one complete 32-bit wrap or more are not distinguishable. These are sample
+intervals, not PTT duration, RF airtime or a measured missing-frame denominator.
+
+After a complete freeze without saturated counters, accepted word 4 should equal
+published words 11+12 plus discarded pending/queued/held words 15+19+20. Word 16
+overlaps published units and is not added to that equation. The two physical DMA
+halves remain outside the software snapshot. Published PCM is not proof that
+every sample reached the speaker or that the decoded voice bits were correct.
+
+Padding word 13 counts admitted input, whereas rejection word 12 counts output
+publication. A bad-padding marker can itself be discarded, so subtracting 13
+from 12 does not identify codec-only failures. Empty and pending shortages remain
+separate; a missing terminator can produce an empty final-tail shortage. Reset
+and underflow event counts are not missing-packet or missing-voice-unit counts.
+
+The RF claim can start before a requested runtime AF gain is applied. Its setup
+and internal retune remain in the same diagnostic session. A level-specific
+trial must confirm the selected gain and zero admitted RF units before asking
+for its controlled transmission. Existing adaptive/FICH attempt counters and
+individual codec rejection statuses are not included in this minimal mode.
 
 Word 22 packs encoded queue length into bits 0 through 3, working into bit 4,
 retained ready frame into bit 5, received terminator into bit 6, test source into

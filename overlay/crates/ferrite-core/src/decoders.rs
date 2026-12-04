@@ -432,7 +432,13 @@ fn set_c4fm(slot: &mut Decoder, run: u16) {
 #[inline(never)]
 fn set_c4fm(slot: &mut Decoder, run: u16) {
     *slot = Decoder::C4fmVoice(const { crate::c4voice::Slot::new() }, run);
-    if let Decoder::C4fmVoice(voice, _) = slot { let _ = voice.get_mut(); }
+    if let Decoder::C4fmVoice(voice, _) = slot {
+        let voice = voice.get_mut();
+        #[cfg(feature = "rx-audio-probe")]
+        voice.rf_probe_start();
+        #[cfg(not(feature = "rx-audio-probe"))]
+        let _ = voice;
+    }
 }
 
 /// The live receiver and the ADC replay share the pager modem code. A direct function pointer

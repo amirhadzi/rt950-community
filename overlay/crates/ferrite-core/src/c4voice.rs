@@ -87,6 +87,14 @@ struct Buffers {
 }
 
 impl Buffers {
+    #[cfg(feature = "rx-audio-probe")]
+    fn snapshot(&self, pending: bool, held: bool, ended: bool, test: bool) -> u32 {
+        u32::from(self.unit_len) | (u32::from(pending) << 4)
+            | (u32::from(held) << 5) | (u32::from(ended) << 6)
+            | (u32::from(test) << 7)
+            | ((u32::from(self.pcm_len) * SAMPLES as u32 - u32::from(self.pcm_at)) << 8)
+    }
+
     const fn new() -> Self {
         Self { units: [[0; 7]; UNITS], pcm: [[0; SAMPLES]; 2], unit_read: 0,
             unit_len: 0, pcm_read: 0, pcm_len: 0, pcm_at: 0 }
@@ -176,7 +184,8 @@ impl Voice {
 
     pub fn reset(&mut self) {
         #[cfg(feature = "rx-audio-probe")]
-        self.probe_cancel();
+        if self.test { self.probe_cancel(); }
+        else { probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 6); }
         self.receiver.reset();
         self.buffers.clear();
         State::init_in_place(&mut self.codec, 1);
@@ -205,6 +214,8 @@ impl Voice {
     pub fn take_discontinuity(&mut self) -> bool { core::mem::take(&mut self.discontinuity) }
 
     pub fn push(&mut self, samples: &[i16], mut header: impl FnMut(uc4fm::Header)) {
+        #[cfg(feature = "rx-audio-probe")]
+        probe::RT950_C4FM_PROBE.rf_samples(samples.len() as u32);
         self.quiet_samples = self.quiet_samples.saturating_add(samples.len() as u32);
         if self.test {
             self.test_left = self.test_left.saturating_sub(samples.len() as u32);
@@ -226,6 +237,10 @@ impl Voice {
             // A missed 100 ms payload, new non-voice header, or queue congestion
             // ends interpolation history. Preserve the modem's current acquisition.
             if !voice || *quiet > 3_600 || usize::from(buffers.unit_len) + 5 > UNITS {
+                #[cfg(feature = "rx-audio-probe")]
+                probe::RT950_C4FM_PROBE.discard(
+                    buffers.snapshot(*pending, *held, *ended, false),
+                    if !voice { 4 } else if *quiet > 3_600 { 3 } else { 5 });
                 if voice && usize::from(buffers.unit_len) + 5 > UNITS {
                     stats.overflow = stats.overflow.saturating_add(1);
                 }
@@ -238,13 +253,19 @@ impl Voice {
             if !voice { return; }
             *ended = false;
             *quiet = 0;
+            #[cfg(feature = "rx-audio-probe")]
+            probe::RT950_C4FM_PROBE.rf_arrival();
             for index in 0..5 {
                 let unit = frame.vd2_voice(index).unwrap();
                 // Fixed padding detects some corruption; the remaining payload has no CRC.
                 // Retain the missing unit's duration. Invalid bits make the codec
                 // emit one silent 20 ms frame and clear its parameter history.
                 let bits = if unit.pad_ok { unit.bits } else { [255; 49] };
-                if buffers.enqueue(&bits) { stats.rf_units = stats.rf_units.saturating_add(1); }
+                if buffers.enqueue(&bits) {
+                    stats.rf_units = stats.rf_units.saturating_add(1);
+                    #[cfg(feature = "rx-audio-probe")]
+                    probe::RT950_C4FM_PROBE.rf_input(!unit.pad_ok);
+                }
                 else { stats.overflow = stats.overflow.saturating_add(1); }
             }
         });
@@ -290,6 +311,8 @@ impl Voice {
         for sample in &mut self.buffers.pcm[output] { *sample = playback_sample(*sample); }
         self.held = false;
         self.buffers.pcm_len += 1;
+        #[cfg(feature = "rx-audio-probe")]
+        probe::RT950_C4FM_PROBE.rf_publish(status == DecodeStatus::Decoded);
         if status == DecodeStatus::Decoded { self.stats.decoded = self.stats.decoded.saturating_add(1); }
         else { self.stats.rejected = self.stats.rejected.saturating_add(1); }
     }
@@ -298,7 +321,7 @@ impl Voice {
     pub fn sample(&mut self) -> Option<i16> { self.buffers.take() }
     pub fn underflow(&mut self) {
         #[cfg(feature = "rx-audio-probe")]
-        if self.test { probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 1); }
+        probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 1);
         // A terminator excuses only an exhausted tail, not unfinished speech
         // discarded while the final queued units are still being synthesized.
         if !self.ended || self.buffers.unit_len != 0 || self.pending || self.held {
@@ -317,16 +340,16 @@ impl Voice {
     /// Observe a decoder-slot replacement without changing decoder behavior.
     #[cfg(feature = "rx-audio-probe")]
     pub fn probe_cancel(&self) {
-        if self.test { probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 2); }
+        probe::RT950_C4FM_PROBE.discard(self.probe_snapshot(), 2);
     }
 
     #[cfg(feature = "rx-audio-probe")]
     fn probe_snapshot(&self) -> u32 {
-        u32::from(self.buffers.unit_len) | (u32::from(self.pending) << 4)
-            | (u32::from(self.held) << 5) | (u32::from(self.ended) << 6)
-            | (u32::from(self.test) << 7)
-            | ((u32::from(self.buffers.pcm_len) * SAMPLES as u32 - u32::from(self.buffers.pcm_at)) << 8)
+        self.buffers.snapshot(self.pending, self.held, self.ended, self.test)
     }
+
+    #[cfg(feature = "rx-audio-probe")]
+    pub(crate) fn rf_probe_start(&self) { probe::RT950_C4FM_PROBE.rf_start(); }
 
     /// Only the explicitly gated firmware test command can enter this source.
     #[cfg(feature = "rx-audio-probe")]
