@@ -753,3 +753,33 @@ do not identify RF overload or prove that clipping causes the decode failure.
 Re-encoding already CRC-valid FICH for waveform diagnosis also showed a strong
 inter-symbol distortion component. Those reconstructed headers were not used
 to invent missing received headers or speech bits.
+
+### Host speech recovered from two RF recordings
+
+A private 16-state sequence detector then modelled the interference from the
+previous two symbols. Its fixed channel coefficients were fitted to re-encoded,
+independently CRC-valid FICH from the early part of the controlled recording.
+No expected speech bits entered training or decoding. Every recovered header
+still passed the original FICH checks, and the voice renderer retained its
+padding checks and silence for rejected units.
+
+The first replay recovered 100 communication frames and 500 voice units without
+missing-frame gaps; 23 units failed padding. The operator described a later
+3.8-second segment, excluded from training, as recognisable but choppy, with
+some words clearer than others. This establishes partial host intelligibility
+from RF received by the handset, not native handset speech.
+
+An acquisition pass using the same frozen channel model then searched every
+sample position, without prior frame timings. It recovered 112 valid headers
+and 550 voice units from the controlled recording. Applied unchanged to a
+separate, earlier recording, it recovered 150 headers and 670 voice units in
+six speech segments. The operator recognised their speech in a 6.3-second
+segment and found it clearer than the first clip. The earlier recording has
+less certain operator timing and ended when the receiver left C4FM mode.
+Noise and both FM controls produced no acquisition candidates in the recorded
+search scopes. Eight focused host-tool tests and independent review passed.
+
+These results support further native receiver development. They do not yet
+establish real-time handset decoding, speaker playback, or performance on
+another radio, receive configuration or signal source. The decoder, channel
+model, recordings and recovered speech remain private experimental artifacts.
