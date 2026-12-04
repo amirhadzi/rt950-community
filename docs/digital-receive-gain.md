@@ -1,10 +1,13 @@
 # Digital receive gain comparison
 
-The experimental `dv-metadata` build sets REG48 to `0xB1FF` only for the exact
-D-STAR or C4FM receive slot and frequency. This changes Gain2 from 43 to 31,
+The first experimental `dv-metadata` gain comparison set REG48 to `0xB1FF` only
+for the exact D-STAR or C4FM receive slot and frequency. This changed Gain2 from 43 to 31,
 a nominal 6 dB reduction. The DAC gain, Raw9 route, receive filters and bandwidth
 remain unchanged. Every other receive tune restores stock `0xB2BF`, including
 a light retune from digital receive to APRS when both use `data=true`.
+
+The subsequent [C4FM AF DAC level experiment](c4fm-af-attenuation.md) changes a
+different field for C4FM only. D-STAR retains the first comparison's value.
 
 The existing BK4829 driver uses Gain2 bits 9:4. The manufacturer's
 [BK4819 V3 register list, page 8](https://alfaexploit.com/files/BK4819V3Registers_List_20201218.pdf)
