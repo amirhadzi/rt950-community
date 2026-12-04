@@ -6,6 +6,12 @@
 use udsc::Receiver as Dsc;
 use uafsk::Demodulator as Afsk;
 
+#[cfg(feature = "dv-metadata")]
+#[path = "afsk_slot.rs"]
+mod afsk_slot;
+#[cfg(feature = "dv-metadata")]
+pub use afsk_slot::AfskSlot;
+
 #[path = "pager_flex_calibration.rs"]
 mod pager_flex_calibration;
 
@@ -54,7 +60,10 @@ impl HfDigital {
 pub enum Decoder {
     Off,
     /// APRS and other 1200-baud AFSK packet (uaprs parses the frames).
+    #[cfg(not(feature = "dv-metadata"))]
     Afsk(Afsk),
+    #[cfg(feature = "dv-metadata")]
+    Afsk(AfskSlot),
     /// Marine DSC, channel 70.
     Dsc(Dsc),
     /// Software paging from the tuned chip's demodulated FM audio.
@@ -210,6 +219,9 @@ impl Decoder {
     }
 
     pub fn afsk() -> Self {
+        #[cfg(feature = "dv-metadata")]
+        { Decoder::Afsk(AfskSlot::new()) }
+        #[cfg(not(feature = "dv-metadata"))]
         Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)))
     }
 
@@ -328,7 +340,11 @@ impl Decoder {
     fn push_other(&mut self, block: &[i16], found: &mut impl FnMut(Found)) {
         match self {
             Decoder::Off | Decoder::Sstv(_) => {}
-            Decoder::Afsk(d) => push_afsk(d, block, found),
+            Decoder::Afsk(d) => {
+                #[cfg(feature = "dv-metadata")]
+                let d = d.get_mut();
+                push_afsk(d, block, found);
+            }
             Decoder::Dsc(d) => push_dsc(d, block, found),
             Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, found),
             Decoder::Acars(d) => push_acars(d, block, found),
@@ -425,12 +441,9 @@ impl<'a> PagerSink<'a> {
     }
 }
 
-// Whole-enum const assignments become anonymous templates after LTO. Keep these
-// templates named and in fast rodata when metadata increases the enum size.
+// Whole-enum const assignments become anonymous templates after LTO. Keep this
+// SSTV template named and in fast rodata when metadata increases the enum size.
 // Other builds retain their existing, audited initialization and flash budget.
-#[cfg(feature = "dv-metadata")]
-#[link_section = ".rodata.decoder_initializers"]
-static INITIAL_AFSK: Decoder = Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)));
 #[cfg(feature = "dv-metadata")]
 #[link_section = ".rodata.decoder_initializers"]
 static INITIAL_SSTV: Decoder = Decoder::Sstv(usstv::Decoder::dormant());
@@ -439,11 +452,11 @@ static INITIAL_SSTV: Decoder = Decoder::Sstv(usstv::Decoder::dormant());
 #[inline]
 fn initialize(d: &mut Decoder, initial: &'static Decoder) {
     const { assert!(!core::mem::needs_drop::<Decoder>()) };
-    // SAFETY: only the two immutable templates above are passed here. Their active
-    // variants contain inline modem state and immutable lookup references, with
+    // SAFETY: only the immutable SSTV template above is passed here. Its active
+    // variant contains inline modem state and immutable lookup references, with
     // no interior mutation, shared mutable references or owned resources. Copying
-    // them creates independent state. The aligned, exclusively borrowed destination
-    // cannot overlap either static; Decoder::set has already replaced it with Off.
+    // it creates independent state. The aligned, exclusively borrowed destination
+    // cannot overlap the static; Decoder::set has already replaced it with Off.
     // Copy directly into the slot, avoiding a decoder-sized interrupt-stack value.
     unsafe { core::ptr::copy_nonoverlapping(initial, d, 1) };
 }
@@ -549,7 +562,10 @@ fn set_morse(d: &mut Decoder) {
 #[inline(never)]
 fn set_afsk(d: &mut Decoder) {
     #[cfg(feature = "dv-metadata")]
-    initialize(d, &INITIAL_AFSK);
+    {
+        *d = Decoder::Afsk(AfskSlot::new());
+        if let Decoder::Afsk(slot) = d { let _ = slot.get_mut(); }
+    }
     #[cfg(not(feature = "dv-metadata"))]
     { *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) }; }
 }
@@ -706,6 +722,10 @@ impl Page {
         &self.text[..self.len as usize]
     }
 }
+
+#[cfg(test)]
+#[path = "afsk_slot_tests.rs"]
+mod afsk_slot_tests;
 
 #[cfg(test)]
 mod tests {
