@@ -1298,3 +1298,40 @@ playback startup and initialized SRAM are unchanged. The copy frame fell from
 56 to 48 bytes and its masked chain from 184 to 176 bytes. Register allocation
 and spill changes were reviewed explicitly. This permits a bounded hardware
 trial; it does not establish speaker intelligibility or active RF headroom.
+
+## Controlled active reception, 4 December 2026
+
+The corrected-level build was installed with exact settings, channel and APRS
+readback, Hacker theme and valid calibration. Its 420-unit reference clip
+completed while receive search remained active: no rejection, overflow, budget
+failure or late ADC/DAC event. All units completed in one or two ADC wakes.
+Pre-synthesis time ranged from 1,860 to 2,454 us. The operator reported silence.
+The output diagnostics recorded nonzero PCM, one DAC start and continuing DMA;
+they do not establish audible output.
+
+A coordinated C4FM DN transmission then produced valid FICH headers and 420 RF
+speech units. Only 52 units decoded and two were rejected. The radio recorded
+33 queue overflows and five underflows, without a budget failure or late
+ADC/DAC event. The operator heard noise with no recognisable words. Each RF
+queue overflow clears accumulated input and partial work; the overflow count
+is not a count of individual lost speech units.
+
+A second transmission triggered the same known reference clip while the live
+receiver continued processing the RF signal. RF callbacks were suppressed
+during injection, so the reference bits remained the speech source. Of 420
+offered reference units, 149 were accepted and 45 completed; the frozen probe
+accounted for the other 104 accepted units as discarded queued work. There
+were 971 begin deferrals in 1,119 ADC wakes. Pre-synthesis time ranged from
+1,866 to 4,205 us, repeatedly exceeding the 2,500 us admission window. The
+independent maxima were 6 us wake delay, 877 us before modem feed and 3,424 us
+in modem feed. These maxima must not be added together.
+
+The comparison isolates active receiver workload as a speech-scheduling
+bottleneck: no-RF reference playback completes, but the same playback loses
+work while processing the controlled signal, even with RF speech callbacks
+suppressed. The second test also produced noise without recognisable words.
+Zero hard-budget faults does not establish adequate throughput when work is
+deferred before it starts. Both RF checks restored the original records,
+baud and Home state and closed the port. Native intelligible speech remains
+unverified; the next work is reducing active receive cost while retaining the
+existing timing and memory limits.
