@@ -41,6 +41,13 @@ framing and unkey time. Allow extra time for DAC drain, task scheduling and rece
 Both players' exchange therefore needs roughly 1.3 to 1.5 seconds plus those
 delays, contention and retries.
 
+Choose the update interval from an airtime budget. The two packets alone occupy
+roughly 1.1 to 1.25 seconds of RF time at these settings, so an exchange every
+three seconds would occupy about 37 to 42 percent of the channel. Longer gaps,
+turn-triggered updates and short matches would reduce channel use, battery load
+and heating. Such limits are engineering choices, not a claimed legal duty-cycle
+rule.
+
 Start RF play with slow, discrete turns. Smooth drawing cannot remove this
 input delay. The two BK radio chips expose an opposite-band receive path during
 transmit, but current packet software stops receiving during transmission.
