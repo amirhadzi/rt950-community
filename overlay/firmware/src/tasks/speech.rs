@@ -118,6 +118,8 @@ pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u
     if let Decoder::C4fmVoice(voice, _) = slot {
         service(playback, voice.get_mut(), source, true);
     } else { audio::rx_play_stop(); }
+    #[cfg(feature = "rx-audio-probe")]
+    audio::rx_output_observe(); // outside every masked refill, charged to service time
     time::cycles().wrapping_sub(started)
 }
 

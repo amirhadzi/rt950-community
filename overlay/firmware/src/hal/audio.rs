@@ -26,6 +26,8 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::R
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as M;
 use embassy_sync::signal::Signal;
 use ferrite_core::audio::{ADC_HZ, BLOCK_DAC, BLOCK_IN, DAC_HZ};
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+use ferrite_core::c4voice::probe::output::{self, RT950_C4FM_OUTPUT as OUTPUT};
 
 pub(super) const CRM_AHBEN: u32 = 0x4002_1014;
 const CRM_AHB_DMA1: u32 = 1 << 0;
@@ -280,6 +282,8 @@ fn play_stop_inner() {
 pub fn rx_play_start() -> bool {
     critical_section::with(|_| {
         if super::tone::playing() || PLAY_OWNER.load(Relaxed) == PLAY_TX {
+            #[cfg(feature = "rx-audio-probe")]
+            OUTPUT.start_result(false);
             return false;
         }
         if PLAY_OWNER.load(Relaxed) == PLAY_RX {
@@ -289,11 +293,15 @@ pub fn rx_play_start() -> bool {
             rx_play_stop();
         }
         if rd(CRM_APB1EN) & CRM_APB1_DAC != 0 && rd(DAC_CTRL) & DAC_CTRL_EN1 != 0 {
+            #[cfg(feature = "rx-audio-probe")]
+            OUTPUT.start_result(false);
             return false;
         }
         DAC_HALF.reset();
         PLAY_OWNER.store(PLAY_RX, Relaxed);
         play_start_at(RX_DAC_HZ, false);
+        #[cfg(feature = "rx-audio-probe")]
+        OUTPUT.start_result(true);
         true
     })
 }
@@ -333,6 +341,23 @@ pub fn rx_playing() -> bool {
         && rd(ch(DMA2, 3) + CH_CTRL) & DMA_EN != 0
 }
 
+/// DSP samples actual output latches and enable registers while RX owns DMA.
+/// No writes, SPI, codec work or masked refill work. Flags are not voltage proof.
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+pub fn rx_output_observe() {
+    if !OUTPUT.enabled() || PLAY_OWNER.load(Relaxed) != PLAY_RX { return; }
+    let dac = rd(DAC_CTRL);
+    let flags = u32::from(crate::board::AMP_EN[0].out_level()) * output::PB8
+        | u32::from(crate::board::AMP_EN[1].out_level()) * output::PE4
+        | u32::from(MIC_INJECT.out_level()) * output::PC12
+        | u32::from(dac & DAC_CTRL_EN1 != 0) * output::DAC_ON
+        | u32::from(dac & DAC_CTRL_D1OBDIS == 0) * output::BUFFER_ON
+        | u32::from(dac & DAC_CTRL_D1DMAEN != 0) * output::DAC_DMA
+        | u32::from(rd(TMR6 + TMR_CTRL1) & TMR_CTRL1_CNTEN != 0) * output::TIMER_ON
+        | u32::from(rd(ch(DMA2, 3) + CH_CTRL) & DMA_EN != 0) * output::DMA_ON;
+    OUTPUT.observe(flags);
+}
+
 /// A delayed receive refill must still target the inactive half, with at least
 /// the requested number of 8 kHz transfers left before DMA returns to it. Zero
 /// is ambiguous at circular reload and is refused. Sixteen transfers allow at
@@ -362,6 +387,11 @@ pub fn dac_isr() {
         let both = half_flag(3) | (1 << (4 * (3 - 1) + 1));
         if sts & both == 0 {
             return;
+        }
+        #[cfg(feature = "rx-audio-probe")]
+        if PLAY_OWNER.load(Relaxed) == PLAY_RX {
+            OUTPUT.dma_flags(u32::from(sts & half_flag(3) != 0)
+                + u32::from(sts & (both ^ half_flag(3)) != 0));
         }
         if DAC_HALF.signaled() || sts & both == both {
             DAC_LATE.fetch_add(1, Relaxed);

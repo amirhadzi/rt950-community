@@ -192,6 +192,8 @@ pub enum Done {
 pub enum List {
     #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
     VoiceDiag,
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    VoiceOutput,
     #[cfg(feature = "hacker")]
     Survey,
     Help,
@@ -1599,7 +1601,7 @@ pub fn writes(line: &[u8]) -> bool {
     let shows = shows || same(c, b"slot") && rest <= 1; // TERM-35: `slot`, `slot A`
     let shows = shows || same(c, b"survey") && rest == 0;
     #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
-    let shows = shows || same(c, b"voice-test") && (rest == 0 || rest == 1 && second.is_some_and(|w| same(w, b"diag")));
+    let shows = shows || same(c, b"voice-test") && (rest == 0 || rest == 1 && second.is_some_and(|w| same(w, b"diag") || same(w, b"output")));
     #[cfg(feature = "rx-audio-probe")]
     let shows = shows || same(c, b"rxprobe") && rest == 0;
     let shows = shows || same(c, b"xb") && rest == 0; // XB-20: `xb` alone shows the state
@@ -1798,18 +1800,18 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
 
 #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
 fn voice_test(app: &mut App, t: &mut Toks) -> Result<Done, No> {
-    const USAGE: Txt = txt!("voice-test [start|stop|diag|bits 49bits|batch 70hex]");
+    const USAGE: Txt = txt!("voice-test [start|stop|diag|output|bits 49bits|batch 70hex]");
     let op = match t.next()? {
         None => return Ok(Done::List(List::Ui)),
         Some(Tok::Word(w)) => w,
         _ => return Err(t.say_t(USAGE)),
     };
-    if same(op, b"diag") {
+    if same(op, b"diag") || same(op, b"output") {
         if t.next()?.is_some() { return Err(t.say_t(USAGE)); }
         if ferrite_core::c4voice::probe::RT950_C4FM_PROBE.frozen_word(0).is_none() {
             return Err(t.say_t(txt!("Stop the speech test before reading diagnostics.")));
         }
-        return Ok(Done::List(List::VoiceDiag));
+        return Ok(Done::List(if same(op, b"diag") { List::VoiceDiag } else { List::VoiceOutput }));
     }
     let mut units = [[0u8; 7]; 5];
     let count = if same(op, b"bits") {
@@ -2870,12 +2872,19 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
     }
     match l {
         #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
-        List::VoiceDiag => {
-            if i >= 7 { return false; }
+        List::VoiceDiag | List::VoiceOutput => {
+            let words = if l == List::VoiceDiag { 28 } else { ferrite_core::c4voice::probe::output::WORDS };
+            let first = usize::from(i) * 4;
+            if first >= words { return false; }
             out.push(b"  ");
             super::debug::hex(u32::from(i) * 16, 8, out);
-            for word in 0..4 {
-                let Some(value) = ferrite_core::c4voice::probe::RT950_C4FM_PROBE.frozen_word(usize::from(i) * 4 + word) else {
+            for word in 0..4.min(words - first) {
+                let value = if l == List::VoiceDiag {
+                    ferrite_core::c4voice::probe::RT950_C4FM_PROBE.frozen_word(first + word)
+                } else {
+                    ferrite_core::c4voice::probe::output::RT950_C4FM_OUTPUT.frozen_word(first + word)
+                };
+                let Some(value) = value else {
                     out.clear(); out.push(b"voice-probe busy"); return i == 0;
                 };
                 out.push(if word == 0 { b"  " } else { b" " });

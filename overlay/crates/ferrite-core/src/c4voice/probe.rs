@@ -2,6 +2,9 @@
 //! See docs/c4fm-speech-probe.md for the stable memory-read layout.
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+#[path = "output.rs"]
+pub mod output;
+
 const WORDS: usize = 28;
 const ACTIVE: u32 = 1;
 const WORKING: u32 = 2;
@@ -34,6 +37,7 @@ impl Block {
 
     pub fn start(&self) {
         for word in &self.words[3..] { word.store(0, Relaxed); }
+        output::RT950_C4FM_OUTPUT.reset();
         self.set(3, ACTIVE);
     }
     pub fn wake(&self) { if self.active() { self.add(23, 1); } }

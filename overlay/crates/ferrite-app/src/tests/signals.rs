@@ -331,12 +331,17 @@ fn voice_probe_streams_only_frozen_words_without_general_memory_access() {
     while a.app.pop_cmd().is_some() {}
     let dev = Device::default();
     assert!(!cmd::writes(b"voice-test diag"));
+    assert!(!cmd::writes(b"voice-test output"));
     assert!(cmd::writes(b"voice-test diag extra"));
+    assert!(cmd::writes(b"voice-test output extra"));
     probe.start();
     assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag", false).is_err());
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output", false).is_err());
     probe.discard(128, 2);
     assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag", false), Ok(Done::List(List::VoiceDiag))));
     assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag extra", false).is_err());
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output", false), Ok(Done::List(List::VoiceOutput))));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output 20000000", false).is_err());
     assert!(a.app.pop_cmd().is_none());
     let mut out = cmd::Line::new();
     for row in 0..7 {
@@ -346,6 +351,20 @@ fn voice_probe_streams_only_frozen_words_without_general_memory_access() {
         assert_eq!(out.as_bytes(), expected.as_bytes());
     }
     assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, 7, &mut out));
+    for (row, expected) in [
+        "  00000000  43564F31 00280001 00000000 00000000",
+        "  00000010  00000000 00000000 00000000 00000000",
+        "  00000020  00000000 00000000",
+    ].into_iter().enumerate() {
+        assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, row as u16, &mut out));
+        assert_eq!(out.as_bytes(), expected.as_bytes());
+    }
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, 3, &mut out));
+    probe.start();
+    assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, 0, &mut out));
+    assert_eq!(out.as_bytes(), b"voice-probe busy");
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, 1, &mut out));
+    probe.discard(128, 2);
     #[cfg(not(feature = "bench"))]
     assert!(cmd::run(&mut a.app, &a.s, &dev, b"mem32 20000000 28", false).is_err());
 }

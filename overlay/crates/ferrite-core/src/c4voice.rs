@@ -266,6 +266,8 @@ impl Voice {
         let output = (usize::from(self.buffers.pcm_read) + usize::from(self.buffers.pcm_len)) % 2;
         // SAFETY: held is set only by a terminal begin/advance of initialized state.
         let status = unsafe { self.codec.assume_init_mut() }.publish_pcm(&mut self.buffers.pcm[output]);
+        #[cfg(feature = "rx-audio-probe")]
+        if self.test { probe::output::RT950_C4FM_OUTPUT.pcm(&self.buffers.pcm[output]); }
         self.held = false;
         self.buffers.pcm_len += 1;
         if status == DecodeStatus::Decoded { self.stats.decoded = self.stats.decoded.saturating_add(1); }

@@ -636,6 +636,8 @@ pub async fn task() {
                 if let Decoder::C4fmVoice(voice, _) = &mut slot {
                     let voice = voice.get_mut();
                     if on && text_source != 0 && super::speech::test_source() == text_source {
+                        // Reset output counters only after any old RX DMA and its IRQ are stopped.
+                        audio::rx_play_stop();
                         voice.test_start();
                     } else {
                         super::speech::revoke();

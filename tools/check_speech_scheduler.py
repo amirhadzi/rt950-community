@@ -139,6 +139,11 @@ pub mod hal {
         pub static UART_POLLS:AtomicU32=AtomicU32::new(0);
         pub static UART_LAST:AtomicU32=AtomicU32::new(0);
         pub static UART_MAX_GAP:AtomicU32=AtomicU32::new(0);
+        pub static OBSERVE_US:AtomicU32=AtomicU32::new(0);
+        pub fn rx_output_observe(){
+            assert!(!crate::MASKED.load(Relaxed),"output observation entered masked refill");
+            super::time::add_us(OBSERVE_US.load(Relaxed));
+        }
         pub fn rx_refill_poll(){
             assert!(crate::MASKED.load(Relaxed));
             let now=super::time::cycles();let last=UART_LAST.swap(now,Relaxed);
@@ -314,12 +319,14 @@ __SPEECH__
         use crate::c4voice::probe;
         speech::configure(1);time::CYCLES.store(0,Relaxed);
         probe::WAKE_COST_US.store(10,Relaxed);
+        audio::OBSERVE_US.store(3,Relaxed);
         slot=Decoder::C4fmVoice(Voice::default(),0);
         let mut playback=speech::Playback::new();let wakes=probe::WAKES.load(Relaxed);
         let service=speech::service_dac(&mut playback,&mut slot,1);
-        assert_eq!(probe::WAKES.load(Relaxed),wakes+1);assert_eq!(service,10*120);
+        assert_eq!(probe::WAKES.load(Relaxed),wakes+1);assert_eq!(service,13*120);
         speech::synthesize(&mut speech::Playback::new(),&mut slot,1,0,service,true);
         probe::WAKE_COST_US.store(0,Relaxed);
+        audio::OBSERVE_US.store(0,Relaxed);
         speech::configure(1);time::CYCLES.store(0,Relaxed);
         time::COST_US.store(3990,Relaxed);probe::STAGE_COST_US.store(20,Relaxed);
         slot=Decoder::C4fmVoice(Voice{queued:true,..Voice::default()},0);
