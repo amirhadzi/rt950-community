@@ -139,8 +139,10 @@ pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u
     if voice.idle() { REQUEST.store(0, Relaxed); PERMIT.store(0, Relaxed); audio::rx_play_stop(); }
 }
 
-/// At most one unit after all ADC work, including modem FEC and USB framing.
-/// The first over-budget unit disables speech until an explicit new session/test.
+/// Bounded synthesis work after ADC processing, including modem FEC and USB.
+/// A unit may span wakes; at most one unit completes per wake. max_us measures
+/// the cumulative synthesis slice in one wake, not the entire 20 ms voice unit.
+/// The first over-budget slice disables speech until an explicit new session/test.
 /// Below 120 MHz, refuse before entering the codec and count a budget failure.
 /// The clock policy is unchanged; an unattempted unit does not increase max_us.
 pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32) {
@@ -152,11 +154,22 @@ pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32) {
         let mut over_budget = mhz < 120;
         if !over_budget {
             let begin = time::cycles();
-            voice.synthesize();
-            let took = time::cycles().wrapping_sub(begin) / mhz;
-            COUNTS[7].fetch_max(took, Relaxed);
-            let total = time::cycles().wrapping_sub(half_started) / mhz;
-            over_budget = took > 4_000 || total > 6_500;
+            // Begin plus at most fourteen four-harmonic steps. Reserve 1 ms
+            // before each indivisible stage; actual stage time still has the
+            // hard slice/ADC guards below and needs target timing validation.
+            for _ in 0..15 {
+                let now = time::cycles();
+                let total = now.wrapping_sub(half_started) / mhz;
+                if total > 6_500 { over_budget = true; break; }
+                if now.wrapping_sub(begin) / mhz >= 3_000 || total >= 5_500 { break; }
+                if !valid(source) { revoke(); voice.reset(); break; }
+                let complete = voice.synthesize_step();
+                let took = time::cycles().wrapping_sub(begin) / mhz;
+                COUNTS[7].fetch_max(took, Relaxed);
+                let total = time::cycles().wrapping_sub(half_started) / mhz;
+                over_budget = took > 4_000 || total > 6_500;
+                if over_budget || complete { break; }
+            }
         }
         if over_budget {
             COUNTS[8].fetch_add(1, Relaxed);

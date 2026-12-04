@@ -7,8 +7,10 @@ not decoded. FICH CRC validation does not validate the speech payload.
 
 The native path takes 24 kHz discriminator samples. Its decoder, AMBE state,
 six compressed units and two 160-sample PCM frames share the DSP decoder slot.
-Five units arrive in each complete 100 ms radio frame. Synthesis runs at most
-once per ADC half, with a cumulative 480-sample deadline. The existing DAC DMA
+Five units arrive in each complete 100 ms radio frame. Parameter preparation
+and bounded harmonic stages run after ADC work. A unit can span ADC wakes;
+only its completed 160-sample frame becomes playable. At most one unit completes
+per wake, with a cumulative 480-sample cadence. The existing DAC DMA
 buffer plays 8 kHz PCM after two frames are ready and Radio grants the route.
 The ADC continues running. PC12 remains low and Radio retains speaker control.
 
@@ -22,8 +24,13 @@ Retuning, a changed source, PTT, muting and a DAC takeover revoke playback.
 An interrupted payload or queue shortage clears interpolation history without
 resetting the modem's in-progress acquisition. The final partial DAC half is
 padded with silence and drained. A terminator lets the buffered voice finish.
-The timing cutoff stops speech if one synthesis exceeds 4 ms or work including
-ADC wake latency exceeds 6.5 ms. ADC and DAC late counters also revoke playback.
+Each ADC wake admits synthesis stages while their cumulative work is below
+3 ms and elapsed ADC work is below 5.5 ms, reserving 1 ms for the next stage.
+The timing cutoff stops speech if the cumulative synthesis slice exceeds 4 ms
+or work including ADC wake latency exceeds 6.5 ms. The stage reserve still
+requires target measurement. ADC and DAC late counters also revoke playback.
+Speech below 120 MHz is refused before decoding, without overriding the clock
+policy. A timing fault requires a new session or explicit test to retry.
 These are safeguards for the experiment, not evidence that its deadline is met.
 Below 120 MHz, speech refuses the unit before entering the codec and latches
 the same budget cutoff. It does not override the clock policy. An unattempted
@@ -39,8 +46,10 @@ still needs its own final flash and stack checks.
 `ui` reports a `voice` line after activity. `source=1` means RF processing and
 `source=2` means explicitly injected test bits. `rf` and `test` count accepted
 units, `decoded` and `rejected` count codec results, and `overflow` and
-`underflow` describe queue losses. `max_us` is the largest measured synthesis,
-`budget` counts timing cutoffs, and `adc_late` and `dac_late` are DMA counters.
+`underflow` describe queue losses. `max_us` is the largest cumulative synthesis
+slice in one ADC wake, including all stages run in that wake. It no longer
+measures a complete 20 ms voice unit. `budget` counts timing cutoffs and
+low-clock refusals, and `adc_late` and `dac_late` are DMA counters.
 Counters are cumulative and do not establish intelligibility on their own.
 
 ## Private playback check
