@@ -7,7 +7,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "adaptive")]
+mod adaptive;
+#[cfg(feature = "adaptive")]
+mod adaptive_fit;
 mod fec;
+#[cfg(feature = "adaptive")]
+pub use adaptive::{AdaptiveReceiver, AdaptiveStats, TimedFrame};
 #[cfg(feature = "mlse")]
 pub mod mlse;
 #[cfg(feature = "payload")]

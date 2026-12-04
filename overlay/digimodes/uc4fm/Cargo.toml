@@ -11,5 +11,6 @@ publish = false
 default = []
 payload = []
 mlse = []
+adaptive = ["payload", "mlse"]
 
 [dependencies]

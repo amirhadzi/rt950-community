@@ -59,6 +59,75 @@ are compiled into the metadata receiver.
 Phase scoring walks at most five candidates, each containing five 104-bit units.
 It uses no extra frame or unit buffers and runs once per completed frame.
 
+## Optional adaptive receiver
+
+The experimental `adaptive` feature also enables `payload` and `mlse`, and
+exports a separate `AdaptiveReceiver`. It does not replace `Receiver` or select
+a new firmware receive path. Its input and reset requirements are the same.
+`push_frames` emits `Frame`; `push_timed_frames` emits `TimedFrame`, containing
+the frame, an `adaptive` path flag and `sync_sample`.
+
+`sync_sample` is a one-based filtered-input sample count. The first observed
+sample is 1, the count wraps at `u32::MAX`, and reset returns it to zero. It
+includes the receiver filter's timing and is neither UTC nor a calibrated RF
+arrival time. Sampling phase is maintained separately from the wrapping count.
+
+The original scalar acquisition has priority across each five-phase cohort.
+An alternate path fits three causal symbol taps and DC offset to the last
+18 known sync symbols. Four fixed integer dot products replace a matrix solve.
+The fit must improve scalar residual by at least half, have a dominant current
+tap and pass bounded residual, gain and prediction-range checks. The selected
+phase and channel model are fixed for the frame. FICH, payload and decoded
+voice are never used to train or choose that model. The 64-symbol integer
+trellis emits provisional symbols into the same receiver's frame storage.
+Late range errors discard the complete provisional frame.
+
+A conservative 80-sample coalescing interval prevents the broad correlation
+peak from replacing its own model with a shifted candidate. Other scalar
+phases in the original cohort remain eligible. This interval expires with
+observed samples, independently of FEC or frame completion. It is shorter than
+the earliest exact overlap of the public sync pattern (18 symbols), including
+the relative phase displacement of two cohorts. It is not a claimed minimum
+packet length or a guarantee for arbitrary corrupted sync patterns.
+
+Both paths normally retain complete payloads for 99 additional observed samples.
+An already recognized nonoverlapping successor can release the old frame sooner.
+A new
+sync whose sampled interval overlaps the old payload cancels that payload;
+admission is processed before publication on the boundary sample. This also
+prevents a truncated scalar predecessor's FEC result from labelling its
+successor's payload. Clean scalar frame bytes, metadata and counters are
+preserved by the differential tests; callback latency and end-of-input behavior
+intentionally differ. Empty calls do not advance time, and there is no implicit
+EOF flush. Reset discards partial and complete held frames. Header callbacks
+can arrive earlier and do not establish that a complete payload will follow.
+
+On the adaptive path, `Frame.raw` starts with the canonical known sync bytes;
+the FICH and payload bytes are actual sequence decisions. `Header.sync_errors`
+counts fitted sync residuals exceeding one current-tap level unit, rather than
+the scalar path's sliced sync disagreements. FICH CRC and payload integrity
+limits remain unchanged. This receiver does not add a voice CRC.
+
+Tests recover exact synthetic RRC payloads through two original three-tap echo
+channels at nominal timing, across both polarities and all five sample phases.
+Clock-drift experiments expose final-payload-bit errors even when FICH passes.
+Also, a scalar-qualified phase can fail FICH on a distorted channel; scalar
+priority does not promise a second adaptive attempt after that failure. These
+are acquisition limits, not evidence that a received payload is error-free.
+
+The receiver uses a shared 100-sample search history and mutually exclusive
+scalar or adaptive capture storage, with a compile-time 2,016-byte size limit.
+There is no allocation or self-reference. One cohort decision can perform five
+fits and build a 64-entry model, so whole-receiver target stack, placement and
+cycle measurements are required before firmware selection. Host replay of USB
+audio cannot establish native ADC performance or handset speech.
+
+Run the synthetic receiver tests with `cargo test --features adaptive` in the
+standalone crate copy. They include clean scalar differential checks, shortened
+frames and cross-path successors, the earliest exact overlapping sync, CRC and
+range rejection, real-sample commitment boundaries, reset, chunking and wrapping
+timestamps. Recorded inputs and their analysis artifacts are not distributed.
+
 ## Protocol and implementation
 
 The implementation was written from Yaesu's [Amateur Radio Digital Standards,

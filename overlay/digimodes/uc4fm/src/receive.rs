@@ -7,13 +7,13 @@ use crate::{
 // Q14, DC gain one. Symmetric tap magnitudes total 24980, so i16 PCM cannot
 // overflow the i32 convolution accumulator. Generation formula is in tests.
 // Named statics keep these interrupt-path tables eligible for fast flash.
-static FILTER: [i16; 31] = [
+pub(crate) static FILTER: [i16; 31] = [
     -120, 24, 198, 320, 315, 148, -147, -466, -661, -588, -167, 579, 1520, 2442, 3114, 3362, 3114,
     2442, 1520, 579, -167, -588, -661, -466, -147, 148, 315, 320, 198, 24, -120,
 ];
 
 // D4 71 C9 63 4D, high dibit first; Table 3-1 maps 00,01,10,11 to +1,+3,-1,-3.
-static SYNC: [i8; 20] = [
+pub(crate) static SYNC: [i8; 20] = [
     -3, 3, 3, 1, 3, -3, 1, 3, -3, 1, -1, 3, 3, -1, 1, -3, 3, 1, -3, 3,
 ];
 const SUM: i32 = 12;
