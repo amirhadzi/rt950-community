@@ -1587,3 +1587,45 @@ reference in DN. Actual recordings and detailed fingerprints remain private.
 These comparisons do not establish usable live C4FM speech. The next hardware
 check should use live DN speech after a concrete receive-audio change. A silent
 DN transmission should not produce loud digital modulation at the speaker.
+
+### Receiver AF DAC control
+
+Build `3bca51876835deb2` adds the scoped [receiver AF DAC level
+experiment](c4fm-af-attenuation.md). C4FM starts at level 12; an optional
+diagnostic command can select levels 0 through 15 for the current receive
+session. D-STAR retains its previous level, and other receive modes restore
+their normal recipe. Explicit mode tracking also makes a same-frequency
+D-STAR/C4FM change invalidate captured audio and retune. The speech codec,
+playback gain, receive thresholds and RF filters are unchanged.
+
+The full build passes 51 Rust suites with 1,772 executions and five Python
+suites with 60 tests, including the actual gain-handler transition checks.
+All 704 repeater records and all 24,499 original boot-picture bytes pass the
+selected-profile checks. Raw application size is 1,034,700 bytes; the packaged
+application has 1,024 bytes free and 564 padding bytes. Static RAM grows by
+eight bytes to 72,572. The nested stack bound remains 24,624 bytes, with the
+full 1,088-byte reserve and 20 additional bytes. Fast flash uses 241,580 of
+245,760 bytes.
+
+The original strict comparisons flag changed initialized SRAM and compiled
+memory offsets. Those failed results are retained. A separate exact-image
+review resolves all seven changed initializer pointers and 35 changed memory
+operands to the same original buffers and counters. Both masked control-flow
+graphs retain 349 instructions and a 176-byte stack chain. Protected sources,
+codec objects, playback startup and publication remain equivalent. Independent
+reviews confirm the relocation scope and the guarded register-write sequence.
+These checks preserve the earlier timing assumptions; they do not measure
+actual Raw9 attenuation or establish live speech intelligibility.
+
+Installation completed with the reported build matching and settings, channel
+and APRS records unchanged. Hacker theme and calibration remained valid.
+
+Three subsequent 15-second passive receive checks confirmed chosen levels 12,
+15 and 0. Post-settling ADC windows respond to the setting: the minimum level
+has a much narrower background-sample range and no rail samples in those
+windows. No RF voice units or valid FICH were observed, and no overflow or
+timing faults were recorded. All three checks restored records and baud,
+returned Home and closed the port. Initial ADC windows may span a gain change
+and are excluded from the level comparison. This establishes a working level
+control on the receive path, not successful live speech or a calibrated
+attenuation measurement. A coordinated DN transmission is the next check.
