@@ -52,8 +52,7 @@ fn statistics(history: &[i16; 20]) -> (i64, i64) {
 
 /// Cheap trigger only. Neighboring timing phases still receive their own fit;
 /// the residual arithmetic below does not assume each neighbor passed this.
-pub(crate) fn coarse(history: &[i16; 20]) -> bool {
-    let (variance, correlation) = statistics(history);
+pub(crate) fn coarse(variance: i64, correlation: i64) -> bool {
     variance >= 1764 * 16 * 16 && correlation * correlation * 10 >= variance * 1764 * 7
 }
 

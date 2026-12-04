@@ -94,6 +94,49 @@ fn paired_fir_is_exact_for_extremes_impulses_and_every_ring_position() {
 }
 
 #[test]
+fn shared_coarse_statistics_match_independent_full_window_sums() {
+    let mut search = Search::new();
+    let mut seed = 0x9500_1234u32;
+    for tick in 0..100_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let sample = match tick / 100 {
+            0 => i16::MIN,
+            1 => i16::MAX,
+            2 => {
+                if tick % 2 == 0 {
+                    i16::MIN
+                } else {
+                    i16::MAX
+                }
+            }
+            _ => seed as i16,
+        };
+        let phase = search.push(sample);
+        if search.filled[phase] < 20 {
+            continue;
+        }
+        let history = search.history(phase);
+        let sum: i64 = history[2..].iter().map(|&x| i64::from(x)).sum();
+        let energy: i64 = history[2..].iter().map(|&x| i64::from(x).pow(2)).sum();
+        let dot: i64 = SYNC[2..]
+            .iter()
+            .zip(&history[2..])
+            .map(|(&s, &y)| i64::from(s) * i64::from(y))
+            .sum();
+        let reference = (18 * energy - sum * sum, 18 * dot - 12 * sum);
+        let actual = search.coarse_statistics(phase, &history, Search::dot(&history));
+        assert_eq!(actual, reference, "phase={phase}, tick={tick}");
+        assert_eq!(
+            adaptive_fit::coarse(actual.0, actual.1),
+            reference.0 >= 1764 * 16 * 16
+                && reference.1 * reference.1 * 10 >= reference.0 * 1764 * 7
+        );
+    }
+}
+
+#[test]
 fn shared_history_phase_and_scalar_age_survive_clock_wrap() {
     for initial in [0, u32::MAX - 3, u32::MAX - 100] {
         let mut search = Search::new();

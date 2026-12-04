@@ -132,15 +132,34 @@ impl Search {
         self.time.wrapping_sub(((current + 5 - phase) % 5) as u32)
     }
     fn scalar(&self, phase: usize, history: &[i16; 20]) -> Option<Scalar> {
+        self.scalar_with_dot(phase, history, Self::dot(history))
+    }
+    fn dot(history: &[i16; 20]) -> i32 {
+        SYNC.iter()
+            .zip(history)
+            .map(|(&s, &y)| i32::from(s) * i32::from(y))
+            .sum()
+    }
+    fn coarse_statistics(&self, phase: usize, history: &[i16; 20], dot: i32) -> (i64, i64) {
+        // Both gates use the same observed window. Remove its first two
+        // samples to obtain the fit's 18-symbol statistics without rescanning.
+        let first = i32::from(history[0]);
+        let second = i32::from(history[1]);
+        let sum = self.sums[phase] - first - second;
+        let energy = self.energies[phase]
+            - i64::from(first) * i64::from(first)
+            - i64::from(second) * i64::from(second);
+        let dot = dot - i32::from(SYNC[0]) * first - i32::from(SYNC[1]) * second;
+        (
+            18 * energy - i64::from(sum) * i64::from(sum),
+            i64::from(18 * dot - 12 * sum),
+        )
+    }
+    fn scalar_with_dot(&self, phase: usize, history: &[i16; 20], dot: i32) -> Option<Scalar> {
         if self.filled[phase] < 20 {
             return None;
         }
         let sum = self.sums[phase];
-        let dot: i32 = SYNC
-            .iter()
-            .zip(history)
-            .map(|(&s, &y)| i32::from(s) * i32::from(y))
-            .sum();
         let correlation = i64::from(20 * dot - 12 * sum);
         let variance = 20 * self.energies[phase] - i64::from(sum) * i64::from(sum);
         if !scalar_candidate(correlation, variance) {
@@ -824,7 +843,8 @@ impl AdaptiveReceiver {
             }
             if self.search.filled[phase] == 20 && (search || self.cohort.scalar_valid) {
                 let history = self.search.history(phase);
-                if let Some(setup) = self.search.scalar(phase, &history) {
+                let dot = Search::dot(&history);
+                if let Some(setup) = self.search.scalar_with_dot(phase, &history, dot) {
                     // Boundary detection stays live during active FICH and
                     // the old post-CRC holdoff. Truncated predecessors must
                     // not consume a successor under an earlier header.
@@ -833,10 +853,14 @@ impl AdaptiveReceiver {
                     {
                         self.scalar_start(phase, setup, &history, &mut emit);
                     }
-                } else if search && adaptive_fit::coarse(&history) {
-                    // The successor may need the adaptive path even while
-                    // its truncated scalar predecessor still owns FEC.
-                    self.cohort.seed(self.search.time);
+                } else if search {
+                    let (variance, correlation) =
+                        self.search.coarse_statistics(phase, &history, dot);
+                    if adaptive_fit::coarse(variance, correlation) {
+                        // The successor may need the adaptive path even while
+                        // its truncated scalar predecessor still owns FEC.
+                        self.cohort.seed(self.search.time);
+                    }
                 }
             }
             if self.cohort.active && self.search.time == self.cohort.deadline {
