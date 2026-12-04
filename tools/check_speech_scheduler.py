@@ -224,16 +224,16 @@ __SPEECH__
         assert_eq!(decoded(&slot),2);assert_eq!(speech::stats()[8],failures);
         // A completed frame ends the wake even with remaining slice budget.
         time::STAGES.store(1,Relaxed);
-        // New preparation requires all 4 ms of ADC headroom, including its boundary.
+        // Cheap staged preparation uses the same 1 ms reserve as pending work.
         queue(&mut slot,false);time::COST_US.store(1000,Relaxed);
         let begin_defers=crate::c4voice::probe::BEGIN_DEFERS.load(Relaxed);
-        time::CYCLES.store(2501*120,Relaxed);speech::synthesize(&mut speech::Playback::new(),&mut slot,1,0,0,true);
-        assert_eq!(decoded(&slot),2);assert_eq!(time::cycles(),2501*120);
+        time::CYCLES.store(5500*120,Relaxed);speech::synthesize(&mut speech::Playback::new(),&mut slot,1,0,0,true);
+        assert_eq!(decoded(&slot),2);assert_eq!(time::cycles(),5500*120);
         assert_eq!(crate::c4voice::probe::BEGIN_DEFERS.load(Relaxed),begin_defers+1);
         assert_eq!(speech::stats()[8],failures);
-        time::CYCLES.store(2500*120,Relaxed);speech::synthesize(&mut speech::Playback::new(),&mut slot,1,0,0,true);
+        time::CYCLES.store(5499*120,Relaxed);speech::synthesize(&mut speech::Playback::new(),&mut slot,1,0,0,true);
         assert_eq!(decoded(&slot),3);
-        // Harmonic work already pending can use its smaller reserve.
+        // Harmonic work already pending uses the same reserve.
         queue(&mut slot,false);if let Decoder::C4fmVoice(v,_)=&mut slot{v.progress=1;}
         time::CYCLES.store(5000*120,Relaxed);speech::synthesize(&mut speech::Playback::new(),&mut slot,1,0,0,true);
         assert_eq!(decoded(&slot),4);assert_eq!(time::cycles(),6000*120);
@@ -512,6 +512,62 @@ __SPEECH__
         assert!(!audio::rx_playing());assert_eq!(speech::stats()[8],failures+1);
         assert_eq!(audio::MASKED_WRITES.load(Relaxed),0);
     }
+    #[test]
+    fn staged_preparation_progresses_after_busy_receive_without_relaxing_limits() {
+        use std::sync::atomic::Ordering::Relaxed;
+        use crate::{decoders::Decoder,hal::time};
+        fn setup() -> (speech::Playback,Decoder) {
+            use std::sync::atomic::Ordering::Relaxed;
+            use crate::{c4voice::{Voice,probe},decoders::Decoder,hal::{audio,clock,time}};
+            crate::board::PTT_DOWN.store(false,Relaxed);
+            crate::BEFORE_MASK_US.store(0,Relaxed);crate::AFTER_MASK.store(0,Relaxed);
+            audio::AUTO_IRQ.store(false,Relaxed);audio::NEXT_HALF.store(u32::MAX,Relaxed);
+            probe::WAKE_COST_US.store(0,Relaxed);probe::STAGE_COST_US.store(0,Relaxed);
+            clock::MHZ.store(120,Relaxed);time::CYCLES.store(0,Relaxed);
+            time::SAMPLE_CYCLES.store(0,Relaxed);time::PUBLISH_US.store(0,Relaxed);
+            time::COST_US.store(40,Relaxed);time::STAGES.store(49,Relaxed);
+            speech::configure(1);
+            (speech::Playback::new(),Decoder::C4fmVoice(Voice{queued:true,more:true,..Voice::default()},0))
+        }
+        // The measured busy-receive case used 4205 us before codec admission.
+        // Cheap setup and bounded work must progress, then defer at the reserve.
+        let (mut playback,mut slot)=setup();let failures=speech::stats()[8];
+        time::CYCLES.store(4205*120,Relaxed);
+        speech::synthesize(&mut playback,&mut slot,1,0,0,true);
+        if let Decoder::C4fmVoice(v,_)=&slot {
+            assert_eq!(v.begins,1,"cheap staged begin must run after 4205 us of receive work");
+            assert_eq!(v.calls,33);assert_eq!(v.progress,33);assert_eq!(v.stats.decoded,0);
+        }
+        assert_eq!(time::cycles(),5525*120);assert_eq!(speech::stats()[8],failures);
+        time::CYCLES.store(0,Relaxed);
+        speech::synthesize(&mut playback,&mut slot,1,0,0,true);
+        if let Decoder::C4fmVoice(v,_)=&slot {
+            assert_eq!(v.calls,49);assert_eq!(v.begins,1);assert_eq!(v.stats.decoded,1);
+            assert!(v.queued,"completion leaves the next queued unit for another wake");
+        }
+        // A complete 49-call unit fits in one early wake despite the old15 cap.
+        let (mut playback,mut slot)=setup();
+        speech::synthesize(&mut playback,&mut slot,1,0,0,true);
+        if let Decoder::C4fmVoice(v,_)=&slot {
+            assert_eq!(v.calls,49);assert_eq!(v.begins,1);assert_eq!(v.stats.decoded,1);assert!(v.queued);
+        }
+        assert_eq!(time::cycles(),1960*120);
+        // Both new setup and already-pending preparation defer at exactly5.5ms.
+        for progress in [0,1] {
+            let (mut playback,mut slot)=setup();
+            if let Decoder::C4fmVoice(v,_)=&mut slot {v.progress=progress;}
+            time::CYCLES.store(5500*120,Relaxed);
+            speech::synthesize(&mut playback,&mut slot,1,0,0,true);
+            if let Decoder::C4fmVoice(v,_)=&slot {assert_eq!(v.calls,0);assert_eq!(v.progress,progress);}
+            assert_eq!(time::cycles(),5500*120);
+        }
+        // Even a broken zero-cost model cannot make this scheduler spin forever.
+        let (mut playback,mut slot)=setup();
+        time::COST_US.store(0,Relaxed);time::STAGES.store(1000,Relaxed);
+        speech::synthesize(&mut playback,&mut slot,1,0,0,true);
+        if let Decoder::C4fmVoice(v,_)=&slot {assert_eq!(v.calls,64);assert_eq!(v.begins,1);assert_eq!(v.stats.decoded,0);}
+        assert_eq!(speech::stats()[8],failures);
+    }
 }
 '''
 
@@ -558,7 +614,7 @@ def main():
         source_sha256=hashlib.sha256(source_bytes).hexdigest(),
         normalized_source_sha256=hashlib.sha256(source_text.encode()).hexdigest(),
         audio_sha256=hashlib.sha256(audio_bytes).hexdigest(),
-        toolchain=args.toolchain, tests=2, rescue_combinations=180,
+        toolchain=args.toolchain, tests=3, rescue_combinations=180,
         scope='Actual speech module and DMA-position guard; simulated Voice, clock, DMA and UART costs',
         timing_limit='Synthetic costs do not establish target instruction timing or hardware continuity',
     ), sort_keys=True))

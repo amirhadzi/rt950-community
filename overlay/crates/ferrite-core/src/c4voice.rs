@@ -261,7 +261,9 @@ impl Voice {
         let completed = if self.pending {
             codec.advance().is_some()
         } else {
-            let started = codec.begin(&self.buffers.front()).is_ok();
+            // Preparation is incremental too: the scheduler admits this cheap
+            // setup with the same reserve as each following codec stage.
+            let started = codec.begin_staged(&self.buffers.front()).is_ok();
             self.buffers.consumed();
             self.pending = started;
             !started
@@ -348,8 +350,8 @@ mod tests {
     use super::*;
 
     fn finish_unit(voice: &mut Voice) {
-        for _ in 0..15 { if voice.synthesize_step() { return; } }
-        panic!("one begin and fourteen harmonic steps must finish a ready unit");
+        for _ in 0..49 { if voice.synthesize_step() { return; } }
+        panic!("one staged begin, 34 preparation and 14 harmonic steps must finish a ready unit");
     }
     fn speech_unit() -> [u8; 7] {
         let mut unit = [0; 7];

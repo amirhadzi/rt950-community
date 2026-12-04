@@ -256,22 +256,20 @@ pub(super) fn synthesize(playback: &mut Playback, slot: &mut Decoder, source: u3
     if accept && !cancelled && voice.ready() {
         over_budget |= mhz < 120;
         if !over_budget {
-            // Begin plus at most fourteen four-harmonic steps. Preparation
-            // starts within 2.5 ms of the ADC event. DAC service shares the
-            // 4 ms hard cap; each following harmonic step reserves 1 ms.
-            for _ in 0..15 {
+            // Voice uses the cheap staged begin API. Preparation and harmonic
+            // stages each reserve 1 ms inside both unchanged hard limits;
+            // DAC service shares that budget. The call cap also bounds tiny
+            // stages, and completion always ends this wake's codec work.
+            for _ in 0..64 {
                 let now = time::cycles();
                 let total = now.wrapping_sub(half_started) / mhz;
                 if total > 6_500 { over_budget = true; break; }
-                if voice.in_progress() {
-                    if now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 - reserve || total >= 5_500 - reserve {
-                        #[cfg(feature = "rx-audio-probe")]
-                        PROBE.defer(true);
-                        break;
-                    }
-                } else if total > 2_500 {
+                let pending = voice.in_progress();
+                if (playback.deferred && !pending)
+                    || now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 - reserve
+                    || total >= 5_500 - reserve {
                     #[cfg(feature = "rx-audio-probe")]
-                    PROBE.defer(false);
+                    PROBE.defer(pending);
                     break;
                 }
                 if !valid(source) { revoke(); voice.reset(); break; }
