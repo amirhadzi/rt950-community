@@ -9,7 +9,7 @@ fn ptt() -> bool {
 }
 
 impl Radio {
-    fn speech_route(&mut self) -> bool {
+    pub(super) fn speech_route(&mut self) -> bool {
         if self.path.keyed().is_some() || self.muted || ptt() || crate::hal::tone::playing()
             || self.hf.is_some() || self.sat.is_some() || self.acars.is_some()
             || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some()
@@ -40,6 +40,8 @@ impl Radio {
             self.voice_test_until = 0;
             self.voice_test_block |= ptt_stop;
         }
+        #[cfg(feature = "rx-audio-probe")]
+        if ptt_stop { ferrite_core::digital::af::session(false); }
         let _ = ptt_stop;
         let owned = playback::speaker() || crate::hal::audio::rx_playing();
         playback::revoke();
@@ -63,16 +65,24 @@ impl Radio {
 
     pub(super) fn speech_before_command(&mut self, c: &RadioCmd) {
         use RadioCmd as C;
+        #[cfg(feature = "rx-audio-probe")]
+        if matches!(c, C::Transmit { on: true, .. } | C::TransmitData { on: true, .. }) {
+            ferrite_core::digital::af::session(false);
+        }
         let compatible = match c {
             C::Activity | C::Awake(_) | C::Lease | C::TxPlan { .. } | C::Transmit { .. } | C::TransmitData { .. } => true,
             // Tone methods retain their usual play/skip checks before taking DAC ownership.
             C::Beep { .. } | C::Chime { .. } | C::BootSound { .. } => true,
             C::DigitalRx { source, mode } => *source == self.digital_rx && *mode == self.digital_mode,
             #[cfg(feature = "rx-audio-probe")]
-            C::VoiceTest(_) | C::VoiceBits(_) | C::RxAudioProbe(_) => true,
+            C::VoiceTest(_) | C::VoiceBits(_) | C::RxAudioProbe(_) | C::C4fmAf { .. } => true,
             _ => false,
         };
-        if !compatible { self.speech_cancel(ptt()); }
+        if !compatible {
+            #[cfg(feature = "rx-audio-probe")]
+            ferrite_core::digital::af::session(false);
+            self.speech_cancel(ptt());
+        }
     }
 
     #[cfg(feature = "rx-audio-probe")]

@@ -1601,7 +1601,7 @@ pub fn writes(line: &[u8]) -> bool {
     let shows = shows || same(c, b"slot") && rest <= 1; // TERM-35: `slot`, `slot A`
     let shows = shows || same(c, b"survey") && rest == 0;
     #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
-    let shows = shows || same(c, b"voice-test") && (rest == 0 || rest == 1 && second.is_some_and(|w| same(w, b"diag") || same(w, b"output")));
+    let shows = shows || same(c, b"voice-test") && (rest == 0 || rest == 1 && second.is_some_and(|w| same(w, b"diag") || same(w, b"output") || same(w, b"af")));
     #[cfg(feature = "rx-audio-probe")]
     let shows = shows || same(c, b"rxprobe") && rest == 0;
     let shows = shows || same(c, b"xb") && rest == 0; // XB-20: `xb` alone shows the state
@@ -1800,12 +1800,29 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
 
 #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
 fn voice_test(app: &mut App, t: &mut Toks) -> Result<Done, No> {
-    const USAGE: Txt = txt!("voice-test [start|stop|diag|output|bits 49bits|batch 70hex]");
+    const USAGE: Txt = txt!("voice-test [start|stop|diag|output|af [0..15]|bits 49bits|batch 70hex]");
     let op = match t.next()? {
         None => return Ok(Done::List(List::Ui)),
         Some(Tok::Word(w)) => w,
         _ => return Err(t.say_t(USAGE)),
     };
+    if same(op, b"af") {
+        let Some((ferrite_core::decoders::HfDigital::C4fm, slot, freq, _)) = app.slot_digital_config() else {
+            return Err(t.say_t(txt!("Select active C4FM FM reception first.")));
+        };
+        let level = match t.next()? {
+            None => return match ferrite_core::digital::af::chosen() {
+                Some(level) => Ok(Done::Said(msg!("AF DAC chosen: {}; runtime session setting, not register readback", level))),
+                None => Err(t.say_t(txt!("C4FM AF setting inactive; wait for the receive route."))),
+            },
+            Some(Tok::Word(w)) => number(w).filter(|&n| n <= 15).ok_or_else(|| t.say_t(USAGE))? as u8,
+            _ => return Err(t.say_t(USAGE)),
+        };
+        if t.next()?.is_some() { return Err(t.say_t(USAGE)); }
+        if app.out.q.len() == app.out.q.capacity() { return Err(t.say_t(txt!("Radio queue full; retry."))); }
+        app.out.push(ferrite_core::msg::RadioCmd::C4fmAf { source: ferrite_core::audioout::slot_source(slot, freq), level });
+        return Ok(Done::Said(msg!("AF DAC request queued: {}; query after retune to see the chosen setting", level)));
+    }
     if same(op, b"diag") || same(op, b"output") {
         if t.next()?.is_some() { return Err(t.say_t(USAGE)); }
         if ferrite_core::c4voice::probe::RT950_C4FM_PROBE.frozen_word(0).is_none() {

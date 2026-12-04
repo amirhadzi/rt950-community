@@ -79,6 +79,8 @@ use ferrite_core::{
 mod cmd;
 #[cfg(feature = "c4fm-speech")]
 mod speech;
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+mod af;
 #[cfg(feature = "rx-audio-probe")]
 mod rxprobe;
 #[cfg(feature = "bench")]

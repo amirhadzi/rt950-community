@@ -842,3 +842,45 @@ fn digital_route_mode_changes_at_the_same_frequency_are_not_deduplicated() {
     let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
     assert!(commands.contains(&RadioCmd::DigitalRx { source, mode: RxMode::Dstar }));
 }
+
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+#[test]
+fn voice_af_command_is_bounded_source_bound_and_query_is_read_only() {
+    use crate::term::cmd::{self, Done};
+    use ferrite_core::{audioout::slot_source, digital::af};
+    let mut a = S::opened();
+    let dev = Device::default();
+    while a.app.pop_cmd().is_some() {}
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af 12", false).is_err());
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..4 { a.tap(Key::Digit(5)); }
+    while a.app.pop_cmd().is_some() {}
+    for bad in ["voice-test af -1", "voice-test af 16", "voice-test af 256", "voice-test af 1.0", "voice-test af 12 extra"] {
+        assert!(cmd::writes(bad.as_bytes()));
+        assert!(cmd::run(&mut a.app, &a.s, &dev, bad.as_bytes(), false).is_err());
+        assert!(a.app.pop_cmd().is_none());
+    }
+    af::session(false);
+    assert!(!cmd::writes(b"voice-test af"));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af", false).is_err());
+    for level in 0..=15u8 {
+        assert!(af::choose(level)); // Radio-owner observation supplied to the UI test.
+        assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af", false), Ok(Done::Said(_))));
+        assert!(a.app.pop_cmd().is_none());
+        let line = std::format!("voice-test af {level}");
+        assert!(cmd::run(&mut a.app, &a.s, &dev, line.as_bytes(), false).is_ok());
+        assert_eq!(a.app.pop_cmd(), Some(RadioCmd::C4fmAf { source: slot_source(0, ferrite_core::freq::mhz(145)), level }));
+        assert_eq!(af::chosen(), Some(level));
+    }
+    a.app.radio.keyed = Some(0);
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af 12", false).is_err());
+    a.app.radio.keyed = None;
+    a.app.slots[0].cfg.mode = 2;
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af 12", false).is_err());
+    assert!(a.app.pop_cmd().is_none());
+    af::session(false);
+}

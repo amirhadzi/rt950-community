@@ -223,6 +223,15 @@ impl Radio {
         #[cfg(feature = "dv-metadata")]
         {
             let mode = flat.then_some(self.digital_mode);
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            {
+                let level = ferrite_core::digital::af::chosen().unwrap_or(ferrite_core::digital::af::DEFAULT);
+                let _ = radio_chip::rx_digital_gain_at(&mut self.chip(n), mode, level);
+                if mode == Some(ferrite_core::digital::RxMode::C4fm) {
+                    let _ = ferrite_core::digital::af::choose(level);
+                }
+            }
+            #[cfg(not(all(feature = "c4fm-speech", feature = "rx-audio-probe")))]
             radio_chip::rx_digital_gain(&mut self.chip(n), mode);
         }
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).

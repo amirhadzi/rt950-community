@@ -188,6 +188,15 @@ pub fn rx_digital_gain<B: Bus>(bk: &mut Bk4829<B>, mode: Option<ferrite_core::di
     bk.write(bk4829::reg::AF_GAIN, gain);
 }
 
+/// Same bounded recipe, with a runtime C4FM-only DAC field. Invalid levels write nothing.
+#[cfg(feature = "dv-metadata")]
+pub fn rx_digital_gain_at<B: Bus>(bk: &mut Bk4829<B>, mode: Option<ferrite_core::digital::RxMode>, level: u8) -> bool {
+    if level > 15 { return false; }
+    if mode == Some(ferrite_core::digital::RxMode::C4fm) { bk.write(bk4829::reg::AF_GAIN, 0xB1F0 | u16::from(level)); }
+    else { rx_digital_gain(bk, mode); }
+    true
+}
+
 #[cfg(all(test, feature = "dv-metadata"))]
 #[path = "digital_gain_tests.rs"]
 mod digital_gain_tests;

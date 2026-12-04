@@ -179,3 +179,34 @@ fn c4fm_restores_stock_on_aprs_fm_am_and_after_sleep() {
         assert_eq!(bk.read(reg::AF_GAIN), 0xB1FC);
     }
 }
+
+#[test]
+fn runtime_af_field_is_bounded_and_cannot_change_dstar_or_normal_receive() {
+    let s = setup(true, false);
+    for mode in [None, Some(RxMode::Dstar), Some(RxMode::C4fm)] {
+        let mut bk = receiver(&s);
+        for level in 0..=15 {
+            let before = bk.release();
+            let regs = before.regs;
+            let writes = before.writes.len();
+            bk = Bk4829::new(before);
+            assert!(rx_digital_gain_at(&mut bk, mode, level));
+            let after = bk.release();
+            let expected = match mode { None => 0xB2BF, Some(RxMode::Dstar) => 0xB1FF, Some(RxMode::C4fm) => 0xB1F0 | u16::from(level) };
+            assert_eq!(&after.writes[writes..], &[(reg::AF_GAIN, expected)]);
+            for (r, (&old, &new)) in regs.iter().zip(&after.regs).enumerate() {
+                if r != reg::AF_GAIN as usize { assert_eq!(old, new, "register {r:02x}"); }
+            }
+            bk = Bk4829::new(after);
+        }
+        for bad in 16..=255 {
+            let before = bk.release();
+            let writes = before.writes.len();
+            bk = Bk4829::new(before);
+            assert!(!rx_digital_gain_at(&mut bk, mode, bad));
+            let after = bk.release();
+            assert_eq!(after.writes.len(), writes);
+            bk = Bk4829::new(after);
+        }
+    }
+}

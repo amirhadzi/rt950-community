@@ -57,6 +57,9 @@ pub enum RadioCmd {
     VoiceTest(bool),
     #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
     VoiceBits([u8; 7]),
+    /// Bounded session-only AF DAC level on this exact active C4FM receive source.
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    C4fmAf { source: u32, level: u8 },
     /// Start or stop scanning in a slot.
     Scan { slot: u8, on: bool },
     /// SCAN-27 (ferrite#83): a range preset for the slot's next scan, a part at a time (a command is 8 bytes):

@@ -4,6 +4,9 @@ use crate::audioout::{slot_source, text_block, TextBlock};
 use crate::decoders::HfDigital;
 use crate::freq::Freq10;
 
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+pub mod af;
+
 pub use uc4fm::Header as C4fmHeader;
 pub use udstar::Header as DstarHeader;
 

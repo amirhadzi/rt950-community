@@ -99,6 +99,8 @@ pub fn compatible(command: &crate::msg::RadioCmd, source: u32, mode: crate::digi
     match command {
         C::RxAudioProbe(_) | C::Activity | C::Lease | C::Awake(_) => true,
         C::DigitalRx { source: s, mode: m } => *s == source && *m == mode,
+        #[cfg(feature = "c4fm-speech")]
+        C::C4fmAf { .. } => true, // The Radio owner validates before cancelling or changing anything.
         // These reach the explicit TX refusal before any hardware change.
         C::TxPlan { .. } | C::Transmit { .. } | C::TransmitData { .. } => true,
         _ => false,

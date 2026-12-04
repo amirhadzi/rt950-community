@@ -40,6 +40,8 @@ impl Radio {
             RadioCmd::VoiceTest(on) => self.voice_test(on),
             #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
             RadioCmd::VoiceBits(bits) => self.voice_bits(bits),
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            RadioCmd::C4fmAf { source, level } => self.c4fm_af(source, level),
             #[cfg(feature = "rx-audio-probe")]
             RadioCmd::RxAudioProbe(command) => self.rxprobe_command(command),
             RadioCmd::ScanChans { slot, .. } => {
@@ -102,6 +104,8 @@ impl Radio {
                     let old = self.digital_rx;
                     self.digital_rx = source;
                     self.digital_mode = mode;
+                    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                    ferrite_core::digital::af::session(source != 0 && mode == ferrite_core::digital::RxMode::C4fm);
                     if self.path.keyed().is_none() {
                         // Reapply the existing receive recipe. On exit the slot's APRS/voice
                         // filters are restored without changing its stored settings.

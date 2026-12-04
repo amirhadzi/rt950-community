@@ -201,6 +201,7 @@ def verify_build(args):
                     "--regs", str(source / "firmware/src/hal/regs.rs"),
                     "--probe", str(source / "crates/ferrite-core/src/c4voice/probe.rs"))
                 if probe:
+                    run(sys.executable, str(ROOT / "tools" / "check_c4fm_af.py"), "--source", str(source))
                     run(sys.executable, str(ROOT / "tools" / "check_speech_scheduler.py"),
                         "--source", str(source / "firmware/src/tasks/speech.rs"))
                 run("cargo", "test", "--locked", "-p", "uc4fm", "--features", "payload", "--test", "receive", "--test", "payload")
