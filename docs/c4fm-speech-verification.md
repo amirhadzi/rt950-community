@@ -3,8 +3,9 @@
 The offline Fusion DN/V/D2 decoder produces intelligible speech. The operator
 confirmed both the first reference rendering and the lighter quality-one
 rendering by listening. Host decoding of separate handset RF recordings also
-produced recognisable speech. The latest native diagnostic build processed all
-420 injected units and measured nonzero PCM and DAC DMA activity. Handset
+produced recognisable speech. The installed adaptive speech build processed all
+420 injected units in the first fixture and the expected 279 of 290 in the
+second, with nonzero PCM and fresh DAC DMA activity. Handset
 speaker audibility and native C4FM speech reception remain unverified. This
 work does not add digital transmission.
 
@@ -988,6 +989,99 @@ ear. It does not establish intelligibility or playback from the handset.
 An isolated Cortex-M4 probe measured a 1,992-byte receiver, with an eight-byte
 constructor frame and no large anonymous initialization template. A separate
 typed SSTV initializer reduces its template from 6,944 to 6,048 bytes without
-growing the decoder union. These are isolated object measurements. Final
-linked flash, fast-table placement, nested stack and native timing remain
-required before extending the hardware claims above.
+growing the decoder union. These were isolated object measurements; the
+complete linked-image checks and hardware results follow below.
+
+### Adaptive speech firmware build
+
+Build `e5283667539a1f67` selects that receiver for the optional speech feature.
+Its complete verification passed 50 Rust suites with 1,731 test executions and
+five Python suites with 60 tests, followed by fast-flash placement, nested-stack
+and backup-aware flash dry-run checks. All 24,499 original boot-picture bytes
+and 704 repeater records matched the selected private profile.
+
+| Resource | Compiled result |
+| --- | ---: |
+| Raw application | 1,032,796 bytes |
+| Free packaged application space | 3,072 bytes, plus 420 padding bytes |
+| Fast flash | 240,220 of 245,760 budgeted bytes |
+| Static RAM | 72,540 bytes |
+| Nested stack bound | 24,592 bytes |
+| Full stack reserve | 1,088 bytes |
+| Space beyond the bound and reserve | 84 bytes |
+
+Compared with the diagnostic image, raw application size grows by 1,088 bytes
+and static RAM falls by 24 bytes. The common DSP feed frame grows from 744 to
+824 bytes, accounting for the 80-byte increase in the nested bound. The other
+priority shares remain unchanged. Typed zero initialization removes the old
+2,016-byte receiver template, and SSTV uses its smaller typed template.
+These compiled checks do not establish live decoding speed or speaker output.
+
+Independent review of the retained binary confirmed the selected adaptive
+receiver and its fast tables. ADC/DAC interrupts and playback startup match
+the installed diagnostic image after relocation. The protected refill call
+graph and 184-byte stack chain are unchanged. Six changed operands match the
+24-byte shift in named Voice fields. Output-observation ownership and elapsed
+service timing remain valid, including jump-table paths. Eleven negative
+controls reject incorrect offsets, control flow or timer preservation. The
+original strict comparison failure is retained separately from this scoped
+review of the intended layout change.
+
+### Installation and injected playback, 4 December 2026
+
+The verified adaptive image was installed successfully. Readback confirmed its
+build ID, original settings, channel and APRS records, Hacker theme and valid
+calibration. The handset returned Home with no transmit state, and the cable
+was closed. The custom boot image had already passed the exact build check.
+
+Two fresh native playback tests used injected voice units, bypassing RF
+demodulation. Each restored the original records and cable speed and returned
+Home before closing the port.
+
+| Measurement | First fixture | Second fixture |
+| --- | ---: | ---: |
+| Units submitted | 420 | 290 |
+| Units decoded | 420 | 279 |
+| Expected codec rejections | 0 | 11 |
+| Maximum charged work | 3,511 us | 3,524 us |
+| Peak absolute PCM sample | 32,760 | 13,815 |
+| Observed DAC DMA flags | 526 | 363 |
+| Hardware observations | 1,052 | 726 |
+
+Both tests had zero overflow, work-budget faults and late ADC/DAC events.
+Every unit reached the codec's ready state within two ADC wakes, with no aborted units or
+queued/ready loss. Each test recorded one expected underflow after its final
+buffer emptied. Both started DAC playback once without a refusal. Every fresh
+hardware observation showed the output gates, DAC buffer, DMA and timer enabled,
+with the microphone-injection pin low. An independent review recomputed the
+counters from the raw telemetry and checked the retained image and readbacks.
+These results establish native processing and peripheral activity for injected
+data. They do not establish audible output or live RF decoding performance.
+
+### Receive processing checks
+
+Two one-minute receive-only checks used the handset whip indoors, with no
+coordinated transmitter. Neither accepted an RF speech unit. The antenna and
+location may compromise reception, so the result does not establish whether a
+suitable signal was present or whether the receiver would decode one.
+
+Without USB audio, the steady sampled awake-time load was 85% at 144 MHz. With
+USB audio it was 93-94%. The diagnostic field named `cpu120` is the historical
+label for the non-24 MHz bucket; the actual clock was 144 MHz. The USB recording
+contained 3,767 blocks over 60.272 seconds, with no reported missing blocks or
+sequence discontinuities. Neither check reported a work-budget fault, overflow
+or late ADC/DAC event. The displayed 3,524 us maximum remained from the earlier
+injected fixture and is not a measurement of adaptive demodulator work.
+
+An initial USB comparison failed during the baud-change handshake before audio
+started. Recovery verified the original baud, records and Home state and closed
+the port. Its failed report is retained. The unchanged-code retry completed and
+restored the same state without cleanup errors. The cause of that startup
+timeout is not established.
+
+Raw ADC low-rail counts were substantial in these uncoordinated captures. They
+describe the input presented to the receiver, not just USB audio conversion;
+they do not measure clipping or bit errors on a known wanted signal. The short
+checks and injected playback tests do not establish sufficient processing
+headroom for simultaneous live demodulation and speech synthesis. Controlled RF
+and speaker listening remain required when the operator is available.
