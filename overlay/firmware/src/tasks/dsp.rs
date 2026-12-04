@@ -775,10 +775,10 @@ pub async fn task() {
                 #[cfg(feature = "c4fm-speech")]
                 let speech_half_started = audio::ADC_AT.load(Relaxed);
                 #[cfg(feature = "c4fm-speech")]
-                {
+                let speech_service_cycles = {
                     speech_playback.sync(&mut slot);
-                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source);
-                }
+                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source)
+                };
                 #[cfg(feature = "bench")]
                 if let Some(r) = &mut replay {
                     if pagerbench::half(r, &mut dec, &mut slot) {
@@ -952,7 +952,7 @@ pub async fn task() {
                 if accept {
                     feed(&mut slot, &out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);
                     #[cfg(feature = "c4fm-speech")]
-                    super::speech::synthesize(&mut slot, text_source, speech_half_started);
+                    super::speech::synthesize(&mut slot, text_source, speech_half_started, speech_service_cycles);
                 }
                 #[cfg(feature = "bench")]
                 WORK_MAX_US.fetch_max(crate::hal::time::cycles().wrapping_sub(t0) / mhz, Relaxed);

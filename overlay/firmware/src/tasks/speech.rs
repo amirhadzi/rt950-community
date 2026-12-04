@@ -86,22 +86,38 @@ impl Playback {
 }
 
 fn fill(voice: &mut ferrite_core::c4voice::Voice, half: usize) -> bool {
+    voice.publish();
     let mut missing = false;
     for sample in &audio::DAC_BUF[half * ferrite_core::audio::BLOCK_DAC..(half + 1) * ferrite_core::audio::BLOCK_DAC] {
         let value = voice.sample().unwrap_or_else(|| { missing = true; 0 });
         // Conservative fixed receive gain for this first playback experiment.
         sample.store(ferrite_core::audio::to_dac(value / 8), Relaxed);
     }
-    if missing { voice.underflow(); }
+    if missing { voice.underflow(); } else { voice.publish(); }
     !missing
 }
 
 /// Called before processing the next ADC half. 8 ms ADC wakes service a 16 ms DAC half.
-pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u32) {
+pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u32) -> u32 {
+    let started = time::cycles();
+    service(playback, slot, source);
+    time::cycles().wrapping_sub(started)
+}
+
+fn service(playback: &mut Playback, slot: &mut Decoder, source: u32) {
     let Decoder::C4fmVoice(voice, _) = slot else { audio::rx_play_stop(); return };
     let voice = voice.get_mut();
     if !valid(source) || FAULT.load(Relaxed) {
         if requested() != 0 || audio::rx_playing() { revoke(); }
+        return;
+    }
+    // Conversion is codec work too. Refuse a low-clock playback session before
+    // publishing retained floats or touching the DAC, just as for synthesis.
+    if clock::mhz() < 120 && (voice.ready() || voice.prefilled() || audio::rx_playing()) {
+        COUNTS[8].fetch_add(1, Relaxed);
+        FAULT.store(true, Relaxed);
+        revoke();
+        voice.reset();
         return;
     }
     if voice.take_discontinuity() {
@@ -141,44 +157,48 @@ pub(super) fn service_dac(playback: &mut Playback, slot: &mut Decoder, source: u
 
 /// Bounded synthesis work after ADC processing, including modem FEC and USB.
 /// A unit may span wakes; at most one unit completes per wake. max_us measures
-/// the cumulative synthesis slice in one wake, not the entire 20 ms voice unit.
+/// codec work plus conservative DAC service in one wake, not the entire unit.
 /// The first over-budget slice disables speech until an explicit new session/test.
 /// Below 120 MHz, refuse before entering the codec and count a budget failure.
-/// The clock policy is unchanged; an unattempted unit does not increase max_us.
-pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32) {
+/// DAC publication is charged even when no new codec stage is attempted.
+pub(super) fn synthesize(slot: &mut Decoder, source: u32, half_started: u32, service_cycles: u32) {
     let Decoder::C4fmVoice(voice, _) = slot else { return };
     let voice = voice.get_mut();
     if !valid(source) || FAULT.load(Relaxed) { return; }
+    let mhz = clock::mhz();
+    let divisor = mhz.max(1);
+    let mut over_budget = service_cycles / divisor > 4_000
+        || time::cycles().wrapping_sub(half_started) / divisor > 6_500;
+    COUNTS[7].fetch_max(service_cycles / divisor, Relaxed);
     if voice.ready() {
-        let mhz = clock::mhz();
-        let mut over_budget = mhz < 120;
+        over_budget |= mhz < 120;
         if !over_budget {
             let begin = time::cycles();
             // Begin plus at most fourteen four-harmonic steps. Preparation
-            // gets the full 4 ms allowance; each following step reserves 1 ms.
-            // Both still have hard guards and need target timing validation.
+            // starts within 2.5 ms of the ADC event. DAC service shares the
+            // 4 ms hard cap; each following harmonic step reserves 1 ms.
             for _ in 0..15 {
                 let now = time::cycles();
                 let total = now.wrapping_sub(half_started) / mhz;
                 if total > 6_500 { over_budget = true; break; }
                 if voice.in_progress() {
-                    if now.wrapping_sub(begin) / mhz >= 3_000 || total >= 5_500 { break; }
+                    if now.wrapping_sub(begin).saturating_add(service_cycles) / mhz >= 3_000 || total >= 5_500 { break; }
                 } else if total > 2_500 { break; }
                 if !valid(source) { revoke(); voice.reset(); break; }
                 let complete = voice.synthesize_step();
-                let took = time::cycles().wrapping_sub(begin) / mhz;
+                let took = time::cycles().wrapping_sub(begin).saturating_add(service_cycles) / mhz;
                 COUNTS[7].fetch_max(took, Relaxed);
                 let total = time::cycles().wrapping_sub(half_started) / mhz;
                 over_budget = took > 4_000 || total > 6_500;
                 if over_budget || complete { break; }
             }
         }
-        if over_budget {
-            COUNTS[8].fetch_add(1, Relaxed);
-            FAULT.store(true, Relaxed);
-            revoke();
-            voice.reset();
-        }
+    }
+    if over_budget {
+        COUNTS[8].fetch_add(1, Relaxed);
+        FAULT.store(true, Relaxed);
+        revoke();
+        voice.reset();
     }
     let s = voice.stats();
     let values = [if voice.test_source() { 2 } else { 1 }, s.rf_units, s.test_units,
