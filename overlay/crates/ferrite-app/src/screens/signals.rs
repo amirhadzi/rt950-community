@@ -536,7 +536,14 @@ impl Signals {
             app.empty(lcd, b"Receiver unavailable", if self.digital.metadata() { b"FM slot; APRS / KISS off" } else { b"Use an active VHF/UHF FM slot" });
         } else if app.slot_decoded_lines().all(|line| line.is_empty()) {
             if self.digital.metadata() {
-                app.empty(lcd, b"Waiting for a valid header", b"Metadata only; no voice audio");
+                let hint: &[u8] = b"Metadata only; no voice audio";
+                #[cfg(feature = "c4fm-speech")]
+                let hint: &[u8] = if self.digital == HfDigital::C4fm {
+                    b"Experimental DN speech"
+                } else {
+                    hint
+                };
+                app.empty(lcd, b"Waiting for a valid header", hint);
             } else {
                 app.empty(lcd, b"Waiting for text", b"Listening for tones in FM audio");
             }
