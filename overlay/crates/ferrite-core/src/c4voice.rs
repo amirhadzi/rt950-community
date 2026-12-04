@@ -285,6 +285,9 @@ impl Voice {
         let status = unsafe { self.codec.assume_init_mut() }.publish_pcm(&mut self.buffers.pcm[output]);
         #[cfg(feature = "rx-audio-probe")]
         if self.test { probe::output::RT950_C4FM_OUTPUT.pcm(&self.buffers.pcm[output]); }
+        // Playback gain is applied once, after raw-codec diagnostics. Saturation
+        // keeps loud units in the signed PCM range; rejected silence stays zero.
+        for sample in &mut self.buffers.pcm[output] { *sample = playback_sample(*sample); }
         self.held = false;
         self.buffers.pcm_len += 1;
         if status == DecodeStatus::Decoded { self.stats.decoded = self.stats.decoded.saturating_add(1); }
@@ -345,6 +348,9 @@ impl Voice {
     }
 }
 
+#[inline]
+fn playback_sample(sample: i16) -> i16 { sample.saturating_mul(4) }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +399,20 @@ mod tests {
     }
 
     #[test]
+    fn playback_gain_saturates_every_signed_pcm_value_without_wrap() {
+        for sample in i16::MIN..=i16::MAX {
+            let wide = i32::from(sample) * 4;
+            let expected = wide.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+            assert_eq!(playback_sample(sample), expected);
+        }
+        for (sample, expected) in [
+            (i16::MIN, i16::MIN), (-8193, i16::MIN), (-8192, i16::MIN),
+            (-8191, -32764), (-1, -4), (0, 0), (1, 4), (8191, 32764),
+            (8192, i16::MAX), (i16::MAX, i16::MAX),
+        ] { assert_eq!(playback_sample(sample), expected); }
+    }
+
+    #[test]
     fn completed_lookahead_never_overwrites_pcm_and_counts_only_at_publication() {
         let mut v = voice();
         for _ in 0..3 { assert!(v.buffers.enqueue_packed(&speech_unit())); finish_unit(&mut v); }
@@ -411,12 +431,23 @@ mod tests {
         let mut tail = [0; 224]; fill(&mut v, &mut tail);
         assert_eq!(v.sample(), None);
         assert_eq!(v.stats.decoded, 3);
-        // Compare all samples with unbuffered sequential decoding of the same bits.
-        let mut sequential = voice();
+        // Compare with the untouched codec, not a second Voice pipeline. This
+        // catches missing or repeated gain across full buffers and lookahead.
+        let mut storage = std::boxed::Box::<State>::new_uninit();
+        let sequential = State::init_in_place(&mut storage, 1);
+        let mut bits = [0; 49]; bits[0] = 1; bits[4] = 1;
         let mut expected = [0; 480];
+        let mut changed = false;
         for frame in expected.chunks_mut(SAMPLES) {
-            sequential.buffers.enqueue_packed(&speech_unit()); finish_unit(&mut sequential); fill(&mut sequential, frame);
+            let frame: &mut [i16; SAMPLES] = frame.try_into().unwrap();
+            assert_eq!(sequential.decode_pcm(&bits, frame), DecodeStatus::Decoded);
+            for sample in frame {
+                let gained = (i32::from(*sample) * 4).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                changed |= gained != *sample;
+                *sample = gained;
+            }
         }
+        assert!(changed, "exercise nonzero gain, not only silent output");
         let actual: std::vec::Vec<_> = first.into_iter().chain(second).chain(tail).collect();
         assert_eq!(actual, expected);
     }
