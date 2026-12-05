@@ -184,7 +184,11 @@ pub fn rx_data<B: Bus>(bk: &mut Bk4829<B>, on: bool) {
 #[cfg(feature = "dv-metadata")]
 pub fn rx_digital_gain<B: Bus>(bk: &mut Bk4829<B>, mode: Option<ferrite_core::digital::RxMode>) {
     use ferrite_core::digital::RxMode;
-    let gain = match mode { Some(RxMode::C4fm) => 0xB1FC, Some(RxMode::Dstar) => 0xB1FF, None => bk4829::AF_GAIN_RX };
+    let gain = match mode {
+        Some(RxMode::C4fm) => 0xB1F0 | ferrite_core::digital::C4FM_AF_LEVEL,
+        Some(RxMode::Dstar) => 0xB1FF,
+        None => bk4829::AF_GAIN_RX,
+    };
     bk.write(bk4829::reg::AF_GAIN, gain);
 }
 

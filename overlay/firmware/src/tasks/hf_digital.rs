@@ -54,7 +54,7 @@ impl Receiver {
     }
 
     #[inline(never)]
-    pub fn poll(&mut self, app: &mut App, live: &LiveAll) {
+    pub fn poll(&mut self, app: &mut App, live: &LiveAll, #[cfg(feature = "c4fm-data")] store: &crate::store::Store) {
         let want = match live.mode {
             _ if live.tx.keyed => None,
             ModeLive::Hf { freq, si4732: true, loading: 255, .. } =>
@@ -90,7 +90,10 @@ impl Receiver {
             if let Some(Tuning::Slot(mode, slot, freq, _)) = want.filter(|_| want == self.tuning) {
                 if route.is_some_and(|(_, actual, flat)| flat && actual == slot_source(slot, freq))
                     && event.belongs_to(self.run, generation, mode) {
+                    #[cfg(not(feature = "c4fm-data"))]
                     app.slot_decoded_metadata(event.metadata);
+                    #[cfg(feature = "c4fm-data")]
+                    app.slot_decoded_from(event.metadata, ferrite_app::data::Data::fix(store).map(|fix| fix.pos));
                 }
             }
         }

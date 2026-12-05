@@ -15,6 +15,8 @@ const _: () = assert!(!core::mem::needs_drop::<Receiver>());
 #[path = "c4voice/probe.rs"]
 pub mod probe;
 
+pub mod echo;
+
 #[cfg(test)]
 #[path = "../../../digimodes/uc4fm/tests/common/mod.rs"]
 mod receive_fixtures;

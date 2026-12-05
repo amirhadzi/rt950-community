@@ -14,6 +14,9 @@ static EPOCH: AtomicU32 = AtomicU32::new(0);
 static FAULT: AtomicBool = AtomicBool::new(false);
 static TEST: AtomicU32 = AtomicU32::new(0);
 static COUNTS: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
+/// The leak canceller's readback (DSP's, each wake): what it left of the decoder's sample power while speech
+/// played, in parts per 10 000 (low 16 bits), and above that its tracker's counts (`dsp::cancel`).
+static ECHO: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn source() -> u32 { SOURCE.load(Relaxed) }
 pub(super) fn epoch() -> u32 { EPOCH.load(Relaxed) }
@@ -308,10 +311,15 @@ pub(super) fn synthesize(playback: &mut Playback, slot: &mut Decoder, source: u3
     for (at, value) in values.into_iter().enumerate() { COUNTS[at].store(value, Relaxed); }
 }
 
-pub(super) fn stats() -> [u32; 11] {
-    let mut out = [0; 11];
+pub(super) fn echo_left(left: u32) {
+    ECHO.store(left, Relaxed);
+}
+
+pub(super) fn stats() -> [u32; 12] {
+    let mut out = [0; 12];
     for (at, count) in COUNTS.iter().enumerate() { out[at] = count.load(Relaxed); }
     out[9] = audio::DAC_LATE.load(Relaxed);
     out[10] = audio::ADC_LATE.load(Relaxed);
+    out[11] = ECHO.load(Relaxed);
     out
 }

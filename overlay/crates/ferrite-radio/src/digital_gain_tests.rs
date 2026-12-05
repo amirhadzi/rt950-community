@@ -7,6 +7,9 @@ use bk4829::reg;
 use ferrite_core::audioout::slot_source;
 use ferrite_core::digital::{flat_receive, RxMode};
 
+/// C4FM's receive level: 12 for the FICH alone, 3 where the data channel is read.
+const C4FM_GAIN: u16 = if cfg!(feature = "c4fm-data") { 0xB1F3 } else { 0xB1FC };
+
 fn route(source: u32, slot: u8, freq: u32, am: bool) -> Option<RxMode> {
     flat_receive(source, slot, freq, am).then_some(RxMode::Dstar)
 }
@@ -145,7 +148,7 @@ fn c4fm_attenuates_only_the_af_dac_field_and_same_frequency_mode_changes_restore
         bk = Bk4829::new(before);
         rx_digital_gain(&mut bk, Some(mode));
         let after = bk.release();
-        let expected = if mode == RxMode::C4fm { 0xB1FC } else { 0xB1FF };
+        let expected = if mode == RxMode::C4fm { C4FM_GAIN } else { 0xB1FF };
         assert_eq!(&after.writes[writes..], &[(reg::AF_GAIN, expected)]);
         for (r, (&old, &new)) in regs.iter().zip(&after.regs).enumerate() {
             if r == reg::AF_GAIN as usize { assert_eq!(old & !15, new & !15); }
@@ -176,7 +179,7 @@ fn c4fm_restores_stock_on_aprs_fm_am_and_after_sleep() {
         assert_eq!(bk.read(reg::AF_GAIN), 0xB2BF);
         rx_retune(&mut bk, order, Some(&digital), &digital, None);
         rx_digital_gain(&mut bk, Some(RxMode::C4fm));
-        assert_eq!(bk.read(reg::AF_GAIN), 0xB1FC);
+        assert_eq!(bk.read(reg::AF_GAIN), C4FM_GAIN);
     }
 }
 

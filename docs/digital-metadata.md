@@ -23,7 +23,9 @@ radio header passes its CRC. Slow data and speech are not decoded.
 
 C4FM reports the CRC-checked Frame Information Channel, including frame type,
 data mode and frame numbering. Callsigns are carried in a separate channel and
-are not decoded by this first receiver. A detected sync pattern alone is never
+are not decoded by this first receiver. The optional
+[station data build](c4fm-station-data.md) decodes that channel and shows
+callsigns and position in place of the FICH readout. A detected sync pattern alone is never
 reported as a validated header.
 
 The receivers accept signed 24 kHz mono discriminator samples. This is

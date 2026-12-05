@@ -453,7 +453,7 @@ fn describe<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
     #[cfg(feature = "c4fm-speech")]
     if let Some(l) = cx.dev.voice.iter().any(|v| *v != 0).then(|| d.ln()).flatten() {
         l.push(b"voice");
-        for (key, value) in ["source", "rf", "test", "decoded", "rejected", "overflow", "underflow", "max_us", "budget", "dac_late", "adc_late"].into_iter().zip(cx.dev.voice) {
+        for (key, value) in ["source", "rf", "test", "decoded", "rejected", "overflow", "underflow", "max_us", "budget", "dac_late", "adc_late", "echo"].into_iter().zip(cx.dev.voice) {
             kn(l, key, value);
         }
     }

@@ -579,6 +579,29 @@ fn sstv_found(f: Found) {
 #[cfg(feature = "bench")]
 pub static WORK_MAX_US: AtomicU32 = AtomicU32::new(0);
 
+#[cfg(feature = "c4fm-speech")]
+use ferrite_core::c4voice::echo::{Echo, Track};
+
+/// The DAC buffer's code at index `p`, centred: what the speech scheduler wrote for the DAC to play.
+#[cfg(feature = "c4fm-speech")]
+fn dac_code(p: usize) -> i16 {
+    audio::DAC_BUF[p].load(Relaxed) as i16 - 2048
+}
+
+/// The radio's own speech out of a capture half's decoder samples: the DAC's pin and the capture's meet ahead of
+/// the volume control (`ferrite_core::c4voice::echo`). Every half, before the DAC is serviced in the same wake:
+/// the codes the next half will need are copied here, ahead of any refill, from where the DAC itself says it is
+/// (`audio::rx_mark`). Out of line: its frame is not the task's.
+#[cfg(feature = "c4fm-speech")]
+#[inline(never)]
+fn cancel(echo: &mut Echo, track: &mut Track, half: usize, out: &mut [i16; BLOCK_OUT]) {
+    let (mark, locked) = audio::rx_mark(half);
+    track.half(echo, out, audio::ADC_LATE.load(Relaxed), mark, locked, dac_code);
+    // The readback: what is left of the leak in parts per 10 000 (low 16 bits), above it how often the DAC was
+    // found off the count (8 bits), above that how often its timer was put back in step (8 bits).
+    super::speech::echo_left(echo.left() | track.counts() << 16);
+}
+
 
 #[embassy_executor::task]
 pub async fn task() {
@@ -586,6 +609,9 @@ pub async fn task() {
     let mut slot = Decoder::Off;
     #[cfg(feature = "c4fm-speech")]
     let mut speech_playback = super::speech::Playback::new();
+    // The speech's leak into the capture, taken out of the decoder's samples (`cancel`).
+    #[cfg(feature = "c4fm-speech")]
+    let (mut echo, mut echo_track) = (Echo::new(), Track::new());
     #[cfg(feature = "bench")]
     let mut replay = None;
     let mut dec = Decim::new();
@@ -783,12 +809,11 @@ pub async fn task() {
                 #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
                 let receive_started = crate::hal::time::cycles();
                 #[cfg(feature = "c4fm-speech")]
-                let speech_service_cycles = {
-                    speech_playback.sync(&mut slot);
-                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source)
-                };
+                speech_playback.sync(&mut slot);
                 #[cfg(feature = "bench")]
                 if let Some(r) = &mut replay {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source);
                     if pagerbench::half(r, &mut dec, &mut slot) {
                         replay = None;
                         slot.set(Claim::None, running);
@@ -852,6 +877,15 @@ pub async fn task() {
                         }
                     }
                 }
+                // The speech the DAC played during this half is taken out of the samples first; only then is the
+                // DAC serviced, because a refill replaces the codes that say what was played.
+                #[cfg(feature = "c4fm-speech")]
+                let speech_service_cycles = {
+                    if n == BLOCK_OUT {
+                        cancel(&mut echo, &mut echo_track, half as usize, &mut out);
+                    }
+                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source)
+                };
                 let clips = raw_block.rails(); // same TERM-32.1 raw thresholds as before
                 if clips != 0 {
                     AUDIO_CLIPS.fetch_add(clips, Relaxed);

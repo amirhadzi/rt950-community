@@ -12,6 +12,8 @@
 mod adaptive;
 #[cfg(feature = "adaptive")]
 mod adaptive_fit;
+#[cfg(feature = "data")]
+mod data;
 mod fec;
 #[cfg(feature = "adaptive")]
 pub use adaptive::{AdaptiveReceiver, AdaptiveStats, TimedFrame};
@@ -27,6 +29,8 @@ extern crate std;
 #[path = "../tests/common/mod.rs"]
 mod fixtures;
 
+#[cfg(feature = "data")]
+pub use data::{Scratch, Unit};
 #[cfg(feature = "payload")]
 pub use payload::{Frame, Voice};
 pub use receive::Receiver;

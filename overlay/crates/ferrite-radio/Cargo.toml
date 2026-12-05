@@ -14,6 +14,8 @@ tx = ["bk4829/tx"]
 bench = ["ferrite-core/bench"]
 # The exact digital receive route and its receive-level comparison.
 dv-metadata = ["ferrite-core/dv-metadata"]
+# The level C4FM is received at when its data channel is read (`ferrite_core::digital::C4FM_AF_LEVEL`).
+c4fm-data = ["dv-metadata", "ferrite-core/c4fm-data"]
 # The chip owner simulator (`chipsim`, TX-49.2 to TX-49.5): the Radio task's use of the two chips on the register
 # model, for the host tests and the `chip_owner` fuzz target. Never in the firmware.
 sim = ["tx"]

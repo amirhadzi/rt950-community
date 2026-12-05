@@ -62,11 +62,11 @@ mod radio {
         assert_eq!(af::chosen(),Some(15));
         complete(r.request(source,RxMode::C4fm));assert!(take().is_empty());assert_eq!(af::chosen(),Some(15));
         complete(r.request(source,RxMode::Dstar));assert_eq!(af::chosen(),None);assert_eq!(take(),[("invalidate",0),("retune",0),("chosen",255)]);
-        complete(r.request(source,RxMode::C4fm));assert_eq!(af::chosen(),Some(12));assert_eq!(take(),[("invalidate",0),("retune",0),("chosen",12)]);
+        complete(r.request(source,RxMode::C4fm));assert_eq!(af::chosen(),Some(af::DEFAULT));assert_eq!(take(),[("invalidate",0),("retune",0),("chosen",af::DEFAULT)]);
         assert!(af::choose(2));complete(r.request(0,RxMode::Dstar));assert_eq!(af::chosen(),None);take();
-        complete(r.request(source,RxMode::C4fm));assert_eq!(af::chosen(),Some(12));take();
+        complete(r.request(source,RxMode::C4fm));assert_eq!(af::chosen(),Some(af::DEFAULT));take();
         assert!(af::choose(0));let other=audioout::slot_source(1,43300000);
-        complete(r.request(other,RxMode::C4fm));assert_eq!(af::chosen(),Some(12));assert_eq!(take(),[("invalidate",0),("retune",0),("chosen",12),("retune",1),("chosen",12)]);
+        complete(r.request(other,RxMode::C4fm));assert_eq!(af::chosen(),Some(af::DEFAULT));assert_eq!(take(),[("invalidate",0),("retune",0),("chosen",af::DEFAULT),("retune",1),("chosen",af::DEFAULT)]);
         r.path.0=true;complete(r.request(0,RxMode::Dstar));assert_eq!(af::chosen(),None);assert_eq!(take(),[("invalidate",0)]);
     }
 }

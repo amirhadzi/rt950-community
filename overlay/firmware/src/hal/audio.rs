@@ -13,10 +13,13 @@
 //!   (stock: set at 0x080064EA, cleared at 0x08006578).
 //!   With `c4fm-speech`, receive playback uses the same DAC buffer at 8 kHz with
 //!   PC12 low and the output buffer on, like the local beep path. The radio task
-//!   owns speaker-amplifier routing and authorization.
+//!   owns speaker-amplifier routing and authorization. PA4 and PA2 meet ahead of
+//!   the volume control, so this speech comes back in the capture: the capture's
+//!   interrupt notes where the DAC is and keeps its timer in step with the capture
+//!   ([`rx_mark`]) for the DSP task to take the speech out again.
 //!
 //! The software reads (battery PA1, mic level PA0, the sensors: [`super::adc::read`]) go through ADC1's preempted
-//! group, so they run between captures without stopping them. All of it is bench-confirm: nothing here has run
+//! group. Each costs the capture a sample or more ([`read_preempted`]). All of it is bench-confirm: nothing here has run
 //! on a radio yet.
 
 use super::gpio::{pin, Mode, Pin, GPIOA, GPIOC};
@@ -115,6 +118,16 @@ const PLAY_TX: u8 = 1;
 const PLAY_RX: u8 = 2;
 #[cfg(feature = "c4fm-speech")]
 static PLAY_OWNER: AtomicU8 = AtomicU8::new(0);
+/// Where the RX playback's DAC was as each capture half last ended ([`rx_mark`]), for either half: the count its
+/// DMA had left (0: no RX playback, or not read), [`LOCKED`] when its timer was put back in step there and [`OFF`]
+/// when it was found out of step and left. The speech leaks into the capture, and the DSP task takes it out again
+/// (`ferrite_core::c4voice::echo`).
+#[cfg(feature = "c4fm-speech")]
+static RX_MARK: [AtomicU16; 2] = [const { AtomicU16::new(0) }; 2];
+#[cfg(feature = "c4fm-speech")]
+const LOCKED: u32 = 1 << 15;
+#[cfg(feature = "c4fm-speech")]
+const OFF: u32 = 1 << 14;
 /// Halves the DSP task didn't take in time (it was busy): a capture overrun, a block of audio lost (APRS-56.4: the
 /// readback's `decode` line, `late`).
 pub static ADC_LATE: AtomicU32 = AtomicU32::new(0);
@@ -175,15 +188,69 @@ pub fn capture_stop() {
     critical_section::with(|_| modify(CRM_AHBEN, CRM_AHB_DMA1, 0));
 }
 
+/// As a capture half ends, first thing in its interrupt: where the RX playback's DAC is, from the DAC's own
+/// registers, for the DSP task's leak canceller.
+///
+/// The count its DMA has left says which code plays; its timer says how far into that code's period. Both timers
+/// divide one clock and a capture half is 64 DAC periods, so the timer reads the same at every half's end. The
+/// canceller's filters hold the leak as it arrives with the timer an eighth of a period in (three quarters of a
+/// capture sample: clear of the period's start, where the DMA is still taking its code). Read more than a
+/// sixteenth of a period from there (8 us), the timer is out of step, or this interrupt ran late: the key scan
+/// runs at its priority for 80 us every 10 ms, on a clock in step with the capture's, so on some captures every
+/// fifth half is read that late. So the timer is put there at a playback's first reading (`before`, the mark a
+/// half ago, is 0), which may fall anywhere, and after that only at the second reading in a row to find it out of
+/// step (on the radio, playbacks restarted after an underflow ran up to four periods ahead of where their start
+/// put them; bench runs of 2026-12-05, cause not found). The code in play runs on to the end of the period, so
+/// one code is held up to a period longer or shorter. A first reading that ran late sets the timer late by as
+/// much, and the next two put it right.
+#[cfg(feature = "c4fm-speech")]
+#[inline(always)]
+fn rx_mark_take(before: u32) -> u32 {
+    // A tone takes the timer without asking: it is the tone's then, whoever the playback's owner still is
+    // (`rx_playing` asks that too, and that the timer runs).
+    if !rx_playing() {
+        return 0;
+    }
+    let left = rd(ch(DMA2, 3) + CH_DTCNT);
+    let at = rd(TMR6 + TMR_CVAL);
+    let step = (rd(TMR6 + TMR_PR) + 1) / 16;
+    // The DMA takes its code a few counts into the period: a count read sooner may still be the last period's.
+    let mut mark = if at >= 32 { left } else { 0 };
+    if at.wrapping_sub(step) >= 2 * step {
+        if before == 0 || before & OFF != 0 {
+            wr(TMR6 + TMR_CVAL, 2 * step);
+            mark |= LOCKED;
+        } else {
+            mark |= OFF;
+        }
+    }
+    mark
+}
+
+/// What the capture's interrupt found as capture half `half` (0 or 1) last ended: the [`DAC_BUF`] index of the
+/// code the RX playback's DAC was playing (`None`: no RX playback, or not read), and whether its timer was put
+/// back in step with the capture there. The DAC's trigger puts out the code its DMA loaded on the trigger before, so it plays the code two
+/// before the one its DMA takes next; until a playback's first code plays that is the index before 0, the
+/// ring's last.
+#[cfg(feature = "c4fm-speech")]
+pub fn rx_mark(half: usize) -> (Option<usize>, bool) {
+    let mark = RX_MARK[half & 1].load(Relaxed) as u32;
+    let left = (mark & (OFF - 1)) as usize;
+    ((left != 0).then(|| (2 * DAC_BUF.len() - 2 - left) % DAC_BUF.len()), mark & LOCKED != 0)
+}
+
 /// DMA1 channel 1: a capture half is full.
 pub fn adc_isr() {
     let sts = rd(DMA1 + DMA_STS);
+    let half = if sts & half_flag(1) != 0 { 0 } else { 1 };
+    #[cfg(feature = "c4fm-speech")]
+    RX_MARK[half as usize].store(rx_mark_take(RX_MARK[half as usize ^ 1].load(Relaxed) as u32) as u16, Relaxed);
     wr(DMA1 + DMA_CLR, flags(1));
     if ADC_HALF.signaled() {
         ADC_LATE.fetch_add(1, Relaxed);
     }
     ADC_AT.store(super::time::cycles(), Relaxed);
-    ADC_HALF.signal(if sts & half_flag(1) != 0 { 0 } else { 1 });
+    ADC_HALF.signal(half);
 }
 
 /// DMA2's users: the playback (channel 3) and the screen light's dither (`super::backlight`, channel 1,
@@ -341,6 +408,7 @@ pub fn rx_playing() -> bool {
         && rd(ch(DMA2, 3) + CH_CTRL) & DMA_EN != 0
 }
 
+
 /// DSP samples actual output latches and enable registers while RX owns DMA.
 /// No writes, SPI, codec work or masked refill work. Flags are not voltage proof.
 #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
@@ -408,15 +476,21 @@ pub fn dac_isr() {
 }
 
 /// One conversion through the preempted group (software read while the capture runs): 12 bits, 0 if the ADC
-/// doesn't answer within about 1 s.
+/// doesn't answer (16 million turns of the wait: about 1 s at 144 MHz). `chan` is one of `super::adc`'s, under 32.
+///
+/// A capture trigger that falls within this conversion is lost, not held: a 239.5-cycle read (21 us) is longer
+/// than a capture period (20.8 us), so the battery's eight reads every 2 s cost the capture seven or eight samples
+/// in a row, most of a C4FM symbol and the speech canceller's place (seen on the radio, 2026-12-05). Starting each
+/// read just after a capture conversion was tried and changed nothing.
 pub fn read_preempted(chan: u32) -> u16 {
-    wr(ADC_PSQ, (chan & 0x1F) << 15);
+    wr(ADC_PSQ, chan << 15);
     modify(ADC_CTRL2, 7 << 12, ADC_CTRL2_PCTESEL_SW | ADC_CTRL2_PCTEN);
     modify(ADC_STS, ADC_STS_PCCE, 0);
     modify(ADC_CTRL2, 0, ADC_CTRL2_PCSWTRG);
-    let start = super::time::cycles();
+    let mut tries = 1 << 24;
     while rd(ADC_STS) & ADC_STS_PCCE == 0 {
-        if super::time::cycles().wrapping_sub(start) > super::clock::sysclk_hz() {
+        tries -= 1;
+        if tries == 0 {
             return 0;
         }
     }

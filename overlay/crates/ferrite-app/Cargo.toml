@@ -27,6 +27,7 @@ radio-game = []
 dv-metadata = ["hacker", "ferrite-core/dv-metadata"]
 rx-audio-probe = ["dv-metadata", "line-cmds", "ferrite-core/rx-audio-probe"]
 c4fm-speech = ["dv-metadata", "ferrite-core/c4fm-speech"]
+c4fm-data = ["dv-metadata", "ferrite-core/c4fm-data"]
 
 [dependencies]
 ufmt.workspace = true

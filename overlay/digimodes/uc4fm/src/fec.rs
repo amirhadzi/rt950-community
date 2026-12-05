@@ -73,7 +73,7 @@ const fn convolution(reg: u8) -> u8 {
     (((reg & 0x19).count_ones() as u8 & 1) << 1) | ((reg & 0x17).count_ones() as u8 & 1)
 }
 
-static OUTPUT: [u8; 32] = {
+pub(crate) static OUTPUT: [u8; 32] = {
     let mut table = [0; 32];
     let mut i = 0;
     while i < 32 {

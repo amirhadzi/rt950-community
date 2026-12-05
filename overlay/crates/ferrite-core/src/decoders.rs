@@ -90,8 +90,11 @@ pub enum Decoder {
     Psk31(crate::psk31::Rx, u16),
     #[cfg(feature = "dv-metadata")]
     Dstar(udstar::Receiver, u16),
-    #[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
+    #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
     C4fm(uc4fm::Receiver, u16),
+    /// C4FM's callsigns and position on the adaptive receiver, where the build has no speech.
+    #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+    C4fmData(crate::digital::c4data::Receiver, u16),
     #[cfg(feature = "c4fm-speech")]
     C4fmVoice(crate::c4voice::Slot, u16),
 }
@@ -218,8 +221,10 @@ impl Decoder {
     pub fn reset_metadata(&mut self) -> bool {
         match self {
             Self::Dstar(d, _) => d.reset(),
-            #[cfg(not(feature = "c4fm-speech"))]
+            #[cfg(not(any(feature = "c4fm-speech", feature = "c4fm-data")))]
             Self::C4fm(d, _) => d.reset(),
+            #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+            Self::C4fmData(d, _) => d.reset(),
             #[cfg(feature = "c4fm-speech")]
             Self::C4fmVoice(d, _) => d.get_mut().reset(),
             _ => return false,
@@ -258,8 +263,10 @@ impl Decoder {
             Decoder::Psk31(_, run) => Claim::Psk31(*run),
             #[cfg(feature = "dv-metadata")]
             Decoder::Dstar(_, run) => Claim::Dstar(*run),
-            #[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
+            #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
             Decoder::C4fm(_, run) => Claim::C4fm(*run),
+            #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+            Decoder::C4fmData(_, run) => Claim::C4fm(*run),
             #[cfg(feature = "c4fm-speech")]
             Decoder::C4fmVoice(_, run) => Claim::C4fm(*run),
             _ => Claim::None,
@@ -372,11 +379,13 @@ impl Decoder {
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
             #[cfg(feature = "dv-metadata")]
-            Decoder::Dstar(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::Dstar(header)))),
-            #[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
+            Decoder::Dstar(d, run) => push_dstar(d, *run, block, found),
+            #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
             Decoder::C4fm(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
+            #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+            Decoder::C4fmData(d, run) => push_c4fm_data(d, *run, block, found),
             #[cfg(feature = "c4fm-speech")]
-            Decoder::C4fmVoice(d, run) => d.get_mut().push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
+            Decoder::C4fmVoice(d, run) => push_c4fm_voice(d.get_mut(), *run, block, found),
         }
     }
 
@@ -416,16 +425,42 @@ impl Decoder {
     }
 }
 
+/// The digital voice receivers each in a frame of their own, as the other decoders are (ferrite#73): inline,
+/// their locals sat in the caller's frame on every block, under SSTV's decoder too.
+#[cfg(feature = "dv-metadata")]
+#[inline(never)]
+fn push_dstar<F: FnMut(Found)>(d: &mut udstar::Receiver, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |header| found(Found::Digital(run, crate::digital::Metadata::Dstar(header))));
+}
+
+#[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+#[inline(never)]
+fn push_c4fm_data<F: FnMut(Found)>(d: &mut crate::digital::c4data::Receiver, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |call| found(Found::Digital(run, crate::digital::Metadata::C4fmCall(call))));
+}
+
+#[cfg(feature = "c4fm-speech")]
+#[inline(never)]
+fn push_c4fm_voice<F: FnMut(Found)>(d: &mut crate::c4voice::Voice, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |header| found(Found::Digital(run, crate::digital::Metadata::C4fm(header))));
+}
+
 #[cfg(feature = "dv-metadata")]
 #[inline(never)]
 fn set_dstar(slot: &mut Decoder, run: u16) {
     *slot = Decoder::Dstar(const { udstar::Receiver::new() }, run);
 }
 
-#[cfg(all(feature = "dv-metadata", not(feature = "c4fm-speech")))]
+#[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
 #[inline(never)]
 fn set_c4fm(slot: &mut Decoder, run: u16) {
     *slot = Decoder::C4fm(const { uc4fm::Receiver::new() }, run);
+}
+
+#[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+#[inline(never)]
+fn set_c4fm(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::C4fmData(const { crate::digital::c4data::Receiver::new() }, run);
 }
 
 #[cfg(feature = "c4fm-speech")]

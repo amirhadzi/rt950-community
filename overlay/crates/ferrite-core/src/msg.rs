@@ -1224,7 +1224,7 @@ pub struct Device {
     /// capture's squelch lag, tick period and first data, ms (APRS-56.4): the readback's `decode` line.
     pub decode: [u32; 18],
     #[cfg(feature = "c4fm-speech")]
-    pub voice: [u32; 11],
+    pub voice: [u32; 12],
     /// SAFE-8.2 (decision 364): what this start follows: 0 an ordinary start, 1 a hang (the watchdog), else the
     /// fault's address (the high bit set when unknown); and the restarts in a row. The readback's `restart` line.
     pub restart: [u32; 2],

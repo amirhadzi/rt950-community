@@ -1043,8 +1043,10 @@ pub async fn task() {
             }
             #[cfg(feature = "hacker")]
             morse.poll(&mut app);
-            #[cfg(feature = "hacker")]
+            #[cfg(all(feature = "hacker", not(feature = "c4fm-data")))]
             hf_digital.poll(&mut app, &live);
+            #[cfg(feature = "c4fm-data")]
+            hf_digital.poll(&mut app, &live, store);
             #[cfg(feature = "hacker")]
             if let Some(p) = super::radio::pulse::RESULT.try_take() {
                 app.pulse_result(p.run, p.ready, p.summary);

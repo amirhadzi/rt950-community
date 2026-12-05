@@ -1,4 +1,5 @@
 //! Receive-only D-STAR headers and C4FM FICH. No voice decoder or transmit path.
+//! With `c4fm-data`, C4FM's callsigns and position in place of its FICH (`c4data`).
 
 use crate::audioout::{slot_source, text_block, TextBlock};
 use crate::decoders::HfDigital;
@@ -6,6 +7,10 @@ use crate::freq::Freq10;
 
 #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
 pub mod af;
+#[cfg(feature = "c4fm-data")]
+pub mod c4data;
+#[cfg(feature = "c4fm-data")]
+pub use c4data::C4fmCall;
 
 pub use uc4fm::Header as C4fmHeader;
 pub use udstar::Header as DstarHeader;
@@ -14,13 +19,26 @@ pub use udstar::Header as DstarHeader;
 pub enum Metadata {
     Dstar(DstarHeader),
     C4fm(C4fmHeader),
+    #[cfg(feature = "c4fm-data")]
+    C4fmCall(C4fmCall),
 }
 
 impl Metadata {
     pub const fn mode(self) -> HfDigital {
-        match self { Self::Dstar(_) => HfDigital::Dstar, Self::C4fm(_) => HfDigital::C4fm }
+        match self {
+            Self::Dstar(_) => HfDigital::Dstar,
+            Self::C4fm(_) => HfDigital::C4fm,
+            #[cfg(feature = "c4fm-data")]
+            Self::C4fmCall(_) => HfDigital::C4fm,
+        }
     }
 }
+
+/// The AF DAC level (REG_48 bits 3:0) for C4FM's flat receive. Measured on the radio (2026-12-05): about 1000 ADC
+/// counts peak to peak at 3, the ADC clipping from 6 up. The adaptive receiver took live signals at 3 and at 2,
+/// so the build that reads the payload with it (`c4fm-data`) uses 3. The FICH-only build keeps the 12 it was
+/// tried at; a speech build with the probe has its own setting (`af`).
+pub const C4FM_AF_LEVEL: u16 = if cfg!(feature = "c4fm-data") { 3 } else { 12 };
 
 /// Never transfer a partial header between the DSP and UI tasks.
 #[derive(Clone, Copy)]

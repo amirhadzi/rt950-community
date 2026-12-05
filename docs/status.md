@@ -48,6 +48,17 @@ open squelch and USB audio off. Offline C4FM replay recovered 232 CRC-valid FICH
 records from three independently published I/Q examples. These checks do not
 establish over-the-air C4FM reception through the handset.
 
+On 5 December 2026 the digital voice work was closed and replaced by a data
+display. Decoded C4FM speech is intelligible on the handset, and the raw
+receiver audio shares one analogue node with it, so the two cannot be
+separated in software; see [digital voice limits](digital-voice-limits.md).
+The optional [C4FM station data](c4fm-station-data.md) build shows source,
+destination, repeater and position from the Fusion data channel instead, with
+the speaker muted. Its decoder passes on a published off-air recording on the
+host, clean and through a model of the handset's audio path. A personal-profile
+image is installed on the handset; a live over-the-air decode through the
+handset is not yet established.
+
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and
 [FLEX decode-stage attempts](flex-stage-diagnostics.md), and supports both
@@ -71,6 +82,8 @@ The game uses an original engine with privately imported map/art assets. The pub
 | --- | --- | --- |
 | FLEX 1600/2 | A known synthetic ADC waveform reached the handset Pages screen. In two separate live runs with a directional antenna, the handset validated 7 frame information words in 180 seconds and 10 in 300 seconds. It queued zero live pages in either run. In the first run, an independent SDR recovered two complete pages with valid message checksums, both missed by the handset. | Establish where page recovery fails after the header, then verify a complete live page on the handset against the same transmission on the SDR. |
 | POCSAG 1200 | Known FIFO and ADC fixtures reached the physical screen. In a 130-second live run, the handset recorded one FIFO sync and 238 words. A fresh ten-character event rendered on the LCD, and the queue dropped 66 candidate events. A separate handset event coincided with independently observed POCSAG framing. Neither event has an independently matched full body. | Obtain an exact same-transmission comparison for a displayed page and investigate the queue drops. |
+| C4FM station data | Host fixtures pass for the data channel, the field gathering and the position decode. On a published off-air recording, 86 of 86 data units pass their CRC, and the complete firmware chain recovers source, destination and position through a model of the handset's audio path. The handset page opens, listens and stayed empty through five minutes of noise. | Decode a known live transmission through the handset and compare its displayed callsign with the transmitter's own setting. Confirm the position block on a second transmitter model. |
+| C4FM speech | Intelligible on the handset with the leak canceller; raw receiver audio remains level with the voice. Closed: see [digital voice limits](digital-voice-limits.md). | None in software. |
 | BPSK31 and RTTY | Receive-only decoder, menu and VHF/UHF routing tests passed on the host. | Record separate over-the-air evidence per mode and band before extending the claim. |
 | Build and profiles | Three profiles at `8a0c2b8` passed the full selected pipeline. The neutral `tx-bench` and `rx-game` firmware hashes match successful GitHub CI and are now published; the private normal TX game package preserves its selected assets. | Complete remaining issue acceptance separately. Other profile/feature combinations need their own exact-source resource and packaging checks. |
 
@@ -98,6 +111,11 @@ inputs. The neutral bench image has zero spare application flash blocks and
 Remaining acceptance is tracked in
 [work items](work-items.md#final-release-matrix-and-publication). Publication has
 not closed the independent field-validation or profile-boundary issues.
+
+The [v0.2.0-experimental prerelease](https://github.com/amirhadzi/rt950-community/releases/tag/v0.2.0-experimental)
+adds one neutral `tx` image with `--dv-metadata --c4fm-data --clock-mhz 144`.
+It was built locally with the full selected pipeline. The handset check used a
+personal-profile image of the same source and options, not the neutral file.
 
 Users can follow [Getting started](https://github.com/amirhadzi/rt950-web/blob/main/docs/getting-started.md)
 and the [web flasher guide](https://github.com/amirhadzi/rt950-web/blob/main/docs/web-flasher.md),

@@ -60,6 +60,8 @@ dv-metadata = ["hacker", "ferrite-app/dv-metadata", "ferrite-core/dv-metadata", 
 # Private, bounded RX audio isolation experiment. Not part of release profiles.
 rx-audio-probe = ["dv-metadata", "ferrite-app/rx-audio-probe", "ferrite-core/rx-audio-probe"]
 c4fm-speech = ["dv-metadata", "ferrite-app/c4fm-speech", "ferrite-core/c4fm-speech"]
+# C4FM callsigns and position in place of the FICH readout; no voice.
+c4fm-data = ["dv-metadata", "ferrite-app/c4fm-data", "ferrite-core/c4fm-data"]
 
 [dependencies]
 ferrite-core.workspace = true

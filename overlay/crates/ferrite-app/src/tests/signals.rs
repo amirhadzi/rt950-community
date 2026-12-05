@@ -694,6 +694,56 @@ fn digital_metadata_rejects_background_transmit_modes_and_non_fm() {
     assert_eq!(a.app.slot_digital_config(), None);
 }
 
+#[cfg(feature = "c4fm-data")]
+#[test]
+fn c4fm_station_shows_callsigns_then_path_position_and_range() {
+    use ferrite_core::digital::{C4fmCall, Metadata};
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(433));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..4 { a.tap(Key::Digit(5)); }
+    assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(ferrite_core::decoders::HfDigital::C4fm));
+    a.render();
+    // the first frame of a transmission joined part way: its mode, and nothing invented for the rest
+    let mut call = C4fmCall { data_type: 2, ..C4fmCall::NONE };
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"... > ...\"", "text \"DN\""]);
+    call.destination = *b"*****A1b2C";
+    call.source = *b"N0TEST    ";
+    call.downlink = *b"          ";
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > ALL\"", "text \"DN\""]);
+    call.destination = *b"N0CALL-123";
+    call.downlink = *b"N0RPT     ";
+    call.position = Some((-33_005_000, -70_050_500));
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > N0CALL-123\"", "text \"DN via N0RPT\"", "text \"33.005S 70.050W FF46xx\""]);
+    a.render();
+    // with this radio's own position: one degree of latitude due north of it
+    call.position = Some((52_000_000, 0));
+    call.data_type = 3;
+    a.app.slot_decoded_from(Metadata::C4fmCall(call), Some(crate::data::Pos { lat: 510_000_000, lon: 0 }));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > N0CALL-123\"", "text \"VW via N0RPT\"", "text \"52.000N 0.000E JO02aa\"", "text \"111 km N 0 deg\""]);
+    a.render();
+    // the widest a station can be, and bytes that are no text
+    call.source = [b'N', 27, b'0', 0, 255, b'\n', b'W', b'W', b'W', b'W'];
+    call.destination = *b"WWWWWWWWWW";
+    call.downlink = *b"WWWWWWWWWW";
+    call.position = Some((-89_999_833, -179_999_833));
+    a.app.slot_decoded_from(Metadata::C4fmCall(call), Some(crate::data::Pos { lat: 899_000_000, lon: 1_799_000_000 }));
+    let lines = a.lines();
+    assert_eq!(&lines[1..4], ["text \"N?0???WWWW > WWWWWWWWWW\"", "text \"VW via WWWWWWWWWW\"", "text \"89.999S 179.999W AA00aa\""]);
+    assert_eq!(lines.len(), 5, "four rows and no more: {lines:?}");
+    a.render();
+    // another mode's page never shows it
+    a.tap(Key::Digit(5));
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(a.lines().len(), 1);
+}
+
 #[test]
 fn pulse_page_measures_one_frequency_and_rejects_stale_results() {
     let mut a = S::opened();

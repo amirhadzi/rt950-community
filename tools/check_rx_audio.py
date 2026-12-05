@@ -108,6 +108,81 @@ fn receive_speaker_handoffs_preserve_capture_and_tx() {
     assert_eq!(hal::adc_snapshot(),captured);assert!(a::CAPTURING.load(Relaxed));
 }
 
+#[cfg(all(test,feature="c4fm-speech"))]
+#[test]
+fn capture_interrupt_marks_the_dac_and_keeps_its_timer_in_step() {
+    use hal::{audio as a,regs::*,rd,wr};
+    // One capture interrupt: capture half `half` (0 or 1) has ended with the DAC's DMA count at `left` and its
+    // timer at `at`. Returns what the interrupt wrote to the DAC's timer count.
+    let isr=|half:usize,left:u32,at:u32|->Vec<u32>{
+        wr(0x40020434,left);wr(TMR6+TMR_CVAL,at);
+        hal::bank().lock().unwrap().writes.clear();
+        wr(0x40020000,if half==0{1<<2}else{1<<1}); // DMA1 channel 1: half done, or all done
+        a::adc_isr();
+        assert_eq!(a::ADC_HALF.try_take(),Some(half as u8));
+        hal::bank().lock().unwrap().writes.iter().filter(|(at,_)|*at==TMR6+TMR_CVAL).map(|&(_,v)|v).collect()
+    };
+    a::play_stop();hal::tone::set(false);wr(DAC_CTRL,0);
+    a::capture_start();
+    // No playback: nothing marked, the timer untouched.
+    assert!(isr(0,200,5000).is_empty());assert_eq!(a::rx_mark(0),(None,false));
+    assert!(isr(1,200,5000).is_empty());assert_eq!(a::rx_mark(1),(None,false));
+    // An RX playback, started anywhere against the capture. Its period is 15000 counts here (120 MHz).
+    assert!(a::rx_play_start());assert_eq!(rd(TMR6+TMR_PR),14999);
+    // Its first code has yet to play (the DMA has taken one), and its timer is a third of the way into the
+    // period: the mark is the index before 0, and the timer is put an eighth of a period in.
+    assert_eq!(isr(0,255,5000),[1874]);assert_eq!(a::rx_mark(0),(Some(255),true));
+    assert_eq!(a::rx_mark(1),(None,false),"each capture half keeps its own mark");
+    // The other half ends 64 periods on with the timer where it was put: marked, not moved.
+    assert!(isr(1,191,1874).is_empty());assert_eq!(a::rx_mark(1),(Some(63),false));
+    assert_eq!(a::rx_mark(0),(Some(255),true));
+    assert!(isr(0,127,1874).is_empty());assert_eq!(a::rx_mark(0),(Some(127),false));
+    // The count wraps with the ring: 256 left as the last code but one plays, 1 as the one before it does.
+    assert!(isr(1,256,1900).is_empty());assert_eq!(a::rx_mark(1),(Some(254),false));
+    assert!(isr(1,1,1900).is_empty());assert_eq!(a::rx_mark(1),(Some(253),false));
+    assert!(isr(1,254,1900).is_empty());assert_eq!(a::rx_mark(1),(Some(0),false));
+    // In step within a sixteenth of a period either side (937 counts): marked, not moved.
+    assert!(isr(0,100,937).is_empty());assert!(isr(1,100,2810).is_empty());
+    // Beyond that once, it may be this interrupt that ran late (the key scan runs at its priority): marked all
+    // the same, the timer left. The next half finds it in its place.
+    assert!(isr(0,100,2811).is_empty());assert_eq!(a::rx_mark(0),(Some(154),false));
+    assert!(isr(1,100,1874).is_empty());assert_eq!(a::rx_mark(1),(Some(154),false));
+    assert!(isr(0,100,10000).is_empty());assert!(isr(1,100,1874).is_empty());
+    // Beyond it at two halves running, the timer is out of step: put back at the second.
+    assert!(isr(0,100,936).is_empty());assert_eq!(a::rx_mark(0),(Some(154),false));
+    assert_eq!(isr(1,100,936),[1874]);assert_eq!(a::rx_mark(1),(Some(154),true));
+    // From there one reading beyond is again left, and a second is not.
+    assert!(isr(0,100,14990).is_empty());assert_eq!(isr(1,100,14990),[1874]);
+    // Read as the period turns over, the DMA's count may still be the last period's: no mark for that half.
+    assert!(isr(0,100,31).is_empty());assert_eq!(a::rx_mark(0),(None,false));
+    assert_eq!(isr(1,100,31),[1874]);assert_eq!(a::rx_mark(1),(None,true));
+    assert!(isr(0,100,32).is_empty());assert_eq!(a::rx_mark(0),(Some(154),false));
+    // A slower clock: the timer's own period is what counts.
+    hal::retime(60_000_000);assert_eq!(rd(TMR6+TMR_PR),7499);
+    assert!(isr(1,100,936).is_empty());
+    assert!(isr(0,100,3000).is_empty());assert_eq!(isr(1,100,3000),[936]);
+    hal::retime(120_000_000);
+    // A tone takes the timer without asking: nothing marked, nothing written, until the tone is over. The
+    // playback's again, a half after it was not, its timer is put in step at once.
+    hal::tone::set(true);
+    assert!(isr(0,100,5000).is_empty());assert_eq!(a::rx_mark(0),(None,false));
+    hal::tone::set(false);
+    assert_eq!(isr(1,100,5000),[1874]);assert_eq!(a::rx_mark(1),(Some(154),true));
+    // Stopped: nothing marked. The next playback is marked from its own start.
+    a::rx_play_stop();
+    assert!(isr(0,100,5000).is_empty());assert_eq!(a::rx_mark(0),(None,false));
+    assert!(a::rx_play_start());
+    assert_eq!(isr(1,255,3000),[1874]);assert_eq!(a::rx_mark(1),(Some(255),true));
+    // Its timer stopped under it (a tone's takeover does that): nothing marked, nothing written.
+    wr(TMR6+TMR_CTRL1,0);
+    assert!(isr(0,100,5000).is_empty());assert_eq!(a::rx_mark(0),(None,false));
+    a::rx_play_stop();
+    // TX playback: the capture's interrupt leaves its timer alone.
+    a::play_start();
+    assert!(isr(1,100,5000).is_empty());assert_eq!(a::rx_mark(1),(None,false));
+    a::play_stop();a::capture_stop();
+}
+
 #[cfg(all(test,not(feature="c4fm-speech")))]
 #[test]
 fn default_playback_keeps_original_tx_rate_and_route(){
