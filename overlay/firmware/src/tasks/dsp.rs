@@ -38,6 +38,12 @@ pub(crate) use pagerbench::{pager_diagnostics, request_pager_replay};
 #[cfg(feature = "hacker")]
 pub(super) static HF_TEXT: Channel<M, (u16, u8), 32> = Channel::new();
 
+/// Whole checked headers only. A full queue discards one complete event, never a prefix.
+#[cfg(feature = "dv-metadata")]
+pub(super) static DIGITAL_HEADERS: Channel<M, ferrite_core::digital::Event, 2> = Channel::new();
+#[cfg(feature = "dv-metadata")]
+pub(super) static DIGITAL_DROPPED: AtomicU32 = AtomicU32::new(0);
+
 /// An AX.25 frame without its FCS, as the demodulator gives it and the modulator takes it.
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -484,6 +490,13 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::HfByte(run, byte) => drop(HF_TEXT.try_send((run, byte))),
         #[cfg(not(feature = "hacker"))]
         Found::HfByte(..) => {}
+        #[cfg(feature = "dv-metadata")]
+        Found::Digital(run, metadata) => {
+            let generation = super::hf_digital::source().1;
+            if DIGITAL_HEADERS.try_send(ferrite_core::digital::Event { run, generation, metadata }).is_err() {
+                DIGITAL_DROPPED.fetch_add(1, Relaxed);
+            }
+        }
     }, sstv_found);
     let at = since_cap.map(|s| s * 1_000 / ferrite_core::decoders::RATE_HZ);
     if let Some(s) = since_cap {
@@ -566,11 +579,39 @@ fn sstv_found(f: Found) {
 #[cfg(feature = "bench")]
 pub static WORK_MAX_US: AtomicU32 = AtomicU32::new(0);
 
+#[cfg(feature = "c4fm-speech")]
+use ferrite_core::c4voice::echo::{Echo, Track};
+
+/// The DAC buffer's code at index `p`, centred: what the speech scheduler wrote for the DAC to play.
+#[cfg(feature = "c4fm-speech")]
+fn dac_code(p: usize) -> i16 {
+    audio::DAC_BUF[p].load(Relaxed) as i16 - 2048
+}
+
+/// The radio's own speech out of a capture half's decoder samples: the DAC's pin and the capture's meet ahead of
+/// the volume control (`ferrite_core::c4voice::echo`). Every half, before the DAC is serviced in the same wake:
+/// the codes the next half will need are copied here, ahead of any refill, from where the DAC itself says it is
+/// (`audio::rx_mark`). Out of line: its frame is not the task's.
+#[cfg(feature = "c4fm-speech")]
+#[inline(never)]
+fn cancel(echo: &mut Echo, track: &mut Track, half: usize, out: &mut [i16; BLOCK_OUT]) {
+    let (mark, locked) = audio::rx_mark(half);
+    track.half(echo, out, audio::ADC_LATE.load(Relaxed), mark, locked, dac_code);
+    // The readback: what is left of the leak in parts per 10 000 (low 16 bits), above it how often the DAC was
+    // found off the count (8 bits), above that how often its timer was put back in step (8 bits).
+    super::speech::echo_left(echo.left() | track.counts() << 16);
+}
+
 
 #[embassy_executor::task]
 pub async fn task() {
     // The slot lives in this task's future, which is a static: one decoder's memory, whichever is running.
     let mut slot = Decoder::Off;
+    #[cfg(feature = "c4fm-speech")]
+    let mut speech_playback = super::speech::Playback::new();
+    // The speech's leak into the capture, taken out of the decoder's samples (`cancel`).
+    #[cfg(feature = "c4fm-speech")]
+    let (mut echo, mut echo_track) = (Echo::new(), Track::new());
     #[cfg(feature = "bench")]
     let mut replay = None;
     let mut dec = Decim::new();
@@ -586,6 +627,8 @@ pub async fn task() {
     let mut hf_claim = Claim::None;
     #[cfg(feature = "hacker")]
     let (mut text_source, mut text_generation) = (0, None);
+    #[cfg(feature = "dv-metadata")]
+    let mut digital_generation = None;
     #[cfg(not(feature = "hacker"))]
     let hf_claim = Claim::None;
     // LINK-13.4: receive audio for the PC, coded from the same samples the decoder gets (the `AUDIO` mode: 0 none, 1
@@ -614,6 +657,31 @@ pub async fn task() {
         #[cfg(not(all(feature = "tx", feature = "bench")))]
         let test = core::future::pending::<Option<core::convert::Infallible>>();
         match select4(DSP.receive(), audio::ADC_HALF.wait(), select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            Either4::First(DspCmd::VoiceTest(on)) => {
+                if let Decoder::C4fmVoice(voice, _) = &mut slot {
+                    let voice = voice.get_mut();
+                    if on && text_source != 0 && super::speech::test_source() == text_source {
+                        // Reset output counters only after any old RX DMA and its IRQ are stopped.
+                        audio::rx_play_stop();
+                        voice.test_start();
+                    } else {
+                        super::speech::revoke();
+                        voice.reset();
+                    }
+                }
+                speech_playback.synced();
+            }
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            Either4::First(DspCmd::VoiceBits(bits)) => {
+                if super::speech::test_source() == text_source && text_source != 0 {
+                    if let Decoder::C4fmVoice(voice, _) = &mut slot {
+                        if voice.get_mut().test_unit(bits) {
+                            ferrite_core::c4voice::probe::RT950_C4FM_PROBE.input(embassy_time::Instant::now().as_ticks() as u32);
+                        }
+                    }
+                }
+            }
             #[cfg(feature = "bench")]
             Either4::First(DspCmd::PagerAudioTest(freq, baud)) => {
                 replay = pagerbench::start(freq, baud, running, &mut slot, &mut dec);
@@ -630,11 +698,22 @@ pub async fn task() {
                     DspCmd::HfDigital { mode, run, reverse, source } => {
                         text_source = source;
                         text_generation = None;
+                        #[cfg(feature = "dv-metadata")]
+                        { digital_generation = None; }
                         hf_claim = match mode {
                             HfDigital::Off => Claim::None,
                             HfDigital::Rtty => Claim::Rtty { run, reverse },
                             HfDigital::Psk31 => Claim::Psk31(run),
+                            #[cfg(feature = "dv-metadata")]
+                            HfDigital::Dstar => Claim::Dstar(run),
+                            #[cfg(feature = "dv-metadata")]
+                            HfDigital::C4fm => Claim::C4fm(run),
                         };
+                        #[cfg(feature = "c4fm-speech")]
+                        {
+                            super::speech::configure(if mode == HfDigital::C4fm { source } else { 0 });
+                            speech_playback.synced();
+                        }
                     }
                     DspCmd::Decoder(k) => aprs = k,
                     DspCmd::Pager(baud) => {
@@ -645,6 +724,10 @@ pub async fn task() {
                         if mode != listen {
                             stream.set(mode);
                             if !was_flex { dec = decim(mode, running); }
+                            // Starting/stopping a capture changes the resampler state. A
+                            // metadata frame cannot span that discontinuity.
+                            #[cfg(feature = "dv-metadata")]
+                            { digital_generation = None; }
                         }
                         listen = mode;
                     }
@@ -673,6 +756,8 @@ pub async fn task() {
                 // ACARS-11: likewise ACARS's (SSTV first: the two screens are never open together)
                 let claim = if sstv { Claim::Sstv } else if acars { Claim::Acars } else if morse { Claim::Morse } else { hf_claim };
                 if claim != slot.claim() {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::revoke();
                     slot.set(claim, DecoderKind::Off);
                     running = DecoderKind::Off;
                 }
@@ -691,6 +776,9 @@ pub async fn task() {
                     adc::init();
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                     if running == DecoderKind::Afsk {
                         CAPTURES.fetch_add(1, Relaxed);
@@ -704,6 +792,8 @@ pub async fn task() {
                         CAPTURE_MAX_MS.fetch_max(ms, Relaxed);
                     }
                 } else if !want && capturing {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::revoke();
                     audio::capture_stop();
                 }
                 capturing = want;
@@ -714,8 +804,16 @@ pub async fn task() {
                 }
             }
             Either4::Second(half) => {
+                #[cfg(feature = "c4fm-speech")]
+                let speech_half_started = audio::ADC_AT.load(Relaxed);
+                #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                let receive_started = crate::hal::time::cycles();
+                #[cfg(feature = "c4fm-speech")]
+                speech_playback.sync(&mut slot);
                 #[cfg(feature = "bench")]
                 if let Some(r) = &mut replay {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source);
                     if pagerbench::half(r, &mut dec, &mut slot) {
                         replay = None;
                         slot.set(Claim::None, running);
@@ -736,16 +834,23 @@ pub async fn task() {
                 if tail != 0 {
                     tail -= 1;
                     if tail == 0 && !sq && running == DecoderKind::Afsk && listen == 0 && !meter_on {
+                        #[cfg(feature = "c4fm-speech")]
+                        super::speech::revoke();
                         audio::capture_stop();
                         capturing = false;
                         continue;
                     }
                 }
                 if halves.is_multiple_of(RECHECK_HALVES) && clock::is_low() && clock::AUDIO_RAISES.load(Relaxed) {
+                    #[cfg(feature = "c4fm-speech")]
+                    super::speech::revoke();
                     audio::capture_stop();
                     clock::for_audio().await;
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                     continue;
                 }
@@ -772,6 +877,15 @@ pub async fn task() {
                         }
                     }
                 }
+                // The speech the DAC played during this half is taken out of the samples first; only then is the
+                // DAC serviced, because a refill replaces the codes that say what was played.
+                #[cfg(feature = "c4fm-speech")]
+                let speech_service_cycles = {
+                    if n == BLOCK_OUT {
+                        cancel(&mut echo, &mut echo_track, half as usize, &mut out);
+                    }
+                    super::speech::service_dac(&mut speech_playback, &mut slot, text_source)
+                };
                 let clips = raw_block.rails(); // same TERM-32.1 raw thresholds as before
                 if clips != 0 {
                     AUDIO_CLIPS.fetch_add(clips, Relaxed);
@@ -813,13 +927,31 @@ pub async fn task() {
                     Stream::Raw(r) => r.chunk(&out[..n]),
                 }
                 #[cfg(feature = "hacker")]
-                let accept = if text_source != 0 && matches!(slot, Decoder::Psk31(..) | Decoder::Rtty(..)) {
+                let accept = if text_source != 0 && hf_claim != Claim::None && slot.claim() == hf_claim {
                     use ferrite_core::audioout::{text_block, TextBlock};
                     let (route, generation) = super::hf_digital::source();
-                    match text_block(&mut text_generation, text_source, route.map_or(0, |(_, src)| src), generation) {
+                    #[cfg(feature = "dv-metadata")]
+                    let flat = matches!(hf_claim, Claim::Dstar(_) | Claim::C4fm(_));
+                    #[cfg(not(feature = "dv-metadata"))]
+                    let flat = false;
+                    let actual = route.filter(|&(_, _, discriminator)| discriminator == flat).map_or(0, |(_, src, _)| src);
+                    #[cfg(feature = "dv-metadata")]
+                    let block = if matches!(hf_claim, Claim::Dstar(_) | Claim::C4fm(_)) {
+                        ferrite_core::digital::audio_block(&mut digital_generation, text_source, actual, generation, audio::ADC_LATE.load(Relaxed))
+                    } else { text_block(&mut text_generation, text_source, actual, generation) };
+                    #[cfg(not(feature = "dv-metadata"))]
+                    let block = text_block(&mut text_generation, text_source, actual, generation);
+                    match block {
                         TextBlock::Skip => false,
                         TextBlock::Restart => {
-                            slot.set(hf_claim, DecoderKind::Off);
+                            #[cfg(feature = "c4fm-speech")]
+                            super::speech::revoke();
+                            #[cfg(feature = "dv-metadata")]
+                            let reset = slot.reset_metadata();
+                            #[cfg(not(feature = "dv-metadata"))]
+                            let reset = false;
+                            if !reset { slot.set(hf_claim, DecoderKind::Off); }
+                            if reset { dec = decim(listen, running); }
                             false
                         }
                         TextBlock::Feed => true,
@@ -859,9 +991,24 @@ pub async fn task() {
                 if let Some(raw) = raw_window.observe(raw_block, embassy_time::Instant::now().as_millis() as u32, raw_freq, generation, lost) {
                     RAW_ADC.lock(|c| c.set(raw));
                 }
+                #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                let modem_started = crate::hal::time::cycles();
                 if accept {
                     feed(&mut slot, &out[..n], lvl.0.max(lvl.1), &mut heard, &mut since_cap);
                 }
+                #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                {
+                    let modem_finished = crate::hal::time::cycles();
+                    let mhz = clock::mhz().max(1);
+                    ferrite_core::c4voice::probe::RT950_C4FM_PROBE.receive_parts(
+                        receive_started.wrapping_sub(speech_half_started) / mhz,
+                        modem_started.wrapping_sub(receive_started) / mhz,
+                        modem_finished.wrapping_sub(modem_started) / mhz);
+                    ferrite_core::c4voice::probe::RT950_C4FM_PROBE.pre_codec(
+                        crate::hal::time::cycles().wrapping_sub(speech_half_started) / mhz);
+                }
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::synthesize(&mut speech_playback, &mut slot, text_source, speech_half_started, speech_service_cycles, accept);
                 #[cfg(feature = "bench")]
                 WORK_MAX_US.fetch_max(crate::hal::time::cycles().wrapping_sub(t0) / mhz, Relaxed);
             }
@@ -870,6 +1017,8 @@ pub async fn task() {
             Either4::Fourth(Some(never)) => match never {},
             #[cfg(all(feature = "tx", feature = "bench"))]
             Either4::Fourth(Some((g, eq))) => {
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::revoke();
                 if capturing {
                     audio::capture_stop();
                 }
@@ -878,10 +1027,15 @@ pub async fn task() {
                     clock::for_audio().await;
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                 }
             }
             Either4::Third(Either::Second(send)) => {
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::revoke();
                 // SSTV-5: the picture out of DAC1; the capture (SSTV's own, on its screen) back after
                 if capturing {
                     audio::capture_stop();
@@ -892,12 +1046,17 @@ pub async fn task() {
                     adc::init();
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                 }
                 SSTV_DONE.signal(whole);
                 crate::chan::TERM_WAKE.signal(());
             }
             Either4::Third(Either::First(frame)) => {
+                #[cfg(feature = "c4fm-speech")]
+                super::speech::revoke();
                 if capturing {
                     audio::capture_stop();
                 }
@@ -915,6 +1074,9 @@ pub async fn task() {
                     }
                     dec = decim(listen, running);
                     pager_generation = None;
+                    // Acquisition cannot span an ADC stop/restart, even if its RF route stayed unchanged.
+                    #[cfg(feature = "dv-metadata")]
+                    { digital_generation = None; }
                     audio::capture_start();
                 }
                 capturing = want;

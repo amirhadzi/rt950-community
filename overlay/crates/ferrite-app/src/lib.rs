@@ -288,6 +288,10 @@ pub(crate) const ALERT_UNREAD: u8 = 1;
 const ALERT_WAIT: u8 = 2;
 
 pub struct App {
+    // Once a probe was requested, keep forwarding cancellation/release even if its
+    // asynchronous snapshot has not arrived yet. No commands added to normal sessions.
+    #[cfg(feature = "rx-audio-probe")]
+    rx_probe_keys: bool,
     screen: Screen,
     slots: [Slot; SLOTS],
     active: u8,
@@ -421,6 +425,8 @@ pub struct App {
     /// The APRS settings from the APRS store ([`aprs`]), and whether they were loaded and need writing back.
     aprs: aprs::AprsCfg,
     aprs_st: u8,
+    /// Last APRS receive-slot mask queued for the Radio task.
+    aprs_receive_slots: u8,
     /// APRS-29.2: 0 5 6 1's mode before Tracker started its own beacons (it was off or manual), put back when 0 5 3
     /// leaves Tracker unless 0 5 6 1 changed meanwhile, so stepping through Tracker to On leaves no beacons behind.
     tracker_was: Option<u8>,
@@ -528,6 +534,8 @@ impl App {
     #[inline(never)] // Boot construction must not reserve its temporaries on every UI poll.
     pub fn new(set: &'static mut Settings, alert: &'static mut AlertInfo) -> Self {
         let mut app = App {
+            #[cfg(feature = "rx-audio-probe")]
+            rx_probe_keys: false,
             screen: Screen::Home,
             slots: [Slot::new(mhz(146) + 52_000), Slot::new(mhz(443) + 47_500), Slot::new(mhz(118) + 95_000)],
             active: 0,
@@ -594,6 +602,7 @@ impl App {
             lit: 0,
             aprs: aprs::AprsCfg::DEFAULT,
             aprs_st: 0,
+            aprs_receive_slots: 0,
             tracker_was: None,
             pager_was: None,
             pager_mute_was: None,
@@ -1324,6 +1333,12 @@ impl App {
     // ---- inputs ----
 
     pub fn key_down(&mut self, key: Key, now: u32, store: &impl ChannelStore) {
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rx_probe_keys {
+            self.out.push(RadioCmd::RxAudioProbe(if matches!(key, Key::Ptt(_)) {
+                ferrite_core::rxprobe::Command::PttDown
+            } else { ferrite_core::rxprobe::Command::Key }));
+        }
         self.tick_keys(now, store);
         // XB-20.5: a key (not PTT or SIDE1) stops a running crossband repeater, lit or dark, locked or not, and does
         // nothing else: it wakes the screen and its release and holds are ignored, as a waking key's.
@@ -1404,6 +1419,10 @@ impl App {
     }
 
     pub fn key_up(&mut self, key: Key, now: u32, store: &impl ChannelStore) {
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rx_probe_keys && matches!(key, Key::Ptt(_)) {
+            self.out.push(RadioCmd::RxAudioProbe(ferrite_core::rxprobe::Command::PttUp));
+        }
         self.tick_keys(now, store);
         self.lpm_combo_up(key);
         if self.local_ptt_up(key) {
@@ -1434,6 +1453,10 @@ impl App {
 
     /// Knob: +1 per click clockwise.
     pub fn knob(&mut self, d: i8, now: u32, store: &impl ChannelStore) {
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rx_probe_keys {
+            self.out.push(RadioCmd::RxAudioProbe(ferrite_core::rxprobe::Command::Key));
+        }
         self.tick_keys(now, store);
         if self.wake(now) && !self.remote_in {
             return; // a remote knob step (LINK-19) wakes and acts, as a remote key

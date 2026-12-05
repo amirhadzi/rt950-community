@@ -27,6 +27,10 @@ are maintained separately in [rt950-web](https://github.com/amirhadzi/rt950-web)
 
 The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
 
+**C4FM station data (optional):** a build with `--dv-metadata --c4fm-data` shows who is transmitting on a System Fusion channel: source and destination callsigns, the repeater, and the station's position, locator, distance and bearing when it sends one. Open **MENU 0 3 9** and press **5** until the page reads C4FM. It is receive-only and plays no audio. A neutral image with this feature is in the [v0.2.0-experimental prerelease](https://github.com/amirhadzi/rt950-community/releases/tag/v0.2.0-experimental). See [what is decoded and how it was checked](docs/c4fm-station-data.md).
+
+**Digital voice:** decoded C4FM speech was reached on the handset and then stopped. The radio's audio wiring puts the raw receiver audio and the decoded speech on one analogue node, so the speech cannot be separated from the noise in software. The measurements and the attempts are in [digital voice limits](docs/digital-voice-limits.md). No published image contains a voice codec.
+
 This is experimental community firmware. Synthetic decoder tests and the recorded
 handset checks do not establish independently matched live pager decoding.
 Persistent ADC rail events, sustained performance and battery use remain under

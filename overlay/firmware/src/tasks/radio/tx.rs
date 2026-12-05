@@ -119,6 +119,18 @@ impl Radio {
             self.unkeyed();
             return;
         }
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        if self.voice_refuse_tx() {
+            self.tx.plan = None;
+            return self.refuse(slot, Refusal::RxOnlyChannel);
+        }
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_cancel(false);
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rxprobe_refuse_tx() {
+            self.tx.plan = None;
+            return self.refuse(slot, Refusal::RxOnlyChannel);
+        }
         self.tx.end_heard.key_up(); // TONE-8.1: nothing from an earlier transmission plays after this one
         if let Some(c) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = c;

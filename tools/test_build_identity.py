@@ -5,13 +5,50 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from build import build_environment, build_id, read_profile
+from build import build_environment, build_id, clock_suffix, firmware_target, read_profile
 
 
 TREE = "a" * 40
 
 
 class BuildIdentityTests(unittest.TestCase):
+    def test_default_clock_preserves_existing_identity_and_environment(self):
+        # Captured from the pre-clock-selector implementation with this upstream.
+        with patch("build.REVISION", "6dfee849f9b43fed4978e9ded2ab74854a9b57b1"):
+            self.assertEqual(build_id(TREE, "tx", {}), "f11113ae5c031336")
+            self.assertEqual(build_id(TREE, "tx", {}, clock_mhz=120), "f11113ae5c031336")
+        self.assertEqual(build_environment(TREE, "tx", {}),
+                         build_environment(TREE, "tx", {}, clock_mhz=120))
+        self.assertEqual(clock_suffix(120), "")
+
+    def test_experimental_clock_changes_only_the_environment_identity(self):
+        features = "hacker,dv-metadata,rx-audio-probe,c4fm-speech"
+        settings = {"RT950_CALLSIGN": "N0ABC", "RT950_PALETTE": "hacker"}
+        normal = build_environment(TREE, "tx", settings, features)
+        experiment = build_environment(TREE, "tx", settings, features, clock_mhz=144)
+        self.assertNotEqual(normal["FERRITE_COMMIT"], experiment["FERRITE_COMMIT"])
+        self.assertEqual(experiment["FERRITE_COMMIT"],
+                         build_id(TREE, "tx", settings, features, clock_mhz=144))
+        self.assertEqual(experiment["FERRITE_FEATURES"], features)
+        normal.pop("FERRITE_COMMIT")
+        experiment.pop("FERRITE_COMMIT")
+        self.assertEqual(normal, experiment, "Clock features must not enter app/sim or asset inputs")
+
+    def test_clock_argument_position_and_artifact_names(self):
+        expected = {
+            "rx": ([], "ferrite", ["", "clock-144"], "ferrite-144"),
+            "tx": (["tx"], "ferrite-tx", ["tx", "clock-144"], "ferrite-tx-144"),
+            "tx-bench": (["tx-bench"], "ferrite-txbench", ["tx-bench", "clock-144"], "ferrite-txbench-144"),
+        }
+        for kind, (arguments, name, clock_arguments, clock_name) in expected.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(firmware_target(kind), (arguments, name))
+                self.assertEqual(firmware_target(kind, 120), (arguments, name))
+                self.assertEqual(firmware_target(kind, 144), (clock_arguments, clock_name))
+        for clock in (0, 24, 121, 192, 240):
+            with self.subTest(clock=clock), self.assertRaises(ValueError):
+                build_environment(TREE, "tx", {}, clock_mhz=clock)
+
     def test_game_asset_is_private_and_changes_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             level = Path(tmp) / "level.r95"

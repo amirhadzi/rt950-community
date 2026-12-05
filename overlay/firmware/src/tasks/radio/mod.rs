@@ -77,6 +77,12 @@ use ferrite_core::{
 };
 
 mod cmd;
+#[cfg(feature = "c4fm-speech")]
+mod speech;
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+mod af;
+#[cfg(feature = "rx-audio-probe")]
+mod rxprobe;
 #[cfg(feature = "bench")]
 mod debug;
 #[cfg(feature = "bench")]
@@ -259,6 +265,16 @@ struct Radio {
     /// APRS-55 (decision 309): each chip's REG_28 noise gate and REG_73 AFC as last set (true: off, the APRS slot's
     /// data set-up); None after a sleep, so the next tune writes them.
     data_rx: [Option<bool>; 2],
+    #[cfg(feature = "dv-metadata")]
+    digital_rx: u32,
+    #[cfg(feature = "dv-metadata")]
+    digital_mode: ferrite_core::digital::RxMode,
+    #[cfg(feature = "rx-audio-probe")]
+    rx_probe: ferrite_core::rxprobe::Probe,
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    voice_test_until: u32,
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    voice_test_block: bool,
     /// When the battery was last read (PWR-20).
     bat_at: Option<u32>,
     si: Si4732<SiBus>,
@@ -854,6 +870,16 @@ pub async fn task() {
         tone_hold: [ferrite_core::softsq::ToneHold::DEFAULT; 2],
         open_fast: [None; 2],
         data_rx: [None; 2],
+        #[cfg(feature = "dv-metadata")]
+        digital_rx: 0,
+        #[cfg(feature = "dv-metadata")]
+        digital_mode: ferrite_core::digital::RxMode::Dstar,
+        #[cfg(feature = "rx-audio-probe")]
+        rx_probe: ferrite_core::rxprobe::Probe::default(),
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        voice_test_until: 0,
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        voice_test_block: false,
         path: Path::new(),
         muted: false,
         si_used: false,
@@ -1012,6 +1038,12 @@ pub async fn task() {
         });
         if let Some(t) = tick_at {
             at = at.min(t);
+        }
+        #[cfg(feature = "rx-audio-probe")]
+        if let Some(d) = r.rx_probe.deadline() {
+            let now = now_ms();
+            let left = d.wrapping_sub(now as u32);
+            at = at.min(now + if left > u32::MAX / 2 { 0 } else { left as u64 });
         }
         // MODE-3: a held exclusive mode is checked by its lease's end at the latest.
         r.lease_check().await;

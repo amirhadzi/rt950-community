@@ -6,6 +6,18 @@
 use udsc::Receiver as Dsc;
 use uafsk::Demodulator as Afsk;
 
+#[cfg(feature = "dv-metadata")]
+#[path = "afsk_slot.rs"]
+mod afsk_slot;
+#[cfg(feature = "dv-metadata")]
+pub use afsk_slot::AfskSlot;
+
+#[cfg(feature = "dv-metadata")]
+#[path = "sstv_slot.rs"]
+mod sstv_slot;
+#[cfg(feature = "dv-metadata")]
+pub use sstv_slot::SstvSlot;
+
 #[path = "pager_flex_calibration.rs"]
 mod pager_flex_calibration;
 
@@ -21,20 +33,53 @@ pub enum HfDigital {
     Off,
     Rtty,
     Psk31,
+    #[cfg(feature = "dv-metadata")]
+    Dstar,
+    #[cfg(feature = "dv-metadata")]
+    C4fm,
+}
+
+impl HfDigital {
+    pub const fn next_slot(self) -> Self {
+        match self {
+            Self::Off => Self::Rtty,
+            Self::Rtty => Self::Psk31,
+            #[cfg(not(feature = "dv-metadata"))]
+            Self::Psk31 => Self::Off,
+            #[cfg(feature = "dv-metadata")]
+            Self::Psk31 => Self::Dstar,
+            #[cfg(feature = "dv-metadata")]
+            Self::Dstar => Self::C4fm,
+            #[cfg(feature = "dv-metadata")]
+            Self::C4fm => Self::Off,
+        }
+    }
+
+    pub const fn metadata(self) -> bool {
+        #[cfg(feature = "dv-metadata")]
+        if matches!(self, Self::Dstar | Self::C4fm) { return true; }
+        false
+    }
 }
 
 #[allow(clippy::large_enum_variant)] // the slot is as large as its largest decoder by design
 pub enum Decoder {
     Off,
     /// APRS and other 1200-baud AFSK packet (uaprs parses the frames).
+    #[cfg(not(feature = "dv-metadata"))]
     Afsk(Afsk),
+    #[cfg(feature = "dv-metadata")]
+    Afsk(AfskSlot),
     /// Marine DSC, channel 70.
     Dsc(Dsc),
     /// Software paging from the tuned chip's demodulated FM audio.
     Flex(FlexRx, crate::pagerrx::Coupling),
     Pocsag(upocsag::Receiver<80>, crate::pagerrx::Coupling),
     /// SSTV pictures (chapter 27a), while the SSTV screen is open.
+    #[cfg(not(feature = "dv-metadata"))]
     Sstv(usstv::Decoder),
+    #[cfg(feature = "dv-metadata")]
+    Sstv(SstvSlot),
     /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
     Acars(crate::acarsrx::Demod),
     /// Morse in FM audio, while a personal build's reader is up (`hacker`).
@@ -43,6 +88,15 @@ pub enum Decoder {
     Rtty(crate::rtty::Rtty, u16, bool),
     #[cfg(feature = "hf-digital")]
     Psk31(crate::psk31::Rx, u16),
+    #[cfg(feature = "dv-metadata")]
+    Dstar(udstar::Receiver, u16),
+    #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
+    C4fm(uc4fm::Receiver, u16),
+    /// C4FM's callsigns and position on the adaptive receiver, where the build has no speech.
+    #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+    C4fmData(crate::digital::c4data::Receiver, u16),
+    #[cfg(feature = "c4fm-speech")]
+    C4fmVoice(crate::c4voice::Slot, u16),
 }
 
 /// The original transition-tracking modem and the board-calibrated 1600/2 modem
@@ -99,6 +153,10 @@ pub enum Claim {
     Rtty { run: u16, reverse: bool },
     #[cfg(feature = "hf-digital")]
     Psk31(u16),
+    #[cfg(feature = "dv-metadata")]
+    Dstar(u16),
+    #[cfg(feature = "dv-metadata")]
+    C4fm(u16),
 }
 
 /// What a decoder found, handed to the event bus.
@@ -125,6 +183,9 @@ pub enum Found<'a> {
     Over(&'a crate::morse::Over),
     /// One character from the HF decoder and the tuning session it belongs to.
     HfByte(u16, u8),
+    /// A whole CRC-validated metadata record. Queue overflow drops the whole record.
+    #[cfg(feature = "dv-metadata")]
+    Digital(u16, crate::digital::Metadata),
 }
 
 /// Content-free diagnostic events; never an additional message-acceptance path.
@@ -155,7 +216,26 @@ impl<F: FnMut(Found)> usstv::Sink for SstvOut<'_, F> {
 }
 
 impl Decoder {
+    /// Reset a metadata modem in place after a discontinuity, without a decoder-sized temporary.
+    #[cfg(feature = "dv-metadata")]
+    pub fn reset_metadata(&mut self) -> bool {
+        match self {
+            Self::Dstar(d, _) => d.reset(),
+            #[cfg(not(any(feature = "c4fm-speech", feature = "c4fm-data")))]
+            Self::C4fm(d, _) => d.reset(),
+            #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+            Self::C4fmData(d, _) => d.reset(),
+            #[cfg(feature = "c4fm-speech")]
+            Self::C4fmVoice(d, _) => d.get_mut().reset(),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn afsk() -> Self {
+        #[cfg(feature = "dv-metadata")]
+        { Decoder::Afsk(AfskSlot::new()) }
+        #[cfg(not(feature = "dv-metadata"))]
         Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)))
     }
 
@@ -165,6 +245,9 @@ impl Decoder {
     }
 
     pub fn sstv() -> Self {
+        #[cfg(feature = "dv-metadata")]
+        { Decoder::Sstv(SstvSlot::new()) }
+        #[cfg(not(feature = "dv-metadata"))]
         Decoder::Sstv(usstv::Decoder::new(RATE_HZ))
     }
 
@@ -178,6 +261,14 @@ impl Decoder {
             Decoder::Rtty(_, run, reverse) => Claim::Rtty { run: *run, reverse: *reverse },
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(_, run) => Claim::Psk31(*run),
+            #[cfg(feature = "dv-metadata")]
+            Decoder::Dstar(_, run) => Claim::Dstar(*run),
+            #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
+            Decoder::C4fm(_, run) => Claim::C4fm(*run),
+            #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+            Decoder::C4fmData(_, run) => Claim::C4fm(*run),
+            #[cfg(feature = "c4fm-speech")]
+            Decoder::C4fmVoice(_, run) => Claim::C4fm(*run),
             _ => Claim::None,
         }
     }
@@ -190,6 +281,8 @@ impl Decoder {
     #[inline(never)]
     pub fn set(&mut self, claim: Claim, kind: crate::msg::DecoderKind) {
         use crate::msg::DecoderKind;
+        #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+        if let Self::C4fmVoice(voice, _) = self { voice.probe_cancel(); }
         *self = Decoder::Off; // the old one dropped first (nothing of it is kept)
         // ferrite#73: each kind built in a frame of its own, as large as that decoder: one frame for all held SSTV's
         // 11 KB for any change, APRS's on or off too, on top of whatever the DSP task's interrupt preempted.
@@ -201,6 +294,10 @@ impl Decoder {
             (Claim::Rtty { run, reverse }, _) => set_rtty(self, run, reverse),
             #[cfg(feature = "hf-digital")]
             (Claim::Psk31(run), _) => set_psk31(self, run),
+            #[cfg(feature = "dv-metadata")]
+            (Claim::Dstar(run), _) => set_dstar(self, run),
+            #[cfg(feature = "dv-metadata")]
+            (Claim::C4fm(run), _) => set_c4fm(self, run),
             (Claim::None, DecoderKind::Off) => {}
             (Claim::None, DecoderKind::Afsk) => set_afsk(self),
             (Claim::None, DecoderKind::Dsc) => set_dsc(self),
@@ -213,6 +310,8 @@ impl Decoder {
     /// SSTV-2.5: a mode started by hand (its VIS code; 0 stops the picture being received).
     pub fn sstv_force(&mut self, vis: u8, mut found: impl FnMut(Found)) {
         if let Decoder::Sstv(d) = self {
+            #[cfg(feature = "dv-metadata")]
+            let d = d.get_mut();
             let mut out = SstvOut(&mut found);
             match usstv::Mode::by_vis(vis) {
                 Some(m) => d.force(m, &mut out),
@@ -240,6 +339,8 @@ impl Decoder {
     #[inline]
     pub fn push(&mut self, block: &[i16], mut found: impl FnMut(Found)) {
         if let Decoder::Sstv(d) = self {
+            #[cfg(feature = "dv-metadata")]
+            let d = d.get_mut();
             push_sstv(d, block, &mut found);
         } else {
             self.push_other(block, &mut found);
@@ -252,6 +353,8 @@ impl Decoder {
     #[inline]
     pub fn push_split_sstv(&mut self, block: &[i16], mut found: impl FnMut(Found), mut picture: impl FnMut(Found)) {
         if let Decoder::Sstv(d) = self {
+            #[cfg(feature = "dv-metadata")]
+            let d = d.get_mut();
             push_sstv(d, block, &mut picture);
         } else {
             self.push_other(block, &mut found);
@@ -262,7 +365,11 @@ impl Decoder {
     fn push_other(&mut self, block: &[i16], found: &mut impl FnMut(Found)) {
         match self {
             Decoder::Off | Decoder::Sstv(_) => {}
-            Decoder::Afsk(d) => push_afsk(d, block, found),
+            Decoder::Afsk(d) => {
+                #[cfg(feature = "dv-metadata")]
+                let d = d.get_mut();
+                push_afsk(d, block, found);
+            }
             Decoder::Dsc(d) => push_dsc(d, block, found),
             Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, found),
             Decoder::Acars(d) => push_acars(d, block, found),
@@ -271,6 +378,14 @@ impl Decoder {
             Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, found),
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
+            #[cfg(feature = "dv-metadata")]
+            Decoder::Dstar(d, run) => push_dstar(d, *run, block, found),
+            #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
+            Decoder::C4fm(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
+            #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+            Decoder::C4fmData(d, run) => push_c4fm_data(d, *run, block, found),
+            #[cfg(feature = "c4fm-speech")]
+            Decoder::C4fmVoice(d, run) => push_c4fm_voice(d.get_mut(), *run, block, found),
         }
     }
 
@@ -310,6 +425,57 @@ impl Decoder {
     }
 }
 
+/// The digital voice receivers each in a frame of their own, as the other decoders are (ferrite#73): inline,
+/// their locals sat in the caller's frame on every block, under SSTV's decoder too.
+#[cfg(feature = "dv-metadata")]
+#[inline(never)]
+fn push_dstar<F: FnMut(Found)>(d: &mut udstar::Receiver, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |header| found(Found::Digital(run, crate::digital::Metadata::Dstar(header))));
+}
+
+#[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+#[inline(never)]
+fn push_c4fm_data<F: FnMut(Found)>(d: &mut crate::digital::c4data::Receiver, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |call| found(Found::Digital(run, crate::digital::Metadata::C4fmCall(call))));
+}
+
+#[cfg(feature = "c4fm-speech")]
+#[inline(never)]
+fn push_c4fm_voice<F: FnMut(Found)>(d: &mut crate::c4voice::Voice, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |header| found(Found::Digital(run, crate::digital::Metadata::C4fm(header))));
+}
+
+#[cfg(feature = "dv-metadata")]
+#[inline(never)]
+fn set_dstar(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::Dstar(const { udstar::Receiver::new() }, run);
+}
+
+#[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
+#[inline(never)]
+fn set_c4fm(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::C4fm(const { uc4fm::Receiver::new() }, run);
+}
+
+#[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
+#[inline(never)]
+fn set_c4fm(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::C4fmData(const { crate::digital::c4data::Receiver::new() }, run);
+}
+
+#[cfg(feature = "c4fm-speech")]
+#[inline(never)]
+fn set_c4fm(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::C4fmVoice(const { crate::c4voice::Slot::new() }, run);
+    if let Decoder::C4fmVoice(voice, _) = slot {
+        let voice = voice.get_mut();
+        #[cfg(feature = "rx-audio-probe")]
+        voice.rf_probe_start();
+        #[cfg(not(feature = "rx-audio-probe"))]
+        let _ = voice;
+    }
+}
+
 /// The live receiver and the ADC replay share the pager modem code. A direct function pointer
 /// keeps its event callback callable from the DSP interrupt without fetching a trait vtable from slow flash.
 struct PagerSink<'a> {
@@ -336,10 +502,14 @@ impl<'a> PagerSink<'a> {
 
 #[inline(never)]
 fn set_sstv(d: &mut Decoder) {
-    // A read-only initial value avoids the whole decoder on the interrupt stack.
-    // Keep the inline const: calling dormant() normally can create that temporary.
-    *d = const { Decoder::Sstv(usstv::Decoder::dormant()) };
+    #[cfg(feature = "dv-metadata")]
+    { *d = Decoder::Sstv(const { SstvSlot::new() }); }
+    #[cfg(not(feature = "dv-metadata"))]
+    { *d = const { Decoder::Sstv(usstv::Decoder::dormant()) }; }
     if let Decoder::Sstv(sstv) = d {
+        #[cfg(feature = "dv-metadata")]
+        let _ = sstv.get_mut();
+        #[cfg(not(feature = "dv-metadata"))]
         sstv.arm(RATE_HZ);
     }
 }
@@ -433,8 +603,13 @@ fn set_morse(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_afsk(d: &mut Decoder) {
-    // Fully initialized at compile time: no modem-sized runtime temporary.
-    *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) };
+    #[cfg(feature = "dv-metadata")]
+    {
+        *d = Decoder::Afsk(AfskSlot::new());
+        if let Decoder::Afsk(slot) = d { let _ = slot.get_mut(); }
+    }
+    #[cfg(not(feature = "dv-metadata"))]
+    { *d = const { Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ))) }; }
 }
 
 #[inline(never)]
@@ -505,6 +680,10 @@ fn push_psk31<F: FnMut(Found)>(d: &mut crate::psk31::Rx, run: u16, block: &[i16]
 }
 
 const _: () = assert!(core::mem::size_of::<Decoder>() <= BUDGET);
+// The installed speech image used 6,944 bytes for this shared slot. Keep that
+// tighter target bound when changing its modem or typed initializers.
+#[cfg(all(feature = "c4fm-speech", target_pointer_width = "32"))]
+const _: () = assert!(core::mem::size_of::<Decoder>() <= 6944);
 
 /// A pager message's characters kept: the event log's text field holds 64.
 pub const PAGE_TEXT: usize = 64;
@@ -589,6 +768,14 @@ impl Page {
         &self.text[..self.len as usize]
     }
 }
+
+#[cfg(test)]
+#[path = "afsk_slot_tests.rs"]
+mod afsk_slot_tests;
+
+#[cfg(test)]
+#[path = "sstv_slot_tests.rs"]
+mod sstv_slot_tests;
 
 #[cfg(test)]
 mod tests {

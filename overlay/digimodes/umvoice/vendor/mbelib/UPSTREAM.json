@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/szechyjs/mbelib",
+  "revision": "9a04ed5c78176a9965f3d43f7aa1b1f5330e771f",
+  "files": {
+    "ambe3600x2450.c": "677f1542021011d91e79b5ee7dfe2579e6f02fd173dbbfb4e69c6eba859465e0",
+    "ambe3600x2450_const.h": "cb02e200baa88e7cda37b9dc57085fd942a9f2911e9707e5c5f998de57f2361a",
+    "mbelib.c": "f51242d7d23693870af503c7614a886ed6f119c5f215a1841fa81714b7f425ed",
+    "mbelib.h": "be480617bb4750d2a6ed493b24a80c9e958c60ff3dd58c928fc348b5a46d312e",
+    "mbelib_const.h": "656718c330e5170b2fa5979d9b28bfb96f970f5af7211f29b450481afbe4d07d",
+    "COPYRIGHT": "59df7c481fca54d6ccab5ef36fe1ae6a8217b7f5e13ee4d18f63684a29871b8b",
+    "README.md": "41a181b300e6fc6c784a03095a1be23c4eaaaf603b330ad16de48ae12187882e"
+  }
+}

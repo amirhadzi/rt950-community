@@ -13,6 +13,12 @@ description = "Ferrite's logic, apart from any hardware: messages between tasks,
 bench = []
 # HF text reception for the personal build.
 hf-digital = []
+dv-metadata = ["hf-digital", "dep:udstar", "dep:uc4fm"]
+rx-audio-probe = ["dv-metadata"]
+c4fm-speech = ["dv-metadata", "uc4fm/adaptive", "dep:umvoice", "umvoice/codec"]
+# C4FM callsigns and position on the adaptive receiver, without the voice codec. A build with c4fm-speech keeps
+# its own decoder and shows the FICH as before.
+c4fm-data = ["dv-metadata", "uc4fm/adaptive", "uc4fm/data"]
 
 [dependencies]
 uafsk.workspace = true
@@ -21,6 +27,9 @@ uflex.workspace = true
 udsc.workspace = true
 udsp.workspace = true
 usstv.workspace = true
+udstar = { workspace = true, optional = true }
+uc4fm = { workspace = true, optional = true }
+umvoice = { workspace = true, optional = true }
 
 [dev-dependencies]
 ferrite-fuzzkit.workspace = true

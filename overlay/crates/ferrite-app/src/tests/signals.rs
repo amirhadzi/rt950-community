@@ -270,6 +270,127 @@ fn survey_terminal_parses_atomically_and_read_is_read_only() {
     assert!(!a.app.survey_running());
 }
 
+#[cfg(feature = "rx-audio-probe")]
+#[test]
+fn rxprobe_parses_before_queueing_and_read_is_read_only() {
+    use crate::term::cmd::{self, Done, List};
+    use ferrite_core::rxprobe::Command;
+    let mut a = S::opened();
+    let dev = Device::default();
+    while a.app.pop_cmd().is_some() {}
+    assert!(!cmd::writes(b"rxprobe"));
+    assert!(cmd::writes(b"rxprobe start"));
+    assert!(cmd::writes(b"rxprobe stop"));
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"rxprobe", false), Ok(Done::List(List::Ui))));
+    for line in [b"rxprobe start trailing".as_slice(), b"rxprobe stop trailing", b"rxprobe forever"] {
+        assert!(cmd::run(&mut a.app, &a.s, &dev, line, false).is_err());
+        assert!(a.app.pop_cmd().is_none());
+        assert!(!a.app.rx_probe_keys);
+    }
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"rxprobe start", false).is_ok());
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Start)));
+    assert!(a.app.rx_probe_keys);
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"rxprobe stop", false).is_ok());
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Stop)));
+}
+
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+#[test]
+fn voice_test_validates_whole_batch_and_keeps_test_input_distinct() {
+    use crate::term::cmd::{self, Done, List};
+    let mut a = S::opened();
+    while a.app.pop_cmd().is_some() {}
+    let dev = Device::default();
+    assert!(!cmd::writes(b"voice-test"));
+    assert!(cmd::writes(b"voice-test start"));
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test", false), Ok(Done::List(List::Ui))));
+    for bad in ["voice-test start trailing", "voice-test bits 0101",
+        "voice-test batch 0000000000000000000000000000000000000000000000000000000000000000000002"] {
+        assert!(cmd::run(&mut a.app, &a.s, &dev, bad.as_bytes(), false).is_err());
+        assert!(a.app.pop_cmd().is_none());
+    }
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test start", false).is_ok());
+    assert!(a.app.rx_probe_keys);
+    assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceTest(true))));
+    let batch = b"voice-test batch 0100000000000002000000000000030000000000000400000000000005000000000000";
+    assert!(cmd::run(&mut a.app, &a.s, &dev, batch, false).is_ok());
+    for n in 1..=5 {
+        assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceBits(bits)) if bits == [n,0,0,0,0,0,0]));
+    }
+    assert!(a.app.pop_cmd().is_none());
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test stop", false).is_ok());
+    assert!(matches!(a.app.pop_cmd(), Some(RadioCmd::VoiceTest(false))));
+}
+
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+#[test]
+fn voice_probe_streams_only_frozen_words_without_general_memory_access() {
+    use crate::term::cmd::{self, Done, List};
+    use ferrite_core::c4voice::probe::RT950_C4FM_PROBE as probe;
+    let mut a = S::opened();
+    while a.app.pop_cmd().is_some() {}
+    let dev = Device::default();
+    assert!(!cmd::writes(b"voice-test diag"));
+    assert!(!cmd::writes(b"voice-test output"));
+    assert!(cmd::writes(b"voice-test diag extra"));
+    assert!(cmd::writes(b"voice-test output extra"));
+    probe.start();
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag", false).is_err());
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output", false).is_err());
+    probe.discard(128, 2);
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag", false), Ok(Done::List(List::VoiceDiag))));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test diag extra", false).is_err());
+    assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output", false), Ok(Done::List(List::VoiceOutput))));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test output 20000000", false).is_err());
+    assert!(a.app.pop_cmd().is_none());
+    let mut out = cmd::Line::new();
+    let words = ferrite_core::c4voice::probe::WORDS;
+    let rows = words.div_ceil(4) as u16;
+    for row in 0..rows {
+        assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, row, &mut out));
+        let mut expected = std::format!("  {:08X} ", row * 16);
+        for word in 0..4.min(words - row as usize * 4) { expected.push_str(&std::format!(" {:08X}", probe.frozen_word(row as usize * 4 + word).unwrap())); }
+        assert_eq!(out.as_bytes(), expected.as_bytes());
+    }
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceDiag, rows, &mut out));
+    for (row, expected) in [
+        "  00000000  43564F31 00280001 00000000 00000000",
+        "  00000010  00000000 00000000 00000000 00000000",
+        "  00000020  00000000 00000000",
+    ].into_iter().enumerate() {
+        assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, row as u16, &mut out));
+        assert_eq!(out.as_bytes(), expected.as_bytes());
+    }
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, 3, &mut out));
+    probe.start();
+    assert!(cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, 0, &mut out));
+    assert_eq!(out.as_bytes(), b"voice-probe busy");
+    assert!(!cmd::list_line(&a.app, &a.s, &dev, &ferrite_core::msg::LiveAll::default(), List::VoiceOutput, 1, &mut out));
+    probe.discard(128, 2);
+    #[cfg(not(feature = "bench"))]
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"mem32 20000000 28", false).is_err());
+}
+
+#[cfg(feature = "rx-audio-probe")]
+#[test]
+fn rxprobe_cancels_before_key_actions_even_before_a_snapshot() {
+    use ferrite_core::rxprobe::Command;
+    let mut a = S::opened();
+    a.app.rx_probe_keys = true;
+    while a.app.pop_cmd().is_some() {}
+    a.app.key_down(Key::Ptt(0), a.t, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::PttDown)));
+    while a.app.pop_cmd().is_some() {}
+    a.app.key_up(Key::Ptt(0), a.t + 20, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::PttUp)));
+    while a.app.pop_cmd().is_some() {}
+    a.app.key_down(Key::Exit, a.t + 30, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Key)));
+    while a.app.pop_cmd().is_some() {}
+    a.app.knob(1, a.t + 40, &a.s);
+    assert_eq!(a.app.pop_cmd(), Some(RadioCmd::RxAudioProbe(Command::Key)));
+}
+
 #[test]
 fn survey_cancellation_preserves_a_new_reverse_setting_and_clarifier() {
     let mut a = S::opened();
@@ -454,6 +575,8 @@ fn digital_text_on_fm_vfos_and_channels_follows_the_slot_and_tuning() {
     a.app.redraw_all();
     assert!(fb.px == a.render().px);
     assert_eq!(a.lines()[1], "text \"B\"");
+    #[cfg(feature = "dv-metadata")]
+    { a.tap(Key::Digit(5)); a.tap(Key::Digit(5)); }
     a.tap(Key::Digit(5));
     assert_eq!(a.app.slot_digital_config(), None);
     assert!(a.lines()[0].starts_with("signals page=levels "));
@@ -481,6 +604,144 @@ fn digital_text_rejects_other_demodulators_and_a_disabled_slot() {
     a.app.off = 0;
     a.app.radio.keyed = Some(0);
     assert_eq!(a.app.slot_digital_config(), None);
+}
+
+#[cfg(feature = "dv-metadata")]
+fn checked_test_header() -> ferrite_core::digital::Metadata {
+    use ferrite_core::digital::{DstarHeader, Metadata};
+    Metadata::Dstar(DstarHeader { source: *b"N0TEST  ", destination: *b"CQCQCQ  ", rpt1: *b"TEST   B", rpt2: *b"TEST   G",
+        flags: [0; 3], suffix: *b"DEMO", corrected_bits: 0, inverted: false })
+}
+
+#[cfg(feature = "dv-metadata")]
+#[test]
+fn digital_metadata_selection_records_whole_headers_and_restores_route() {
+    use ferrite_core::audioout::slot_source;
+    use ferrite_core::decoders::HfDigital;
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    while a.app.pop_cmd().is_some() {}
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(HfDigital::Dstar));
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::DigitalRx { source: slot_source(0, ferrite_core::freq::mhz(145)), mode: ferrite_core::digital::RxMode::Dstar }));
+    assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
+    a.app.slot_decoded_byte(b'!');
+    assert_eq!(a.lines().len(), 1, "byte events cannot fabricate a metadata record");
+    a.app.slot_decoded_metadata(checked_test_header());
+    assert_eq!(&a.lines()[1..], ["text \"SRC N0TEST  /DEMO\"", "text \"DST CQCQCQ  \"", "text \"R1 TEST   B\"", "text \"R2 TEST   G\""]);
+    let mut fb = a.render();
+    let ferrite_core::digital::Metadata::Dstar(mut header) = checked_test_header() else { unreachable!() };
+    header.source = [0, 10, 13, 27, 255, b'A', b'B', b'C'];
+    a.app.slot_decoded_metadata(ferrite_core::digital::Metadata::Dstar(header));
+    assert_eq!(a.lines()[1], "text \"SRC ?????ABC/DEMO\"");
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px);
+    a.app.set_vfo(0, ferrite_core::freq::mhz(146));
+    a.level(50, -105);
+    assert_eq!(a.lines().len(), 1, "retuning removes the old station");
+    a.tap(Key::Digit(5));
+    assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(HfDigital::C4fm));
+    a.app.slot_decoded_metadata(checked_test_header());
+    assert_eq!(a.lines().len(), 1, "a late D-STAR event cannot appear as C4FM");
+    a.app.slot_decoded_metadata(ferrite_core::digital::Metadata::C4fm(ferrite_core::digital::C4fmHeader {
+        raw: [0x40, 0x13, 0x02, 0], frame_type: 1, data_type: 2, frame_number: 2, frame_total: 3,
+        block_number: 0, block_total: 0, callsign_type: 0, call_mode: 0, narrow: false, routing: 0,
+        internet: false, squelch_enabled: true, squelch_code: 0, inverted: false, sync_errors: 0,
+        convolution_cost: 0, golay_corrected: 0,
+    }));
+    assert_eq!(&a.lines()[1..], ["text \"FICH 40130200\"", "text \"FI 1 DT 2 CM 0\"", "text \"FN 2/3 BN 0/0\"", "text \"SQL 0\""]);
+    a.render();
+    a.tap(Key::Exit);
+    let cmds: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(cmds.contains(&RadioCmd::DigitalRx { source: 0, mode: ferrite_core::digital::RxMode::Dstar }), "leaving restores the receive route");
+    assert!(!a.app.set.aprs_mode && !a.app.set.tracker);
+    assert!(!cmds.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
+}
+
+#[cfg(feature = "dv-metadata")]
+#[test]
+fn digital_metadata_rejects_background_transmit_modes_and_non_fm() {
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    assert!(a.app.slot_digital_config().is_some());
+    for setting in 0..3 {
+        a.app.set.aprs_mode = setting == 0;
+        a.app.set.tracker = setting == 1;
+        a.app.set.pocsag_on = setting == 2;
+        a.level(50, -105);
+        assert_eq!(a.app.slot_digital_config(), None);
+        a.app.slot_decoded_metadata(checked_test_header());
+        assert_eq!(a.lines().len(), 1);
+    }
+    a.app.set.pocsag_on = false;
+    for mode in [2, crate::slot::NAM, crate::slot::WFM] {
+        a.app.slots[0].cfg.mode = mode;
+        assert_eq!(a.app.slot_digital_config(), None);
+    }
+    a.app.slots[0].cfg.mode = 1;
+    a.app.radio.data_keyed = true;
+    assert_eq!(a.app.slot_digital_config(), None);
+}
+
+#[cfg(feature = "c4fm-data")]
+#[test]
+fn c4fm_station_shows_callsigns_then_path_position_and_range() {
+    use ferrite_core::digital::{C4fmCall, Metadata};
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(433));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..4 { a.tap(Key::Digit(5)); }
+    assert_eq!(a.app.slot_digital_config().map(|c| c.0), Some(ferrite_core::decoders::HfDigital::C4fm));
+    a.render();
+    // the first frame of a transmission joined part way: its mode, and nothing invented for the rest
+    let mut call = C4fmCall { data_type: 2, ..C4fmCall::NONE };
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"... > ...\"", "text \"DN\""]);
+    call.destination = *b"*****A1b2C";
+    call.source = *b"N0TEST    ";
+    call.downlink = *b"          ";
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > ALL\"", "text \"DN\""]);
+    call.destination = *b"N0CALL-123";
+    call.downlink = *b"N0RPT     ";
+    call.position = Some((-33_005_000, -70_050_500));
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > N0CALL-123\"", "text \"DN via N0RPT\"", "text \"33.005S 70.050W FF46xx\""]);
+    a.render();
+    // with this radio's own position: one degree of latitude due north of it
+    call.position = Some((52_000_000, 0));
+    call.data_type = 3;
+    a.app.slot_decoded_from(Metadata::C4fmCall(call), Some(crate::data::Pos { lat: 510_000_000, lon: 0 }));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > N0CALL-123\"", "text \"VW via N0RPT\"", "text \"52.000N 0.000E JO02aa\"", "text \"111 km N 0 deg\""]);
+    a.render();
+    // the widest a station can be, and bytes that are no text
+    call.source = [b'N', 27, b'0', 0, 255, b'\n', b'W', b'W', b'W', b'W'];
+    call.destination = *b"WWWWWWWWWW";
+    call.downlink = *b"WWWWWWWWWW";
+    call.position = Some((-89_999_833, -179_999_833));
+    a.app.slot_decoded_from(Metadata::C4fmCall(call), Some(crate::data::Pos { lat: 899_000_000, lon: 1_799_000_000 }));
+    let lines = a.lines();
+    assert_eq!(&lines[1..4], ["text \"N?0???WWWW > WWWWWWWWWW\"", "text \"VW via WWWWWWWWWW\"", "text \"89.999S 179.999W AA00aa\""]);
+    assert_eq!(lines.len(), 5, "four rows and no more: {lines:?}");
+    a.render();
+    // another mode's page never shows it
+    a.tap(Key::Digit(5));
+    a.app.slot_decoded_metadata(Metadata::C4fmCall(call));
+    assert_eq!(a.lines().len(), 1);
 }
 
 #[test]
@@ -604,4 +865,72 @@ fn the_longest_texts_fit() {
     a.render();
     a.tap(Key::Star);
     a.render();
+}
+
+#[cfg(feature = "dv-metadata")]
+#[test]
+fn digital_route_mode_changes_at_the_same_frequency_are_not_deduplicated() {
+    use ferrite_core::{audioout::slot_source, digital::RxMode};
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    while a.app.pop_cmd().is_some() {}
+    let source = slot_source(0, ferrite_core::freq::mhz(145));
+    a.tap(Key::Digit(5));
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(commands.contains(&RadioCmd::DigitalRx { source, mode: RxMode::C4fm }));
+    a.level(200, -105);
+    assert!(!core::iter::from_fn(|| a.app.pop_cmd()).any(|c| matches!(c, RadioCmd::DigitalRx { .. })));
+    a.tap(Key::Digit(5));
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(commands.contains(&RadioCmd::DigitalRx { source: 0, mode: RxMode::Dstar }));
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(commands.contains(&RadioCmd::DigitalRx { source, mode: RxMode::Dstar }));
+}
+
+#[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+#[test]
+fn voice_af_command_is_bounded_source_bound_and_query_is_read_only() {
+    use crate::term::cmd::{self, Done};
+    use ferrite_core::{audioout::slot_source, digital::af};
+    let mut a = S::opened();
+    let dev = Device::default();
+    while a.app.pop_cmd().is_some() {}
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af 12", false).is_err());
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..4 { a.tap(Key::Digit(5)); }
+    while a.app.pop_cmd().is_some() {}
+    for bad in ["voice-test af -1", "voice-test af 16", "voice-test af 256", "voice-test af 1.0", "voice-test af 12 extra"] {
+        assert!(cmd::writes(bad.as_bytes()));
+        assert!(cmd::run(&mut a.app, &a.s, &dev, bad.as_bytes(), false).is_err());
+        assert!(a.app.pop_cmd().is_none());
+    }
+    af::session(false);
+    assert!(!cmd::writes(b"voice-test af"));
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af", false).is_err());
+    for level in 0..=15u8 {
+        assert!(af::choose(level)); // Radio-owner observation supplied to the UI test.
+        assert!(matches!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af", false), Ok(Done::Said(_))));
+        assert!(a.app.pop_cmd().is_none());
+        let line = std::format!("voice-test af {level}");
+        assert!(cmd::run(&mut a.app, &a.s, &dev, line.as_bytes(), false).is_ok());
+        assert_eq!(a.app.pop_cmd(), Some(RadioCmd::C4fmAf { source: slot_source(0, ferrite_core::freq::mhz(145)), level }));
+        assert_eq!(af::chosen(), Some(level));
+    }
+    a.app.radio.keyed = Some(0);
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af 12", false).is_err());
+    a.app.radio.keyed = None;
+    a.app.slots[0].cfg.mode = 2;
+    assert!(cmd::run(&mut a.app, &a.s, &dev, b"voice-test af 12", false).is_err());
+    assert!(a.app.pop_cmd().is_none());
+    af::session(false);
 }

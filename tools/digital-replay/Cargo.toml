@@ -1,0 +1,16 @@
+[package]
+name = "rt950-digital-replay"
+version = "0.1.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+udstar = { path = "../../overlay/digimodes/udstar" }
+uc4fm = { path = "../../overlay/digimodes/uc4fm", features = ["payload"] }
+
+[profile.release]
+opt-level = 3
+

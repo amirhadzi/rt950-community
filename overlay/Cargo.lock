@@ -432,9 +432,12 @@ dependencies = [
  "serde_json",
  "sgp4",
  "uafsk",
+ "uc4fm",
  "udsc",
  "udsp",
+ "udstar",
  "uflex",
+ "umvoice",
  "upocsag",
  "usstv",
 ]
@@ -1352,6 +1355,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "uc4fm"
+version = "0.1.0"
+
+[[package]]
 name = "udsc"
 version = "0.1.0"
 dependencies = [
@@ -1362,6 +1369,10 @@ dependencies = [
 
 [[package]]
 name = "udsp"
+version = "0.1.0"
+
+[[package]]
+name = "udstar"
 version = "0.1.0"
 
 [[package]]
@@ -1407,6 +1418,10 @@ dependencies = [
  "uafsk",
  "udsp",
 ]
+
+[[package]]
+name = "umvoice"
+version = "0.1.0"
 
 [[package]]
 name = "unicode-ident"

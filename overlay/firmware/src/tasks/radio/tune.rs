@@ -54,6 +54,8 @@ impl Radio {
         if self.path.rx_now() == want {
             return;
         }
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
         crate::tasks::dsp::set_pager_route(None);
         let mut s = Steps::default();
         let _ = self.path.rx(want, cause, now_ms() as u32, &mut s); // refused: stays as it is
@@ -99,6 +101,8 @@ impl Radio {
         if !self.has(n) || self.tuned[n as usize] == want && (want.is_some() || asleep || kept) {
             return None;
         }
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
         // The next completed home audio decision acknowledges which tuned chip feeds PA2 after this change.
         crate::tasks::dsp::pager_retuning(n);
         #[cfg(feature = "hacker")]
@@ -192,6 +196,10 @@ impl Radio {
         // CAL-12: the chip tunes the word with the factory crystal trim; everything else keeps `f`.
         // APRS-55: the APRS slot's FM receive gets the data set-up; any other tune puts the voice one back.
         let data = (s as usize) < SLOTS && self.aprs_slots & 1 << s != 0 && !slot.am;
+        #[cfg(feature = "dv-metadata")]
+        let flat = ferrite_core::digital::flat_receive(self.digital_rx, s, f, slot.am);
+        #[cfg(feature = "dv-metadata")]
+        let data = data || flat;
         let setup = RxSetup { freq: self.sqcal.rx_word(f), narrow: slot.narrow, am: slot.am, rx_tone: slot.rx_tone, rx_tail: slot.rx_tail, data };
         // SQL-1: stock's thresholds for this frequency and the slot's level (stock writes them at each receive
         // setup); only when they differ from what the chip has; before receive on (SQL-18.9).
@@ -210,6 +218,21 @@ impl Radio {
         if self.data_rx[n as usize] != Some(data) {
             radio_chip::rx_data(&mut self.chip(n), data);
             self.data_rx[n as usize] = Some(data);
+        }
+        // Gain-only digital comparison; a light retune may leave data=true for APRS.
+        #[cfg(feature = "dv-metadata")]
+        {
+            let mode = flat.then_some(self.digital_mode);
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            {
+                let level = ferrite_core::digital::af::chosen().unwrap_or(ferrite_core::digital::af::DEFAULT);
+                let _ = radio_chip::rx_digital_gain_at(&mut self.chip(n), mode, level);
+                if mode == Some(ferrite_core::digital::RxMode::C4fm) {
+                    let _ = ferrite_core::digital::af::choose(level);
+                }
+            }
+            #[cfg(not(all(feature = "c4fm-speech", feature = "rx-audio-probe")))]
+            radio_chip::rx_digital_gain(&mut self.chip(n), mode);
         }
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench")]
@@ -356,6 +379,10 @@ impl Radio {
 
     /// Something running that keeps the engines ticking fast: a slot sharing the chips, or a scan.
     pub(super) fn busy(&self) -> bool {
+        #[cfg(feature = "c4fm-speech")]
+        if crate::tasks::speech::source() != 0 { return true; }
+        #[cfg(feature = "rx-audio-probe")]
+        if self.rx_probe.active() { return true; }
         let set = self.watch_set | 1 << self.active;
         let xb = {
             #[cfg(feature = "tx")]
@@ -435,6 +462,8 @@ impl Radio {
 
     /// Whichever chip has `slot` tunes it again on the next tick.
     pub(super) fn retune(&mut self, slot: u8) {
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
         for t in &mut self.tuned {
             if t.is_some_and(|(s, _)| s == slot) {
                 *t = Some((slot, 0)); // a frequency no slot has: the next tick's tune_chip sees a change

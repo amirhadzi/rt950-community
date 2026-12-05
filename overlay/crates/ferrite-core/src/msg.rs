@@ -47,6 +47,19 @@ pub enum RadioCmd {
     /// The APRS slot, a bit per slot (C while APRS mode, KISS or beacons hold it): its squelch listens with the
     /// open delay at 0 (SQL-17, decision 181).
     AprsSlot(u8),
+    /// Receive-only discriminator route for one exact slot/frequency; zero restores its normal filters.
+    #[cfg(feature = "dv-metadata")]
+    DigitalRx { source: u32, mode: crate::digital::RxMode },
+    /// Bounded DAC/speaker experiment on the already selected receive-only flat route.
+    #[cfg(feature = "rx-audio-probe")]
+    RxAudioProbe(crate::rxprobe::Command),
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    VoiceTest(bool),
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    VoiceBits([u8; 7]),
+    /// Bounded session-only AF DAC level on this exact active C4FM receive source.
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    C4fmAf { source: u32, level: u8 },
     /// Start or stop scanning in a slot.
     Scan { slot: u8, on: bool },
     /// SCAN-27 (ferrite#83): a range preset for the slot's next scan, a part at a time (a command is 8 bytes):
@@ -300,6 +313,10 @@ pub struct SameDecoded {
 /// To the DSP task: which decoder runs in the shared slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DspCmd {
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    VoiceTest(bool),
+    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+    VoiceBits([u8; 7]),
     /// Receive paging audio from slot C at the selected speed (zero releases it).
     Pager(u16),
     /// What the APRS task wants in the decoder slot (AFSK or off).
@@ -522,6 +539,8 @@ impl FlexStages {
 /// All three slots, published by the Radio task as one snapshot; [`Live`] stays the single-receiver view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiveAll {
+    #[cfg(feature = "rx-audio-probe")]
+    pub rx_probe: crate::rxprobe::Status,
     pub slots: [SlotLive; SLOTS],
     pub rx_asleep: bool,
     pub chips: u8,
@@ -1204,6 +1223,8 @@ pub struct Device {
     /// longest run of the Radio and input executors above it while capturing, us, and their runs over 1.5 ms; the last
     /// capture's squelch lag, tick period and first data, ms (APRS-56.4): the readback's `decode` line.
     pub decode: [u32; 18],
+    #[cfg(feature = "c4fm-speech")]
+    pub voice: [u32; 12],
     /// SAFE-8.2 (decision 364): what this start follows: 0 an ordinary start, 1 a hang (the watchdog), else the
     /// fault's address (the high bit set when unknown); and the restarts in a row. The readback's `restart` line.
     pub restart: [u32; 2],

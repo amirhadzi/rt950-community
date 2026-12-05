@@ -63,8 +63,35 @@ BANDS = ("6canvas8band_out", "6canvas9band_over", "6canvas8band_rec", "6canvas5f
 # Keep this exclusion under that entry point only; ordinary display drawing still includes its buffers.
 # Revisit this invariant if another firmware caller of render_texts is added (the other callers are tests).
 NOT_UNDER = {"6canvas5fresh": BANDS[:2], "3App12render_texts": BANDS[:3], **{b: BANDS for b in BANDS[:3]}}
+# remote.rs: remote_unkey takes the remote state, then calls press(..., false).
+# press therefore calls key_up, never key_down. Unlike drawing exclusions this
+# argument context holds for every caller/task, including the unrestricted report.
+CALL_CONTEXT = {"3App12remote_unkey": ("3App8key_down",)}
+
+# canvas::Rec rejects a fifth nested OP_BAND (REC_MAX_DEPTH = 4). The outer
+# invocation plus four nested records gives at most five simultaneous frames
+# of each parser/replayer. Raw recording bytes are produced only by canvas's
+# structured helpers; they are not external input. Keep this bound paired with
+# the source invariant and its depth/fallback tests, not with particular screens.
+REC_MAX_DEPTH = 4
+RECURSION_LIMITS = {"6canvas6replay": REC_MAX_DEPTH + 1, "2Rd2op": REC_MAX_DEPTH + 1,
+                    # term.rs: Con::Start changes to Run before its sole self-call.
+                    "4Term7console": 2,
+                    # info.rs: u32 n is divided by 1000 before each self-call.
+                    "7screens4info7grouped": 4,
+                    # gfx.rs: the child uses BLACK, which is never outlined;
+                    # frame/frame_r only fill thin sides and cannot restart it.
+                    "3gfx3Gfx4fill": 2, "3gfx3Gfx6fill_r": 2,
+                    # msgs.rs: resolved() removes UNSET/idempotently fixes flags.
+                    "7ComposeNtB8_4View6render": 2,
+                    # log.rs: selection correction picks an existing row.
+                    "3LogNtB7_4View6render": 2,
+                    # acars.rs: resolve UNCHECKED, then correct hidden selection.
+                    "5AcarsNtB7_4View6render": 3}
 
 HDR = re.compile(r"^([0-9a-f]+) <(.+)>:$")
+BRANCHES = {"b", "beq", "bne", "bcs", "bhs", "bcc", "blo", "bmi", "bpl", "bvs", "bvc", "bhi", "bls", "bge", "blt", "bgt", "ble"}
+CONDITIONS = {b[1:] for b in BRANCHES if b != "b"}
 
 
 def regs(args):
@@ -83,18 +110,46 @@ def regs(args):
 
 
 def functions(elf):
+    symbols = subprocess.run(["arm-none-eabi-readelf", "-Ws", elf], capture_output=True, text=True, check=True).stdout
+    sizes = {}
+    for line in symbols.splitlines():
+        fields = line.split()
+        if len(fields) >= 8 and fields[3] == "FUNC" and fields[6] != "UND":
+            size = int(fields[2], 0) if fields[2].startswith("0x") else int(fields[2])
+            if size:
+                sizes.setdefault(int(fields[1], 16) & ~1, set()).add(size)
+    bounds = {a: a + next(iter(v)) for a, v in sizes.items() if len(v) == 1}
     out = subprocess.run(["arm-none-eabi-objdump", "-d", "--no-show-raw-insn", elf], capture_output=True, text=True, check=True).stdout
-    funcs, cur = {}, None
+    funcs, cur, restored, restore_start = {}, None, 0, None
+    direct_entries = set()
     for line in out.splitlines():
         m = HDR.match(line)
         if m:
-            cur = {"name": m.group(2), "addr": int(m.group(1), 16), "frame": 0, "calls": set()}
+            a = int(m.group(1), 16)
+            cur = {"name": m.group(2), "addr": a, "frame": 0, "calls": set(), "self_grows": False, "self_tails": [], "end": bounds.get(a)}
             funcs[cur["addr"]] = cur
+            restored = 0
+            restore_start = None
             continue
+        address = re.match(r"\s*([0-9a-f]+):", line)
+        if cur is not None and address and cur["end"] is not None and int(address[1], 16) >= cur["end"]:
+            continue  # proven linker fill outside the ELF STT_FUNC extent
         parts = line.split("\t")
         if cur is None or len(parts) < 2:
             continue
         ins, args = parts[1].strip(), parts[2].strip() if len(parts) > 2 else ""
+        base = ins.split(".")[0]
+        linked = base in ("bl", "blx") or any(base == call + cond for call in ("bl", "blx") for cond in CONDITIONS)
+        restore = 0
+        if base in ("pop", "ldmia", "ldmfd") and (base == "pop" or args.startswith("sp!")):
+            restore = 4 * regs(args)[0]
+        elif base == "vpop":
+            n, d = regs(args)
+            restore = (8 if d else 4) * n
+        elif base == "add" and re.match(r"sp, (sp, )?#", args):
+            restore = int(re.search(r"#(\d+)", args).group(1))
+        elif base in ("ldr", "str", "ldrd", "strd", "ldrb", "strb", "ldrh", "strh", "ldrsb", "ldrsh") and re.search(r"\[sp\], #(\d+)", args):
+            restore = int(re.search(r"\[sp\], #(\d+)", args).group(1))
         if ins.startswith("push") or ins.startswith("stmdb") and args.startswith("sp!"):
             cur["frame"] += 4 * regs(args)[0]
         elif ins.startswith("vpush"):
@@ -102,40 +157,75 @@ def functions(elf):
             cur["frame"] += (8 if d else 4) * n
         elif ins.startswith("sub") and re.match(r"sp, (sp, )?#", args):
             cur["frame"] += int(re.search(r"#(\d+)", args).group(1))
-        elif ins.startswith("bl") and not ins.startswith("blx") or ins in ("b.w", "b"):
-            m2 = re.match(r"([0-9a-f]+) <", args)
+        elif re.search(r"\[sp, #-(\d+)\]!", args):
+            cur["frame"] += int(re.search(r"\[sp, #-(\d+)\]!", args).group(1))
+        elif linked or base in BRANCHES or base in ("cbz", "cbnz"):
+            m2 = re.search(r"(?:^|,\s*)([0-9a-f]+) <", args)
             if m2:
-                cur["calls"].add(int(m2.group(1), 16))
+                target = int(m2.group(1), 16)
+                cur["calls"].add(target)
+                direct_entries.add(target)
+                if target == cur["addr"]:
+                    if linked:
+                        cur["self_grows"] = True
+                    else:
+                        cur["self_tails"].append((restore_start, int(address[1], 16), restored))
+        if restore:
+            if restored == 0:
+                restore_start = int(address[1], 16)
+            restored += restore
+        else:
+            restored, restore_start = 0, None
     for f in funcs.values():
-        f["calls"] = {t for t in f["calls"] if t in funcs and t != f["addr"]}
+        for start, tail, restored in f["self_tails"]:
+            # A byte total is insufficient if another direct branch can enter
+            # after the first restore, including directly at the self-tail.
+            # Targets at the first restore execute the complete epilogue.
+            complete = start is not None and restored == f["frame"]
+            if f["frame"] and (not complete or any(start < t <= tail for t in direct_entries)):
+                f["self_grows"] = True
+        # Keep linked calls and self branches without a complete immediately
+        # preceding unconditional epilogue with no alternate entry partway in.
+        # Only proven restored tails/zero-frame loops vanish.
+        f["calls"] = {t for t in f["calls"] if t in funcs and (t != f["addr"] or f["self_grows"])}
     return funcs
 
 
 def deepest(funcs, root, skip=(), not_under=None):
     """The deepest path from `root`, leaving out `skip`; `not_under`: names left out below a function named so."""
     memo, onpath = {}, set()
+    limits = tuple(RECURSION_LIMITS.items())
+    contexts = {**CALL_CONTEXT, **(not_under or {})}
 
-    def go(a, under):
-        if (a, under) in memo:
-            return memo[(a, under)]
-        if a in onpath:  # recursion: not followed again
-            return 0, []
-        onpath.add(a)
-        for k, v in (not_under or {}).items():
+    def go(a, under, counts):
+        if "end" in funcs[a] and funcs[a]["end"] is None:
+            raise ValueError("missing or ambiguous ELF function extent at " + funcs[a]["name"])
+        for k, v in contexts.items():
             if k in funcs[a]["name"]:
                 under = under | frozenset(v)
+        key = (a, under, counts)
+        if key in memo:
+            return memo[key]
+        for i, (name, limit) in enumerate(limits):
+            if name in funcs[a]["name"]:
+                if counts[i] == limit:
+                    return 0, []
+                counts = counts[:i] + (counts[i] + 1,) + counts[i + 1:]
+        if key in onpath:
+            raise ValueError("unbounded call cycle at " + funcs[a]["name"])
+        onpath.add(key)
         best = (0, [])
-        for t in funcs[a]["calls"]:
+        for t in sorted(funcs[a]["calls"], key=lambda t: funcs[t]["name"]):
             if any(s in funcs[t]["name"] for s in skip) or any(s in funcs[t]["name"] for s in under):
                 continue
-            d = go(t, under)
+            d = go(t, under, counts)
             if d[0] > best[0]:
                 best = d
-        onpath.discard(a)
-        memo[(a, under)] = (funcs[a]["frame"] + best[0], [a] + best[1])
-        return memo[(a, under)]
+        onpath.remove(key)
+        memo[key] = (funcs[a]["frame"] + best[0], [a] + best[1])
+        return memo[key]
 
-    return go(root, frozenset())
+    return go(root, frozenset(), (0,) * len(limits))
 
 
 def short(name):

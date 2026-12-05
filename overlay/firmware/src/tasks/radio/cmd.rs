@@ -21,6 +21,12 @@ impl Radio {
         let now = now_ms() as u32;
         // The single-receiver command is the active slot's tune.
         let c = if let RadioCmd::Tune(freq) = c { RadioCmd::TuneSlot { slot: self.active, freq } } else { c };
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_before_command(&c);
+        #[cfg(feature = "rx-audio-probe")]
+        if !ferrite_core::rxprobe::compatible(&c, self.digital_rx, self.digital_mode) {
+            self.rxprobe_stop(ferrite_core::rxprobe::Stop::Command);
+        }
         self.lease.note(&c, now); // MODE-3
         // Channel scans: the set, priorities, resume rule, start, and the frequencies the UI answers with; one
         // a stopped scan waited for is tuned now.
@@ -30,6 +36,14 @@ impl Radio {
             self.scan_look(i); // SCAN-28
         }
         match c {
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            RadioCmd::VoiceTest(on) => self.voice_test(on),
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            RadioCmd::VoiceBits(bits) => self.voice_bits(bits),
+            #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+            RadioCmd::C4fmAf { source, level } => self.c4fm_af(source, level),
+            #[cfg(feature = "rx-audio-probe")]
+            RadioCmd::RxAudioProbe(command) => self.rxprobe_command(command),
             RadioCmd::ScanChans { slot, .. } => {
                 self.chans_start(slot as usize % SLOTS); // SCAN-28
                 let sl = &mut self.live.slots[slot as usize % SLOTS];
@@ -81,6 +95,30 @@ impl Radio {
                 self.aprs_slots = m;
                 if self.path.keyed().is_none() {
                     (0..SLOTS as u8).filter(|s| changed & 1 << s != 0).for_each(|s| self.retune(s));
+                }
+            }
+            #[cfg(feature = "dv-metadata")]
+            RadioCmd::DigitalRx { source, mode } => {
+                if self.digital_rx != source || self.digital_mode != mode {
+                    crate::tasks::hf_digital::set_source(None);
+                    let old = self.digital_rx;
+                    self.digital_rx = source;
+                    self.digital_mode = mode;
+                    #[cfg(all(feature = "c4fm-speech", feature = "rx-audio-probe"))]
+                    ferrite_core::digital::af::session(source != 0 && mode == ferrite_core::digital::RxMode::C4fm);
+                    if self.path.keyed().is_none() {
+                        // Reapply the existing receive recipe. On exit the slot's APRS/voice
+                        // filters are restored without changing its stored settings.
+                        for slot in 0..SLOTS as u8 {
+                            let freq = self.slots[slot as usize].rx_freq();
+                            let id = ferrite_core::audioout::slot_source(slot, freq);
+                            if id == old || id == source { self.retune(slot); }
+                        }
+                        if source != 0 {
+                            let wake = self.save.activity(now_ms());
+                            self.apply(wake).await;
+                        }
+                    }
                 }
             }
             RadioCmd::PauseWatch(secs) => self.watcher.pause(now, secs),

@@ -534,6 +534,33 @@ fn aprs_flag_decodes_on_its_slot() {
 }
 
 #[test]
+fn aprs_rx_only_memory_routes_afsk_capture_on_the_active_slot() {
+    let mut a = A::new();
+    let mut ch = crate::chan::channel(5, crate::chan::NO_ZONE, a.app.aprs_freq(), "APRS RX", crate::slot::DEFAULT_CFG);
+    ch.flags |= crate::chan::FLAG_APRS | crate::chan::FLAG_RX_ONLY;
+    a.app.slots[1].ch = Some(ch);
+    a.app.slots[1].vfo_mode = false;
+    a.app.active = 1;
+    a.tick();
+    assert!(a.cmds().contains(&RadioCmd::AprsSlot(0b010)));
+    assert!(a.app.rx_only(1));
+    assert_eq!(a.app.aprs_sending(), crate::aprs_live::Sending::Nothing);
+
+    a.tick();
+    assert!(!a.cmds().contains(&RadioCmd::AprsSlot(0b010)));
+
+    a.app.active = 0;
+    a.tick();
+    assert!(a.cmds().contains(&RadioCmd::AprsSlot(0)));
+
+    a.app.active = 1;
+    a.app.set_pager(true);
+    a.tick();
+    assert!(a.cmds().contains(&RadioCmd::AprsSlot(0b100)));
+    assert_eq!(a.app.aprs_sending(), crate::aprs_live::Sending::Nothing);
+}
+
+#[test]
 fn pager_retunes_c_and_blocks_aprs_receive_and_send() {
     let mut a = A::new();
     let mut ch = crate::chan::channel(5, crate::chan::NO_ZONE, a.app.aprs_freq(), "APRS", crate::slot::DEFAULT_CFG);

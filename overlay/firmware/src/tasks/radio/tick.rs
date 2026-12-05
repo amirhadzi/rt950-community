@@ -65,6 +65,10 @@ impl Radio {
     }
 
     pub(super) async fn tick(&mut self) {
+        #[cfg(feature = "c4fm-speech")]
+        self.speech_tick();
+        #[cfg(feature = "rx-audio-probe")]
+        self.rxprobe_tick();
         for slot in &mut self.live.slots {
             slot.rssi_valid = false;
         }
@@ -78,6 +82,8 @@ impl Radio {
         // SQL-1: the calibration's squelch tables, once the UI task has read them: every tuned chip again; with
         // a factory crystal trim (CAL-12), its frequency too.
         if let Some(c) = crate::chan::SQ_CAL.try_take() {
+            #[cfg(feature = "rx-audio-probe")]
+            self.rxprobe_stop(ferrite_core::rxprobe::Stop::Route);
             let retune = c.trim() != self.sqcal.trim();
             self.sqcal = c;
             for n in 0..2u8 {
@@ -470,6 +476,22 @@ impl Radio {
             si_on: self.si.mode().is_some(),
         };
         let ferrite_core::audioout::Out { audio_chip, decode_chip } = ferrite_core::audioout::home(&home);
+        // The selected metadata reader needs continuous discriminator samples even with
+        // squelch shut. It never claims a different frequency, shared broadcast audio or TX.
+        #[cfg(feature = "dv-metadata")]
+        let flat_chip = (0..2u8).find(|&n| !home.si_on && self.tuned[n as usize].is_some_and(|(slot, freq)| {
+            self.slots.get(slot as usize).is_some_and(|s| self.user_off & 1 << slot == 0
+                && ferrite_core::digital::flat_receive(self.digital_rx, slot, freq, s.am)
+                && self.rx_set[n as usize].is_some_and(|rx| rx.data)
+                && self.path.rx_now() == Rx::Bk(Sel::rx(freq)))
+        }));
+        #[cfg(all(feature = "dv-metadata", feature = "bench"))]
+        let flat_chip = flat_chip.filter(|_| self.rxaf.is_none() && self.rxif.is_none() && self.holds.iter().all(|h| h.0 == 0));
+        #[cfg(not(feature = "dv-metadata"))]
+        let flat_chip: Option<u8> = None;
+        let decode_chip = flat_chip.or(decode_chip);
+        // Do not play unvoiced 4800-symbol data from the shared route on the speaker.
+        let audio_chip = audio_chip.filter(|_| flat_chip.is_none());
         // The reserved FM receiver can feed PA2 continuously with the speaker off. Pause if
         // another slot needs the shared audio line, or the RF switch moved to another band.
         let pager_chip = (0..2u8).find(|&n| pager && !home.si_on && self.aprs_slots & 4 != 0
@@ -507,7 +529,8 @@ impl Radio {
                 .filter(|&(s, _)| self.slots.get(s as usize).is_some_and(|sl| !sl.am));
             #[cfg(feature = "bench")]
             let slot = slot.filter(|_| self.rxaf.is_none_or(|r| r >> 12 == 0) && !self.holds.iter().any(|h| h.0 == 0x47));
-            let source = decode_chip.zip(slot.map(|(slot, freq)| ferrite_core::audioout::slot_source(slot, freq)));
+            let source = decode_chip.zip(slot.map(|(slot, freq)| ferrite_core::audioout::slot_source(slot, freq)))
+                .map(|(chip, source)| (chip, source, flat_chip == Some(chip)));
             if crate::tasks::hf_digital::source().0 != source {
                 crate::tasks::hf_digital::set_source(None); // no samples during the mux switch
             }
@@ -523,6 +546,7 @@ impl Radio {
                 };
                 #[cfg(not(feature = "bench"))]
                 let normal = AfOut::Normal;
+                let normal = if flat_chip == Some(n) { AfOut::Raw(9) } else { normal };
                 // TERM-42.3: a bench `bk hold 47 6142` keeps the listening chip's audio on to the decoders (PA2, the
                 // raw stream) whatever is heard: with the slot muted, a silent recording. The speaker isn't touched.
                 #[cfg(feature = "bench")]
@@ -577,6 +601,8 @@ impl Radio {
         let busy = self.live.slots.iter().any(|s| s.squelch_open || s.scanning) || broadcast && others || rise.iter().any(|&r| r);
         #[cfg(feature = "hacker")]
         let busy = busy || self.pulse.due.is_some();
+        #[cfg(feature = "dv-metadata")]
+        let busy = busy || self.digital_rx != 0;
         // SQL-8: the squelch opening or closing holds the receiver on for 10 s.
         let a = self.save.squelch(now_ms(), self.live.slots.iter().any(|s| s.squelch_open));
         self.apply(a).await;

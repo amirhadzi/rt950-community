@@ -3,8 +3,9 @@
 //! is written once per redraw, so the panel never shows a blank between two layers. On the radio's bus that
 //! blank flickers (found on the black radio, Oct 12, 2026).
 //!
-//! The band is on the stack: [`BAND_PX`] pixels (3.75 KB), in a function never inlined ([`band_out`],
-//! [`band_over`]), so it is there only while a band is drawn: inlined, every drawing function that calls these kept
+//! Bands use up to [`BAND_PX`] pixels (3.75 KB) on the stack, with smaller buffers for recorded drawing.
+//! The buffer owners are never inlined ([`band_out`], [`band_rec`], [`band_over`]), so their buffers are present
+//! only while a band is drawn: inlined, every drawing function that calls these kept
 //! its own copy for its whole run, and a redraw nests several (render, the screen, a card, a widget: ~30 KB of
 //! stack measured on the radio, SBAR-23). The drawing runs once per band, so a taller region costs drawing time,
 //! not bus time.
@@ -229,8 +230,16 @@ fn ran() {
 /// The most of a band buffer a region's recording may take, in pixels (DISP-29): half, so a large home card (about
 /// 1 KB of recording) still leaves six rows a band.
 const REC_MAX_PX: usize = BAND_PX / 2;
+/// Maximum nested OP_BAND records. Rd::op and replay need at most this plus
+/// their outer invocation on the stack (also accounted for by stackcheck.py).
+/// Deeper drawings use the existing per-band fallback, with the same pixels.
+const REC_MAX_DEPTH: u8 = 4;
 
-/// A region's drawing, recorded once and replayed (DISP-29). The drawing code above the primitives (a card's texts,
+/// A region's drawing, recorded once and replayed (DISP-29). Its bytes are made
+/// only by the structured helpers below: region is the sole OP_BAND/OP_END
+/// writer and pairs successful enter/leave calls. The buffer is private and is
+/// never filled from received data. This enforces REC_MAX_DEPTH for Rd/replay.
+/// The drawing code above the primitives (a card's texts,
 /// hashes and layout, in the slow flash on the radio) then runs once per region, not once per band: a home card is
 /// 9 to 16 bands, and running it per band was most of a SLOT redraw's 140 ms (Oct 23, 2026). Only the primitives
 /// are recorded ([`crate::gfx::Gfx`]'s fill, rounded fill and frame, text and masks, and nested [`banded`]
@@ -243,6 +252,7 @@ pub struct Rec<'a> {
     over: bool,
     /// The panel's [`Panel::input_pending`] as the recording began (a new screen's long drawing stops for input).
     pending: bool,
+    depth: u8,
 }
 
 /// Where the primitives go while a region records ([`Panel::rec`]).
@@ -251,6 +261,9 @@ pub trait Record {
     fn put(&mut self, b: &[u8]);
     /// Give the recording up.
     fn fail(&mut self);
+    /// Begin/end a nested region. A refused entry makes this recording unusable.
+    fn enter(&mut self) -> bool;
+    fn leave(&mut self);
 }
 
 const OP_FILL: u8 = 0;
@@ -274,6 +287,17 @@ impl Record for Rec<'_> {
     }
     fn fail(&mut self) {
         self.over = true;
+    }
+    fn enter(&mut self) -> bool {
+        if self.over || self.depth == REC_MAX_DEPTH {
+            self.over = true;
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+    fn leave(&mut self) {
+        self.depth -= 1;
     }
 }
 
@@ -326,10 +350,18 @@ impl dyn Record + '_ {
         self.put(&bg.to_le_bytes());
     }
 
-    fn band(&mut self, x: i32, y: i32, w: i32, h: i32, bg: u16) {
+    fn band(&mut self, x: i32, y: i32, w: i32, h: i32, bg: u16) -> bool {
+        if !self.enter() {
+            return false;
+        }
         self.put(&[OP_BAND]);
         self.put_i(&[x, y, w, h]);
         self.put(&bg.to_le_bytes());
+        true
+    }
+    fn end_band(&mut self) {
+        self.put(&[OP_END]);
+        self.leave();
     }
 }
 
@@ -536,10 +568,12 @@ fn region<P: Panel>(lcd: &mut P, x: i32, y: i32, w: i32, h: i32, bg: u16, draw: 
     }
     if let Some(r) = lcd.rec() {
         // inside a recording: the region, its drawing, its end (DISP-29)
-        r.band(x, y, w, h, bg);
+        let entered = r.band(x, y, w, h, bg);
         draw(&mut thru(lcd));
-        if let Some(r) = lcd.rec() {
-            r.put(&[OP_END]);
+        if entered {
+            if let Some(r) = lcd.rec() {
+                r.end_band();
+            }
         }
         return;
     }
@@ -559,10 +593,12 @@ enum Src<'a> {
 /// [`banded`]'s bands: the buffer, and the recording at its start, live in this frame alone.
 #[inline(never)]
 fn band_out(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, draw: &mut dyn FnMut(&mut Band)) {
-    let mut buf = [0u16; BAND_PX];
+    // Keep all REC_MAX_PX recording capacity, with at least two full-width
+    // pixel rows left even for the largest accepted recording.
+    let mut buf = [0u16; REC_MAX_PX + 2 * crate::panel::W as usize];
     // SAFETY: the first REC_MAX_PX pixels as bytes (u8 has no alignment, and any bytes are valid u16s after).
     let bytes = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), REC_MAX_PX * 2) };
-    let mut rec = Rec { buf: bytes, n: 0, over: !single_pass(), pending: false };
+    let mut rec = Rec { buf: bytes, n: 0, over: !single_pass(), pending: false, depth: 0 };
     if !rec.over {
         ran();
         let t0 = crate::prof::now();
@@ -586,7 +622,9 @@ fn band_rec(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, rec: &
     if w <= 0 || h <= 0 {
         return;
     }
-    let mut buf = [0u16; BAND_PX];
+    // This buffer holds pixels only, unlike band_out's shared recording/pixels.
+    // Smaller bands leave room for the explicitly bounded recorded recursion.
+    let mut buf = [0u16; BAND_PX / 2];
     bands(lcd, &mut buf, x, y, w, h, bg, Src::Rec(rec));
 }
 
@@ -595,6 +633,8 @@ fn band_rec(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, rec: &
 static BAND_HOOK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 /// Decision 360: [`BAND_HOOK`]'s function, set once at start-up.
+/// It may retime the bus between completed transfers, but must not draw or
+/// change the panel's address window while a region's pixel stream is open.
 pub fn set_band_hook(f: fn()) {
     BAND_HOOK.store(f as usize, core::sync::atomic::Ordering::Relaxed);
 }
@@ -618,6 +658,13 @@ fn bands(lcd: &mut dyn Panel, px: &mut [u16], x: i32, y: i32, w: i32, h: i32, bg
     let mut by = y;
     let mut at = RleCache::default();
     let tb = crate::prof::now();
+    // These chunks are consecutive full rows. One window avoids another 11
+    // command/address bytes for every smaller stack buffer. Off-screen regions
+    // keep per-band windows: the physical panel clips windows, not pixel data.
+    let stream = x >= 0 && y >= 0 && w <= crate::panel::W - x && h <= crate::panel::H - y;
+    if stream {
+        lcd.window(x, y, x + w - 1, y + h - 1);
+    }
     while by < y + h {
         let bh = rows.min(y + h - by);
         let n = (w * bh) as usize;
@@ -635,7 +682,9 @@ fn bands(lcd: &mut dyn Panel, px: &mut [u16], x: i32, y: i32, w: i32, h: i32, bg
             }
         }
         let t0 = crate::prof::now();
-        lcd.window(x, by, x + w - 1, by + bh - 1);
+        if !stream {
+            lcd.window(x, by, x + w - 1, by + bh - 1);
+        }
         lcd.push_buf(&px[..n]);
         crate::prof::add(crate::prof::PUSH, t0);
         band_hook();
@@ -668,7 +717,7 @@ pub fn fresh(lcd: &mut dyn Panel, x: i32, y: i32, w: i32, h: i32, bg: u16, draw:
         return false;
     }
     let mut buf = [0u8; BAND_PX * 2];
-    let mut rec = Rec { buf: &mut buf, n: 0, over: false, pending: lcd.input_pending() };
+    let mut rec = Rec { buf: &mut buf, n: 0, over: false, pending: lcd.input_pending(), depth: 0 };
     ran();
     let t0 = crate::prof::now();
     draw(&mut thru(&mut rec));
@@ -989,6 +1038,127 @@ mod tests {
             b.push(1, 1);
         }));
         assert!(fb.px == before, "refused: nothing drawn");
+    }
+
+    fn nested_regions(p: &mut Band, depth: u8) {
+        if depth == 0 {
+            p.fill(5, 45, 80, 15, crate::gfx::LINE);
+            p.fill_r(15, 65, 90, 50, 5, crate::gfx::DIM);
+            p.text4(10, 145, b"12345", &DIG_28, 0xFFFF, 0x0841);
+        } else {
+            banded(p, 0, 40, 240, 120, 0x0841, |b| nested_regions(b, depth - 1));
+        }
+    }
+
+    #[test]
+    fn recorded_depth_limit_preserves_pixels_and_fallback() {
+        for theme in [crate::theme::DARK, crate::theme::DAYLIGHT, crate::theme::NIGHT_RED, crate::theme::CYBERPUNK] {
+            crate::theme::set(theme);
+            depth_limit_pixels();
+        }
+        crate::theme::set(crate::theme::DARK);
+    }
+
+    fn depth_limit_pixels() {
+        for depth in [REC_MAX_DEPTH, REC_MAX_DEPTH + 1, REC_MAX_DEPTH + 4] {
+            let draw = |p: &mut dyn Panel| nested_regions(&mut direct(p), depth);
+            let runs = banded_vs_direct("nested depth", &draw);
+            assert_eq!(runs == 1, depth <= REC_MAX_DEPTH, "depth {depth}");
+
+            let mut want = noisy();
+            Gfx::fill(&mut want as &mut dyn Panel, 0, 40, 240, 120, 0x0841);
+            draw(&mut want);
+            let mut got = noisy();
+            let before = got.px.clone();
+            let accepted = fresh(&mut got, 0, 40, 240, 120, 0x0841, &mut |b| nested_regions(b, depth));
+            assert_eq!(accepted, depth <= REC_MAX_DEPTH);
+            if !accepted {
+                assert!(got.px == before, "refusal must draw nothing");
+                Gfx::fill(&mut got as &mut dyn Panel, 0, 40, 240, 120, 0x0841);
+                draw(&mut got);
+            }
+            assert_same(&got, &want, "fresh nested/fallback");
+        }
+    }
+
+    #[test]
+    fn refused_nested_entry_unwinds_only_successful_entries() {
+        let mut bytes = [0; 256];
+        let mut rec = Rec { buf: &mut bytes, n: 0, over: false, pending: false, depth: 0 };
+        let r: &mut dyn Record = &mut rec;
+        for _ in 0..REC_MAX_DEPTH {
+            assert!(r.band(0, 0, 1, 1, 0));
+        }
+        assert!(!r.band(0, 0, 1, 1, 0));
+        assert!(!r.band(0, 0, 1, 1, 0));
+        for _ in 0..REC_MAX_DEPTH {
+            r.end_band();
+        }
+        assert!(rec.over);
+        assert_eq!(rec.depth, 0);
+    }
+
+    #[test]
+    fn largest_full_width_record_keeps_its_capacity_and_pixels() {
+        // Each fill is 11 bytes: 174 rows occupy 1914 of the 1920 recording
+        // bytes, leaving two full 240-pixel rows in band_out's shared buffer.
+        let draw = |p: &mut dyn Panel| {
+            for i in 0..174 {
+                p.fill(0, 40 + i % 120, 240, 1, 0x1000 + i as u16);
+            }
+        };
+        assert_eq!(REC_MAX_PX * 2, 1920);
+        assert_eq!(banded_vs_direct("full-width maximum record", &draw), 1);
+    }
+
+    #[test]
+    fn bands_stream_partial_chunks_in_one_window_and_keep_clipped_fallback() {
+        struct Counted {
+            fb: FrameBuffer,
+            pending: bool,
+            windows: usize,
+            chunks: std::vec::Vec<usize>,
+        }
+        impl Panel for Counted {
+            fn window(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+                self.pending = true;
+                self.fb.window(x0, y0, x1, y1);
+            }
+            fn push(&mut self, c: u16, n: u32) {
+                if n != 0 && self.pending {
+                    self.windows += 1;
+                    self.pending = false;
+                }
+                self.fb.push(c, n);
+            }
+            fn push_buf(&mut self, px: &[u16]) {
+                if !px.is_empty() {
+                    if self.pending {
+                        self.windows += 1;
+                        self.pending = false;
+                    }
+                    self.chunks.push(px.len());
+                }
+                self.fb.push_buf(px);
+            }
+        }
+        for (y, h, expected_windows) in [(20, 37, 1), (315, 9, 5)] {
+            let mut panel = Counted { fb: FrameBuffer::new(), pending: false, windows: 0, chunks: std::vec::Vec::new() };
+            let mut want = FrameBuffer::new();
+            let mut px = [0; 480];
+            let draw = |p: &mut dyn Panel| {
+                for row in y..y + h {
+                    p.fill(0, row, 240, 1, 0x4000 + row as u16);
+                }
+            };
+            draw(&mut want);
+            bands(&mut panel, &mut px, 0, y, 240, h, 0, Src::Draw(&mut |b| draw(b)));
+            assert_eq!(panel.windows, expected_windows);
+            assert_eq!(panel.chunks.len(), ((h + 1) / 2) as usize);
+            assert_eq!(panel.chunks.last(), Some(&240), "one final partial band");
+            assert_eq!(panel.chunks.iter().sum::<usize>(), (240 * h) as usize);
+            assert_same(&panel.fb, &want, "continuous band pixels");
+        }
     }
 
     /// An empty region draws nothing, banded or over.
