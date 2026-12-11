@@ -38,7 +38,7 @@ pub(crate) use pagerbench::{pager_diagnostics, request_pager_replay};
 #[cfg(feature = "hacker")]
 pub(super) static HF_TEXT: Channel<M, (u16, u8), 32> = Channel::new();
 
-/// Whole checked headers only. A full queue discards one complete event, never a prefix.
+/// Whole headers or station snapshots. A full queue discards a complete event, never a prefix.
 #[cfg(feature = "dv-metadata")]
 pub(super) static DIGITAL_HEADERS: Channel<M, ferrite_core::digital::Event, 2> = Channel::new();
 #[cfg(feature = "dv-metadata")]
