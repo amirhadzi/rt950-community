@@ -18,6 +18,10 @@ mod sstv_slot;
 #[cfg(feature = "dv-metadata")]
 pub use sstv_slot::SstvSlot;
 
+#[path = "morse_slot.rs"]
+mod morse_slot;
+pub use morse_slot::MorseSlot;
+
 #[path = "pager_flex_calibration.rs"]
 mod pager_flex_calibration;
 
@@ -83,7 +87,7 @@ pub enum Decoder {
     /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
     Acars(crate::acarsrx::Demod),
     /// Morse in FM audio, while a personal build's reader is up (`hacker`).
-    Morse(crate::morse::Morse),
+    Morse(MorseSlot),
     #[cfg(feature = "hf-digital")]
     Rtty(crate::rtty::Rtty, u16, bool),
     #[cfg(feature = "hf-digital")]
@@ -381,7 +385,7 @@ impl Decoder {
             Decoder::Dsc(d) => push_dsc(d, block, found),
             Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, found),
             Decoder::Acars(d) => push_acars(d, block, found),
-            Decoder::Morse(d) => push_morse(d, block, found),
+            Decoder::Morse(d) => push_morse(d.get_mut(), block, found),
             #[cfg(feature = "hf-digital")]
             Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, found),
             #[cfg(feature = "hf-digital")]
@@ -618,9 +622,9 @@ fn set_acars(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_morse(d: &mut Decoder) {
-    // Constant construction writes the zero-filled Morse payload directly into its slot.
-    // A runtime aggregate made a whole-Decoder stack temporary, even in this helper.
-    *d = const { Decoder::Morse(crate::morse::Morse::new()) };
+    // Only the typed Morse payload is copied, with no whole-enum stack or flash template.
+    *d = Decoder::Morse(MorseSlot::new());
+    if let Decoder::Morse(slot) = d { let _ = slot.get_mut(); }
 }
 
 #[inline(never)]
