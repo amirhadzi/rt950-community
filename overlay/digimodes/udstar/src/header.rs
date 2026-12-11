@@ -122,6 +122,10 @@ impl BitReceiver {
         self.stats
     }
 
+    pub(crate) fn acquiring(&self) -> bool {
+        self.candidates.iter().any(|candidate| candidate.active)
+    }
+
     pub fn push_soft(&mut self, sample: i16) -> Option<Header> {
         for candidate in &mut self.candidates {
             if !candidate.active {

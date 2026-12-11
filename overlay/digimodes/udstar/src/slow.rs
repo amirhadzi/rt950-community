@@ -120,6 +120,10 @@ impl Stream {
         self.lock(inverted, 0, true);
     }
 
+    pub(crate) fn locked(&self) -> bool {
+        self.locked
+    }
+
     fn lock(&mut self, inverted: bool, bit: u16, sure: bool) {
         self.locked = true;
         self.sure = sure;

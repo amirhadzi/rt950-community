@@ -388,3 +388,58 @@ fn repeated_header_parser_checks_every_byte() {
         assert!(udstar::Header::from_bytes(&corrupt).is_none());
     }
 }
+
+#[test]
+fn handset_reacquires_after_inter_call_noise_without_reset() {
+    let blocks: Vec<_> = (0..3).flat_map(|_| mixture()).collect();
+    let mut air = frame(&header());
+    air.extend(frames(&blocks, 63));
+    finish(&mut air);
+    let mut expected = wanted(&blocks);
+    expected.push(Event::End);
+    for noise_peak in [64, 256, 1024, 8192, 32767] {
+        let mut receiver = Receiver::with_audio_path(udstar::AudioPath::Radtel);
+        let mut seed = 0x7913_1234u32;
+        for (level, inverted) in [(500.0, true), (125.0, false)] {
+            let mut events = Vec::new();
+            for _ in 0..500 {
+                let mut noise = [0; 192];
+                for value in &mut noise {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    *value = (((seed >> 16) as i16 as i32) * noise_peak / 32768) as i16;
+                }
+                receiver.push_events(&noise, |e| events.push(e));
+            }
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e, Event::Header(_) | Event::Block(_))));
+            events.clear();
+            let pcm = support::radtel_audio(&air, 3, level, 2.0, 100.0, inverted, [1.0; 3]);
+            receiver.push_events(&pcm, |e| events.push(e));
+            assert!(
+                matches!(events.first(), Some(Event::Header(h)) if h.inverted == inverted),
+                "noise {noise_peak}, level {level}"
+            );
+            assert_eq!(&events[1..], expected, "noise {noise_peak}, level {level}");
+        }
+    }
+}
+
+#[test]
+fn handset_late_entry_can_learn_without_a_radio_header() {
+    let blocks: Vec<_> = (0..3).flat_map(|_| mixture()).collect();
+    let mut air = frames(&blocks, 63);
+    finish(&mut air);
+    for inverted in [false, true] {
+        let pcm = support::radtel_audio(&air, 2, 125.0, 2.0, -100.0, inverted, [1.0; 3]);
+        let mut receiver = Receiver::with_audio_path(udstar::AudioPath::Radtel);
+        let mut events = Vec::new();
+        receiver.push_events(&pcm, |e| events.push(e));
+        let mut expected = vec![Event::Gap];
+        expected.extend(wanted(&blocks));
+        expected.push(Event::End);
+        assert_eq!(events, expected);
+    }
+}

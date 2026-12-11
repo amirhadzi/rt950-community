@@ -137,7 +137,12 @@ impl Receiver {
         let mean = (self.sum / PHASES as i32) as i16;
         Some(match self.audio_path {
             AudioPath::Discriminator => mean,
-            AudioPath::Radtel => self.equalizer.push(mean, self.phase),
+            AudioPath::Radtel => {
+                let acquiring = self.branches.iter().any(BitReceiver::acquiring);
+                #[cfg(feature = "data")]
+                let acquiring = acquiring || self.stream.locked();
+                self.equalizer.push(mean, self.phase, acquiring)
+            }
         })
     }
 

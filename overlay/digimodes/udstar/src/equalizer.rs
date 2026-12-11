@@ -18,6 +18,7 @@ pub(crate) struct Equalizer {
     envelope: i32,
     adjustments: [[i16; 27]; crate::PHASES],
     seen: u16,
+    learning: bool,
 }
 
 impl Equalizer {
@@ -28,6 +29,7 @@ impl Equalizer {
             envelope: 0,
             adjustments: [[0; 27]; crate::PHASES],
             seen: 0,
+            learning: false,
         }
     }
 
@@ -37,13 +39,27 @@ impl Equalizer {
         self.envelope = 0;
         self.adjustments.fill([0; 27]);
         self.seen = 0;
+        self.learning = false;
     }
 
-    pub(crate) fn push(&mut self, sample: i16, phase: usize) -> i16 {
-        // Acquire the envelope in about 11 ms, then slow to about 43 ms so long equal-bit
-        // runs do not collapse the level estimate. Values retain eight fractional bits.
+    pub(crate) fn push(&mut self, sample: i16, phase: usize, learning: bool) -> i16 {
+        // Learn only after preamble+sync acquisition, or a slow-data sync. Idle noise must
+        // not train the next call's coefficients. A failed candidate/end restores the seed.
+        if self.learning && !learning {
+            self.adjustments.fill([0; 27]);
+        }
+        self.learning = learning;
+        // Idle follows level changes in about 2.7 ms, including noise giving way to a weak
+        // preamble. Reception uses about 11 ms initially, then 43 ms so equal-bit runs do
+        // not collapse the level estimate. Values retain eight fractional bits.
         self.envelope += ((i32::from(sample).abs() << 8) - self.envelope)
-            >> if self.seen < 1280 { 8 } else { 10 };
+            >> if !learning {
+                6
+            } else if self.seen < 1280 {
+                8
+            } else {
+                10
+            };
         let amplitude = ((self.envelope >> 8) * 5 / 4).max(1);
         let past = &mut self.past[phase];
         let input = [sample, past[0], past[1]];
@@ -68,7 +84,7 @@ impl Equalizer {
         // keep the accumulator below 1.72e9. Scaling below also remains within i32.
         let normalized = ((value >> 12) * 1024 / amplitude).clamp(-32768, 32767);
         self.seen = self.seen.saturating_add(1);
-        if self.seen > 320 && normalized.abs() < 2048 {
+        if learning && self.seen > 320 && normalized.abs() < 2048 {
             // Truncate updates toward zero in both directions. Arithmetic right shifts
             // here would bias tiny negative updates and slowly drive coefficients away.
             let error =
