@@ -6,8 +6,9 @@ The speaker stays muted while receiving data. No voice codec is included.
 
 This receiver is experimental. Its checks use synthetic signals and a model
 of the handset's audio path. Reception from a real D-STAR transmitter has not
-yet been validated on this handset. The [build verification record](dstar-station-verification.md)
-includes the checks and remaining memory margins.
+yet been validated on this handset. The [public release verification](dstar-community-release.md)
+includes the checks and remaining memory margins. See the
+[community test guide](dstar-community-testing.md) to help validate reception.
 
 ## On the radio
 

@@ -1,6 +1,11 @@
 # Project status
 
-Release status reviewed on 3 December 2026. The firmware validation below was
+The 11 December 2026 update prepares `v0.3.0-experimental` for community
+D-STAR reception testing. Its [neutral build verification](dstar-community-release.md)
+and [test guide](dstar-community-testing.md) distinguish offline checks from
+the outstanding handset work in [issue #16](https://github.com/amirhadzi/rt950-community/issues/16).
+
+The earlier reception-release status was reviewed on 3 December 2026. That firmware validation was
 completed on 2 December 2026 for implementation
 `8a0c2b86fd3b414684ced682f99d7192c10af2d4`, based on Ferrite v0.9.9 revision
 `6dfee849f9b43fed4978e9ded2ab74854a9b57b1`. Its three-profile matrix and matching
@@ -65,8 +70,9 @@ a bounded receiver with compensation for a model of the handset audio path.
 The offline checks cover complete packets, interrupted records, clock drift,
 late entry and reacquisition after noise. It remains receive-only, with no
 voice codec. There is no known live D-STAR test signal yet; model results do
-not establish reception through the handset. The [11 December build record](dstar-station-verification.md)
-covers the verified personal image and its narrow remaining stack margin.
+not establish reception through the handset. The [public build record](dstar-community-release.md)
+covers the neutral image and its narrow remaining stack margin. The separate
+[personal build record](dstar-station-verification.md) remains local-image evidence.
 
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and

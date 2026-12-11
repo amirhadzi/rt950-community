@@ -2,19 +2,28 @@
 
 RT950 Community is unofficial noncommercial firmware for the Radtel RT-950 Pro, built from Ferrite v0.9.9. The Ferrite project does not support this derivative. The default build has a neutral boot screen and an empty operator callsign. A callsign, boot picture, palette and repeater table can be supplied per operator.
 
-**[Download the experimental firmware](https://github.com/amirhadzi/rt950-community/releases/tag/v0.1.0-experimental)** ·
+**[Download the community-test firmware](https://github.com/amirhadzi/rt950-community/releases/tag/v0.3.0-experimental)** ·
 **[Getting started](https://github.com/amirhadzi/rt950-web/blob/main/docs/getting-started.md)** ·
 **[Web flasher instructions](https://github.com/amirhadzi/rt950-web/blob/main/docs/web-flasher.md)** ·
 **[Open RT950 Web](https://amirhadzi.github.io/rt950-web/)**
 
-The public `v0.1.0-experimental` release was published on 3 December 2026. It
-contains these two neutral builds, their source archive, manifest, checksums and
-required notices:
+The `v0.3.0-experimental` community-test release adds D-STAR callsigns, short
+text and supported GPS reports alongside C4FM station data. It contains a
+neutral, transmit-capable image with receive-only digital data and the existing
+experimental 144 MHz clock. It has no digital speech codec. Live D-STAR
+reception on the handset remains unverified. See the
+[community test guide](docs/dstar-community-testing.md) and
+[release verification](docs/dstar-community-release.md).
 
 | Download | Intended use |
 | --- | --- |
+| [D-STAR + C4FM station data (`tx-digital-data-dstar-144`)](https://github.com/amirhadzi/rt950-community/releases/download/v0.3.0-experimental/rt950-community-tx-digital-data-dstar-144-unsigned.ffw) | Community reception testing; normal analogue TX support, digital data reception, 144 MHz clock. |
 | [Receive-only + test room (`rx-game`)](https://github.com/amirhadzi/rt950-community/releases/download/v0.1.0-experimental/rt950-community-rx-game-unsigned.ffw) | Receive-only firmware with the original test-room game fixture. |
 | [TX + bench diagnostics (`tx-bench`)](https://github.com/amirhadzi/rt950-community/releases/download/v0.1.0-experimental/rt950-community-tx-bench-unsigned.ffw) | Transmit-capable firmware with receive diagnostics and bench commands. |
+
+The older v0.1.0 and v0.2.0 releases remain available. Each release includes
+its source archive, manifest, checksums and required notices. Public images
+contain no personal callsign, boot picture or repeater directory.
 
 Read the release notes and keep the original backup from your handset before
 installing. The web flasher updates an already compatible installation over USB;
@@ -27,9 +36,9 @@ are maintained separately in [rt950-web](https://github.com/amirhadzi/rt950-web)
 
 The firmware includes receive-only BPSK31 and RTTY and a dedicated pager mode for POCSAG 1200/2400 and FLEX 1600/2. On the radio, select slot C's Pager mode. In **MENU 0 4 2**, choose **3 Frequency**, **6 Protocol** and, for POCSAG, **5 Speed**. Open **1 Pages** for received messages. Pager mode gives slot C to the pager receiver and keeps APRS off that slot.
 
-**C4FM station data (optional):** a build with `--dv-metadata --c4fm-data` shows who is transmitting on a System Fusion channel: source and destination callsigns, the repeater, and the station's position, locator, distance and bearing when it sends one. Open **MENU 0 3 9** and press **5** until the page reads C4FM. It is receive-only and plays no audio. A neutral image with this feature is in the [v0.2.0-experimental prerelease](https://github.com/amirhadzi/rt950-community/releases/tag/v0.2.0-experimental). See [what is decoded and how it was checked](docs/c4fm-station-data.md).
+**C4FM station data:** a build with `--dv-metadata --c4fm-data` shows who is transmitting on a System Fusion channel: source and destination callsigns, the repeater, and the station's position, locator, distance and bearing when it sends one. Open **MENU 0 3 9** and press **5** until the page reads C4FM. It is receive-only and plays no audio. It is included in the v0.3.0 community-test image. See [what is decoded and how it was checked](docs/c4fm-station-data.md).
 
-**D-STAR station data (experimental, not yet released):** add `--dstar-data` to a metadata build for callsigns, 20-character text and supported GPS reports. It can be built alongside C4FM station data. Live D-STAR reception still needs validation. See the [D-STAR guide](docs/dstar-station-data.md).
+**D-STAR station data (experimental):** add `--dstar-data` to a metadata build for callsigns, 20-character text and supported GPS reports. It is included alongside C4FM station data in the v0.3.0 image. Live D-STAR reception still needs validation. See the [D-STAR guide](docs/dstar-station-data.md) and report community test results in [issue #16](https://github.com/amirhadzi/rt950-community/issues/16).
 
 **Digital voice:** decoded C4FM speech was reached on the handset and then stopped. The radio's audio wiring puts the raw receiver audio and the decoded speech on one analogue node, so the speech cannot be separated from the noise in software. The measurements and the attempts are in [digital voice limits](docs/digital-voice-limits.md). No published image contains a voice codec.
 

@@ -54,7 +54,7 @@ frequency. Open **MENU 0 3 9**, then press **5** until the page reads
 
 ## Report the result
 
-Open a [community issue](https://github.com/amirhadzi/rt950-community/issues)
+Add a report to [the community test issue](https://github.com/amirhadzi/rt950-community/issues/16)
 with the release, build ID, Radtel model, transmitter model and firmware,
 D-STAR mode/settings, frequency band, power, antenna arrangement and test
 duration. State whether you tested from the start or joined later.
@@ -66,5 +66,5 @@ firmware counters. Describe clearing, no-fix and FM-restoration results.
 
 Keep received traffic, callsigns, exact positions, backups and identifying
 screenshots or recordings private. Public reports can describe a mismatch
-without reproducing those fields. The [verification record](dstar-station-verification.md)
+without reproducing those fields. The [public release verification](dstar-community-release.md)
 lists the offline checks and the remaining hardware work.

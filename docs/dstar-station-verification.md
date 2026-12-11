@@ -83,5 +83,5 @@ experimental. Installation, the physical screen, receive timing, runtime
 stack use and restoration of ordinary FM need handset checks.
 
 See the [D-STAR usage guide](dstar-station-data.md) for controls and accepted
-GPS formats. The existing public firmware release has not been replaced by
-this local build.
+GPS formats. This personal image remains local. The separate neutral image
+and its own resource figures are covered in [public release verification](dstar-community-release.md).
