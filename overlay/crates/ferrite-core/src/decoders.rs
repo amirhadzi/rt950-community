@@ -22,6 +22,12 @@ pub use sstv_slot::SstvSlot;
 mod morse_slot;
 pub use morse_slot::MorseSlot;
 
+#[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
+#[path = "dstar_header_slot.rs"]
+mod dstar_header_slot;
+#[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
+pub use dstar_header_slot::DstarHeaderSlot;
+
 #[path = "pager_flex_calibration.rs"]
 mod pager_flex_calibration;
 
@@ -93,7 +99,7 @@ pub enum Decoder {
     #[cfg(feature = "hf-digital")]
     Psk31(crate::psk31::Rx, u16),
     #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
-    Dstar(udstar::Receiver, u16),
+    Dstar(DstarHeaderSlot, u16),
     #[cfg(feature = "dstar-data")]
     DstarData(crate::digital::dstar::Receiver, u16),
     #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
@@ -228,7 +234,7 @@ impl Decoder {
     pub fn reset_metadata(&mut self) -> bool {
         match self {
             #[cfg(not(feature = "dstar-data"))]
-            Self::Dstar(d, _) => d.reset(),
+            Self::Dstar(d, _) => d.get_mut().reset(),
             #[cfg(feature = "dstar-data")]
             Self::DstarData(d, _) => d.reset(),
             #[cfg(not(any(feature = "c4fm-speech", feature = "c4fm-data")))]
@@ -391,7 +397,7 @@ impl Decoder {
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
             #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
-            Decoder::Dstar(d, run) => push_dstar(d, *run, block, found),
+            Decoder::Dstar(d, run) => push_dstar(d.get_mut(), *run, block, found),
             #[cfg(feature = "dstar-data")]
             Decoder::DstarData(d, run) => push_dstar_data(d, *run, block, found),
             #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
@@ -468,7 +474,9 @@ fn push_c4fm_voice<F: FnMut(Found)>(d: &mut crate::c4voice::Voice, run: u16, blo
 #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
 #[inline(never)]
 fn set_dstar(slot: &mut Decoder, run: u16) {
-    *slot = Decoder::Dstar(const { udstar::Receiver::new() }, run);
+    // A nonzero discriminator-path field plus a dynamic run made a whole-slot temporary.
+    *slot = Decoder::Dstar(DstarHeaderSlot::new(), run);
+    if let Decoder::Dstar(receiver, _) = slot { let _ = receiver.get_mut(); }
 }
 
 #[cfg(feature = "dstar-data")]
