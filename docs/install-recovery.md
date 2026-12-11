@@ -44,6 +44,12 @@ This separate route creates an original backup and installs community firmware
 without Console. **It has simulated protocol and failure-test coverage, but
 physical stock-radio first-install validation is pending.**
 
+The selected stock `.BTF` can also supply the optional patch required for
+USB/LSB/CW reception. A supported patch is transferred locally and verified;
+it is not uploaded or included in public downloads. If the patch is absent or
+unrecognised, select another matching stock BTF or use Console, or explicitly
+acknowledge that USB/LSB/CW will be unavailable before continuing.
+
 1. Confirm the RT-950 Pro model, charge above 50%, keep the computer awake and
    close other programs using the programming cable. Select the matching stock
    `.BTF` for recovery and the complete community `.ffw` you intend to install.
