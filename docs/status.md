@@ -59,6 +59,14 @@ host, clean and through a model of the handset's audio path. A personal-profile
 image is installed on the handset; a live over-the-air decode through the
 handset is not yet established.
 
+The 11 December development work adds optional [D-STAR station data](dstar-station-data.md):
+callsigns, a 20-character message and checked D-PRS or NMEA positions. It uses
+a bounded receiver with compensation for a model of the handset audio path.
+The offline checks cover complete packets, interrupted records, clock drift,
+late entry and reacquisition after noise. It remains receive-only, with no
+voice codec. There is no known live D-STAR test signal yet; model results do
+not establish reception through the handset.
+
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and
 [FLEX decode-stage attempts](flex-stage-diagnostics.md), and supports both
