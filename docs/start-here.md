@@ -9,7 +9,7 @@ what is already installed on your radio:
 
 | Your starting point | Guide |
 | --- | --- |
-| Original Radtel firmware | [First installation on Windows](install-recovery.md#first-installation-on-windows), or the [web first-install guide](https://amirhadzi.github.io/rt950-web/#first-install). Console saves a whole-radio backup and installs Ferrite before a community update is considered. |
+| Original Radtel firmware | [First installation in the browser](install-recovery.md#first-installation-in-the-browser), or open [First install](https://amirhadzi.github.io/rt950-web/#first-install). Install the reader, save and reopen the original backup, then install community firmware. Physical stock-radio validation is pending. |
 | Ferrite or RT950 Community | [USB update guide](https://amirhadzi.github.io/rt950-web/#update). The connected radio must pass the web client's compatibility check. |
 | A failed update or a return to stock | [Recovery guide](https://amirhadzi.github.io/rt950-web/#recovery) and [local recovery notes](install-recovery.md#recovery-and-troubleshooting). |
 | You only want to connect and control the radio | [RT950 Web start guide](https://amirhadzi.github.io/rt950-web/#start). |
@@ -18,6 +18,15 @@ Keep the original whole-radio backup from this handset and its matching
 stock firmware. A channel/settings export is not a replacement. Use a
 programming cable for firmware updates; Bluetooth control does not provide
 Bluetooth flashing.
+
+The browser first-install route writes a backup reader to MCU application flash
+before it can read the original data. The reader remains installed if you stop.
+The `.fbin` backup contains original SPI storage, identity, marker and menu icons,
+not the original MCU program, so keep the matching stock `.BTF` too. The browser
+requires you to reopen and verify the complete saved backup before community
+installation. Read the [current step-by-step guide](https://github.com/amirhadzi/rt950-web/blob/main/docs/start-here.md#first-installation-from-stock)
+before starting. Console remains an alternative for installation and full stock
+restoration.
 
 ## Choose the right download
 
