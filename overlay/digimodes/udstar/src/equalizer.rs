@@ -4,8 +4,10 @@
 //! `tools/train_equalizer.py` reproduces the seed. Adjustment state is Q15, limited to +/-0.25
 //! per tap; decision-directed LMS uses a 1/128 step and clipped error/input. No payload training.
 
-const FORWARD: [i32; 3] = [6329, -762, 1372];
-const FEEDBACK: [i32; 24] = [
+// Named statics let the firmware place these IRQ-read tables in fast storage. Anonymous
+// constant promotions can otherwise leave coefficient reads in external slow flash.
+static FORWARD: [i32; 3] = [6329, -762, 1372];
+static FEEDBACK: [i32; 24] = [
     538, 3358, 1095, 913, 75, -256, -310, -284, -234, -195, -156, -121, -96, -77, -56, -43, -33,
     -20, -16, -10, -7, -4, -4, -3,
 ];
