@@ -618,9 +618,9 @@ fn set_acars(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_morse(d: &mut Decoder) {
-    // Keep Morse's construction temporary off the shared setup frame: that frame also
-    // remains live while the larger ACARS/FLEX setup helper runs on the interrupt stack.
-    *d = Decoder::Morse(crate::morse::Morse::new());
+    // Constant construction writes the zero-filled Morse payload directly into its slot.
+    // A runtime aggregate made a whole-Decoder stack temporary, even in this helper.
+    *d = const { Decoder::Morse(crate::morse::Morse::new()) };
 }
 
 #[inline(never)]
