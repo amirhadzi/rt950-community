@@ -705,17 +705,18 @@ fn dstar_station_shows_callsigns_text_checked_position_and_range() {
     a.app.set_vfo(0, ferrite_core::freq::mhz(145));
     a.app.slots[0].cfg.mode = 1;
     for _ in 0..3 { a.tap(Key::Digit(5)); }
-    a.render();
+    let mut fb = a.render();
     let mut call = DstarCall { source: [0; 8], destination: [0; 8], message: [0; 20], position: None };
     a.app.slot_decoded_metadata(Metadata::DstarCall(call));
     assert_eq!(&a.lines()[1..], ["text \"... > ...\"", "text \"Waiting for text\""]);
+    a.draw(&mut fb);
     call.source = *b"N0TEST  ";
     call.destination = *b"CQCQCQ  ";
     call.message = *b"D-STAR data demo    ";
     call.position = Some((52_000_000, 0));
     a.app.slot_decoded_from(Metadata::DstarCall(call), Some(crate::data::Pos { lat: 510_000_000, lon: 0 }));
     assert_eq!(&a.lines()[1..], ["text \"N0TEST > CQCQCQ\"", "text \"D-STAR data demo\"", "text \"52.000N 0.000E JO02aa\"", "text \"111 km N 0 deg\""]);
-    let mut fb = a.render();
+    a.draw(&mut fb);
     call.source = [b'N', 27, b'0', 0, 255, b'\n', b'W', b'W'];
     call.destination = *b"WWWWWWWW";
     call.message = *b"WWWWWWWWWWWWWWWWWWWW";
