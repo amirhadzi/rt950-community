@@ -161,12 +161,25 @@ fn vhf_uhf_digital_metadata_modes_display_headers_and_leave_receive_only() {
     use ferrite_core::msg::RadioCmd;
     let mut r = Radio::new();
     r.run("menu 0 3 9; expect screen \"Signals\"; press 5; press 5; press 5; wait 100ms");
-    r.expect_text("D-STAR").expect_text("CRC checked").expect_text("Metadata only; no voice audio");
+    r.expect_text("D-STAR");
+    #[cfg(not(feature = "dstar-data"))]
+    r.expect_text("CRC checked").expect_text("Metadata only; no voice audio");
+    #[cfg(feature = "dstar-data")]
+    r.expect_text("Receive only").expect_text("Callsign, text, GPS; no voice");
     r.sim.app_mut().slot_decoded_metadata(Metadata::Dstar(DstarHeader {
         source: *b"N0TEST  ", destination: *b"CQCQCQ  ", rpt1: *b"TEST   B", rpt2: *b"TEST   G",
         suffix: *b"DEMO", flags: [0; 3], corrected_bits: 0, inverted: false,
     }));
     r.wait(100).expect_text("SRC N0TEST  /DEMO").expect_text("R2 TEST   G");
+    #[cfg(feature = "dstar-data")]
+    {
+        r.sim.app_mut().slot_decoded_metadata(Metadata::DstarCall(ferrite_core::digital::DstarCall {
+            source: *b"N0TEST  ", destination: *b"CQCQCQ  ", message: *b"D-STAR data demo    ",
+            position: Some((52_000_000, 0)),
+        }));
+        r.wait(100).expect_text("N0TEST > CQCQCQ").expect_text("D-STAR data demo")
+            .expect_text("52.000N 0.000E JO02aa").expect_no_text("R2 TEST");
+    }
     r.press(Key::Digit(5)).expect_text("C4FM").expect_no_text("N0TEST");
     r.press(Key::Digit(5));
     assert!(r.sim.app().slot_digital_config().is_none());
