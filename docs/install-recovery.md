@@ -1,11 +1,16 @@
 # Installing an unsigned community build and keeping a recovery path
 
 RT950 Community images are experimental, unsigned builds for the **Radtel
-RT-950 Pro**. Use the image and SHA-256 from the
-[current release verification](reception-update-verification.md). The `rx-game`
-variant is receive-only and contains the original Test room; `tx-bench` includes
-transmit and bench commands. Neither public image contains privately imported
-E1M1 assets or an operator's artwork, palette or repeater table.
+RT-950 Pro**. Use the image and SHA-256 from your selected release. The
+[v0.3.0 station-data verification](dstar-community-release.md) covers the
+`tx-digital-data-dstar-144` community-test image: normal analogue TX support,
+receive-only D-STAR/C4FM data, no digital speech and an experimental 144 MHz
+clock. Live D-STAR reception remains unverified.
+
+The older [v0.1.0 verification](reception-update-verification.md) covers
+`rx-game` (receive-only with the original Test room) and `tx-bench` (transmit
+and bench commands). Public images contain no privately imported E1M1 assets
+or operator artwork, palette profile or repeater table.
 
 ## Before installation
 
@@ -51,15 +56,15 @@ python3 -m venv .venv
 .venv/bin/python -m pip install pyserial
 
 # Choose one verified image; replace the backup path with this handset's backup.
-rt950_image="$rt950_root/out/community/rx-game/rt950-community-rx-game-unsigned.ffw"
+rt950_image="$rt950_root/out/community/tx-digital-data-dstar-144/rt950-community-tx-digital-data-dstar-144-unsigned.ffw"
 rt950_backup="/absolute/path/to/this-radio.fbin"
 sha256sum "$rt950_image"
 .venv/bin/python "$rt950_source/tools/flash.py" --dry-run - "$rt950_image" \
   --backup "$rt950_backup" --dev-unsigned
 ```
 
-For the bench image, set `rt950_image` to
-`$rt950_root/out/community/tx-bench/rt950-community-tx-bench-unsigned.ffw`.
+For a downloaded package, use its actual location instead of that build-output
+path. For another variant, select that release's exact `.ffw` file.
 Compare the printed SHA-256 with the chosen release before proceeding.
 `--dev-unsigned` permits this community package; it does not disable the image,
 part-size, target-region or per-file hash checks. A CI dry run without a backup
