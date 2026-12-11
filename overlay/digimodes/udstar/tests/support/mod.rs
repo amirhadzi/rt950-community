@@ -1,6 +1,7 @@
 //! Synthetic transmitter built directly from the JARL diagrams. No production decoder helpers
 //! are imported. This fixture generator is test-only; it is not linked into the handset.
 #![allow(dead_code)]
+use std::{vec, vec::Vec};
 
 pub const SYNC: [u8; 15] = [1, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0];
 
@@ -91,7 +92,20 @@ pub fn audio(
     ppm: f64,
     inverted: bool,
 ) -> Vec<i16> {
-    let samples_per_symbol = 5.0 / (1.0 + ppm / 1_000_000.0);
+    shaped_audio(bits, offset, gain, dc, noise, ppm, inverted, 5.0)
+}
+
+fn shaped_audio(
+    bits: &[u8],
+    offset: usize,
+    gain: f64,
+    dc: f64,
+    noise: f64,
+    ppm: f64,
+    inverted: bool,
+    nominal: f64,
+) -> Vec<i16> {
+    let samples_per_symbol = nominal / (1.0 + ppm / 1_000_000.0);
     let n = (bits.len() as f64 * samples_per_symbol).ceil() as usize;
     let mut nrz = vec![0.0; offset];
     for i in 0..n {
@@ -133,4 +147,75 @@ pub fn audio(
                 .clamp(-32768.0, 32767.0) as i16
         })
         .collect()
+}
+
+/// Provisional handset model, not a measured D-STAR fixture. Gaussian discriminator at
+/// 48 kHz, HP 110/110/975 Hz, LP 1450 Hz, ADC quantization and the firmware's DC/FIR decimator.
+/// Levels are ADC peak-to-peak counts between the 0.5th and 99.5th percentiles before clipping.
+pub fn radtel_audio(
+    bits: &[u8],
+    offset: usize,
+    pp: f64,
+    noise: f64,
+    ppm: f64,
+    inverted: bool,
+    corners: [f64; 3],
+) -> Vec<i16> {
+    let mut values: Vec<f64> =
+        shaped_audio(bits, 2 * offset, 12000.0, 0.0, 0.0, ppm, inverted, 10.0)
+            .into_iter()
+            .map(f64::from)
+            .collect();
+    for (hz, high) in [
+        (110.0 * corners[0], true),
+        (110.0 * corners[0], true),
+        (975.0 * corners[1], true),
+        (1450.0 * corners[2], false),
+    ] {
+        let k = (core::f64::consts::PI * hz / 48000.0).tan();
+        let b0 = if high { 1.0 } else { k } / (1.0 + k);
+        let b1 = if high { -b0 } else { b0 };
+        let a1 = (k - 1.0) / (k + 1.0);
+        let (mut px, mut py) = (0.0, 0.0);
+        for x in &mut values {
+            let y = b0 * *x + b1 * px - a1 * py;
+            px = *x;
+            py = y;
+            *x = y;
+        }
+    }
+    let mut sorted = values.clone();
+    sorted.sort_by(f64::total_cmp);
+    let scale = pp / (sorted[sorted.len() * 995 / 1000] - sorted[sorted.len() * 5 / 1000]);
+    const FIR: [i64; 31] = [
+        -4, 7, 46, 104, 135, 69, -150, -490, -788, -780, -199, 1070, 2877, 4799, 6275, 6826, 6275,
+        4799, 2877, 1070, -199, -780, -788, -490, -150, 69, 135, 104, 46, 7, -4,
+    ];
+    let mut seed = 0xabc1_2345u32;
+    let mut dc = 0i64;
+    let mut history = [0i64; 31];
+    let mut result = Vec::new();
+    for (i, x) in values.into_iter().enumerate() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        // Uniform noise with requested RMS, separately seeded from the voice and data bits.
+        let dither = (f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0) * noise * 3.0f64.sqrt();
+        let adc = (1242.0 + x * scale + dither).round().clamp(0.0, 3195.0) as i64;
+        let fixed = adc << 16;
+        if i == 0 {
+            dc = fixed;
+        }
+        dc += (fixed - dc) >> 11;
+        history[i % 31] = ((fixed - dc) >> 12).clamp(-32768, 32767);
+        if i & 1 != 0 {
+            let sum: i64 = FIR
+                .iter()
+                .enumerate()
+                .map(|(j, t)| t * history[(i + 31 - j) % 31])
+                .sum();
+            result.push((sum >> 15).clamp(-32768, 32767) as i16);
+        }
+    }
+    result
 }

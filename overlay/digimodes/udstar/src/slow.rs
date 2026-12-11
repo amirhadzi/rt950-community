@@ -26,6 +26,9 @@ pub enum Event {
     /// the pattern, or the last frame, after them. Blocks are held until that is known, so they
     /// arrive up to 420 ms late and none comes from a stretch that lost its place.
     Block(Block),
+    /// Acquisition without a header, or a missing expected sync. Discard partial assemblies
+    /// and station association before accepting further blocks; completed UI history may stay.
+    Gap,
     /// The last frame's pattern, or the resynchronisation pattern twice missing.
     End,
 }
@@ -70,10 +73,13 @@ pub(crate) struct Stream {
     /// The blocks since the last pattern, until the next one vouches for them.
     held: [[u8; 6]; 10],
     count: u8,
+    maybe_end: bool,
+    flat: bool,
+    quality: [i32; crate::PHASES],
 }
 
 impl Stream {
-    pub(crate) const fn new() -> Self {
+    pub(crate) const fn new(equalized: bool) -> Self {
         Self {
             ring: [0; RING],
             now: 0,
@@ -90,6 +96,9 @@ impl Stream {
             half: None,
             held: [[0; 6]; 10],
             count: 0,
+            maybe_end: false,
+            flat: !equalized,
+            quality: [0; crate::PHASES],
         }
     }
 
@@ -98,7 +107,12 @@ impl Stream {
         self.late.fill(0);
         self.now = 0;
         self.locked = false;
+        self.sure = false;
         self.half = None;
+        self.count = 0;
+        self.maybe_end = false;
+        self.misses = 0;
+        self.quality.fill(0);
     }
 
     /// A header ended with the sample just pushed: the first voice bit is one symbol on.
@@ -118,17 +132,17 @@ impl Stream {
         self.misses = 0;
         self.half = None;
         self.count = 0;
+        self.maybe_end = false;
     }
 
-    /// Report the held blocks that mean something to a listener, and forget them all.
+    /// Report every held block, including padding/reserved types. A caller needs those
+    /// boundaries to reject partial assemblies separated by unrelated data.
     fn release(&mut self, emit: &mut impl FnMut(Event)) {
         for block in &self.held[..usize::from(self.count)] {
-            if matches!(block[0], 0x31..=0x35 | 0x40..=0x43 | 0x51..=0x55 | 0xc2) {
-                emit(Event::Block(Block {
-                    mini: block[0],
-                    bytes: [block[1], block[2], block[3], block[4], block[5]],
-                }));
-            }
+            emit(Event::Block(Block {
+                mini: block[0],
+                bytes: [block[1], block[2], block[3], block[4], block[5]],
+            }));
         }
         self.count = 0;
     }
@@ -141,8 +155,14 @@ impl Stream {
     fn fit(&self, end: u32, offset: i32) -> i32 {
         let mut sum = 0;
         for k in 0..24u32 {
-            let sample = self.at(end.wrapping_add_signed(offset).wrapping_sub(STEP * (23 - k)));
-            sum += if (SYNC >> (23 - k)) & 1 != 0 { sample } else { -sample };
+            let sample = self.at(end
+                .wrapping_add_signed(offset)
+                .wrapping_sub(STEP * (23 - k)));
+            sum += if (SYNC >> (23 - k)) & 1 != 0 {
+                sample
+            } else {
+                -sample
+            };
         }
         if self.inverted {
             -sum
@@ -157,6 +177,10 @@ impl Stream {
         self.ring[now as usize % RING] = mean;
         self.now = now.wrapping_add(1);
         let phase = now as usize % crate::PHASES;
+        if !self.flat {
+            let error = (i32::from(mean).abs() - 1024).abs().min(8192);
+            self.quality[phase] += ((error << 6) - self.quality[phase]) >> 5;
+        }
         self.late[phase] = (self.late[phase] << 1) | u32::from(mean > 0);
         if !self.locked {
             // A receiver that came in late: the pattern, exactly, in either polarity. It is
@@ -165,6 +189,7 @@ impl Stream {
             if seen == SYNC || seen == SYNC ^ 0xff_ffff {
                 self.lock(seen != SYNC, FRAME, false);
                 self.settle = true;
+                emit(Event::Gap);
             }
             return;
         }
@@ -172,7 +197,7 @@ impl Stream {
             return;
         }
         self.next = now.wrapping_add(STEP);
-        if self.settle {
+        if self.settle && self.flat {
             // The pattern's last bit was read one symbol ago. Move to where it fits best, two
             // samples at most: a transmitter 200 parts per million off drifts that far between
             // patterns.
@@ -197,7 +222,7 @@ impl Stream {
         }
         let one = (mean > 0) != self.inverted;
         self.history = (self.history << 1) | u64::from(one);
-        if ((self.history ^ LAST) & LAST_MASK).count_ones() <= 2 {
+        if self.bit % FRAME == 23 && ((self.history ^ LAST) & LAST_MASK).count_ones() <= 2 {
             self.locked = false;
             // The pattern's first 24 bits stood where a data frame would have: if that frame
             // closed a block, the block's second half is no data.
@@ -205,23 +230,63 @@ impl Stream {
             if self.bit % FRAME == 23 && before != 0 && before % 2 == 0 && self.count > 0 {
                 self.count -= 1;
             }
-            self.release(emit);
+            if self.sure {
+                self.release(emit);
+            }
+            self.count = 0;
+            self.half = None;
             emit(Event::End);
             return;
         }
+        if self.bit % FRAME == 23 && self.maybe_end {
+            self.maybe_end = false;
+            self.count = 0;
+            self.misses += 1;
+            emit(Event::Gap);
+            if self.misses >= 2 || !self.sure {
+                self.locked = false;
+                emit(Event::End);
+                return;
+            }
+        }
         let (frame, within) = (self.bit / FRAME, self.bit % FRAME);
         self.bit = (self.bit + 1) % SUPERFRAME;
+        if !self.flat && within % 24 == 23 && !self.maybe_end {
+            // Independent equalizer phases are not samples of a smooth analogue waveform,
+            // so a zero-crossing PLL is inappropriate. Follow the phase whose normalized
+            // decisions stay closest to +/-1024, with hysteresis and one-sample steps.
+            let data = self.history as u32 & 0xff_ffff;
+            if (data ^ 0xaa_aaaa).count_ones() > 2 && data != 0 && data != 0xff_ffff {
+                let current = self.quality[phase];
+                let earlier = self.quality[(phase + 4) % crate::PHASES];
+                let later = self.quality[(phase + 1) % crate::PHASES];
+                if earlier + 256 < current && earlier < later {
+                    self.next = self.next.wrapping_sub(1);
+                } else if later + 256 < current {
+                    self.next = self.next.wrapping_add(1);
+                }
+            }
+        }
         if within != FRAME - 1 {
             return;
         }
+        let data = self.history as u32 & 0xff_ffff;
+        let end_prefix = (data ^ 0xaa_aaaa).count_ones() <= 2;
         // About 48 changes a frame: half of them agreeing is far outside what noise does to
         // readings that are in place, and one sample out is enough to make them all agree.
-        if self.lean.abs() >= 24 {
-            self.next = self.next.wrapping_add_signed(if self.lean > 0 { -1 } else { 1 });
+        if self.lean.abs() >= 24 && self.flat && !end_prefix {
+            self.next = self
+                .next
+                .wrapping_add_signed(if self.lean > 0 { -1 } else { 1 });
         }
         self.lean = 0;
-        let data = self.history as u32 & 0xff_ffff;
         if frame == 0 {
+            if end_prefix {
+                // A last-frame marker can replace a sync data field. Wait for its final
+                // 24 bits before discarding blocks that this marker would validate.
+                self.maybe_end = true;
+                return;
+            }
             self.settle = true;
             self.half = None;
             if (data ^ SYNC).count_ones() <= 3 {
@@ -231,6 +296,9 @@ impl Stream {
             } else {
                 self.count = 0;
                 self.misses += 1;
+                if self.misses == 1 {
+                    emit(Event::Gap);
+                }
                 if self.misses == 2 || !self.sure {
                     self.locked = false;
                     if self.sure {
@@ -249,7 +317,9 @@ impl Stream {
             self.half = Some(bytes);
             return;
         }
-        let Some(first) = self.half.take() else { return };
+        let Some(first) = self.half.take() else {
+            return;
+        };
         if let Some(slot) = self.held.get_mut(usize::from(self.count)) {
             *slot = [first[0], first[1], first[2], bytes[0], bytes[1], bytes[2]];
             self.count += 1;

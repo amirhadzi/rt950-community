@@ -1,4 +1,4 @@
-//! D-STAR radio-header metadata from 24 kHz mono discriminator audio.
+//! D-STAR header and optional slow data from 24 kHz mono receive audio.
 //!
 //! This is an experimental receive-only modem, not a voice codec. [`BitReceiver`] separates the
 //! standard's header framing/FEC from [`Receiver`]'s initial five-phase audio acquisition. Every
@@ -8,6 +8,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod equalizer;
 mod header;
 pub use header::{BitReceiver, Header, Stats};
 #[cfg(feature = "data")]
@@ -20,13 +21,23 @@ pub const SAMPLE_RATE: u32 = 24_000;
 pub const SYMBOL_RATE: u32 = 4_800;
 const PHASES: usize = (SAMPLE_RATE / SYMBOL_RATE) as usize;
 
+/// Select the audio conditioning explicitly. The handset response is still a model and needs
+/// independent D-STAR reception validation; it is unsuitable for already-flat discriminator PCM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioPath {
+    /// Provisional handset compensation. Zero-valued so the firmware's idle state fits BSS.
+    Radtel,
+    /// A five-sample moving average for an approximately flat discriminator source.
+    Discriminator,
+}
+
 /// Five fixed symbol phases acquire a short header without requiring a pre-existing timing lock.
 ///
-/// A five-sample boxcar precedes slicing. This deliberately small initial demodulator is tested
-/// with synthetic Gaussian-shaped signals; it does not claim sensitivity or over-air reception.
-/// The analog path must preserve discriminator levels. Strong high-pass filtering/de-emphasis,
-/// clipping, large sample-clock error and receive gaps can prevent decoding. Call [`Self::reset`]
-/// on a retune, source change, sample-rate change or discontinuity. Slow-data/voice are not read.
+/// A five-sample boxcar precedes slicing. [`AudioPath::Radtel`] additionally compensates the
+/// provisional handset model using integer decision feedback. Synthetic tests do not establish
+/// sensitivity or over-air interoperability. Clipping and a different analogue response can
+/// prevent decoding. Call [`Self::reset`] on a retune, source/sample-rate change or discontinuity.
+/// The `data` feature follows slow data with clock tracking; speech is never decoded.
 pub struct Receiver {
     branches: [BitReceiver; PHASES],
     window: [i16; PHASES],
@@ -34,6 +45,8 @@ pub struct Receiver {
     phase: usize,
     filled: usize,
     headers: u32,
+    audio_path: AudioPath,
+    equalizer: equalizer::Equalizer,
     #[cfg(feature = "data")]
     stream: slow::Stream,
 }
@@ -46,6 +59,10 @@ impl Default for Receiver {
 
 impl Receiver {
     pub const fn new() -> Self {
+        Self::with_audio_path(AudioPath::Discriminator)
+    }
+
+    pub const fn with_audio_path(audio_path: AudioPath) -> Self {
         Self {
             branches: [const { BitReceiver::new() }; PHASES],
             window: [0; PHASES],
@@ -53,8 +70,10 @@ impl Receiver {
             phase: 0,
             filled: 0,
             headers: 0,
+            audio_path,
+            equalizer: equalizer::Equalizer::new(),
             #[cfg(feature = "data")]
-            stream: slow::Stream::new(),
+            stream: slow::Stream::new(matches!(audio_path, AudioPath::Radtel)),
         }
     }
 
@@ -68,6 +87,7 @@ impl Receiver {
         self.phase = 0;
         self.filled = 0;
         self.headers = 0;
+        self.equalizer.reset();
         #[cfg(feature = "data")]
         self.stream.reset();
     }
@@ -111,7 +131,14 @@ impl Receiver {
         self.filled = (self.filled + 1).min(PHASES);
         // The mean is safe for full-scale i16 input. BitReceiver clips confidence to 127;
         // strong inputs become hard decisions, while small samples retain soft information.
-        (self.filled == PHASES).then(|| (self.sum / PHASES as i32) as i16)
+        if self.filled != PHASES {
+            return None;
+        }
+        let mean = (self.sum / PHASES as i32) as i16;
+        Some(match self.audio_path {
+            AudioPath::Discriminator => mean,
+            AudioPath::Radtel => self.equalizer.push(mean, self.phase),
+        })
     }
 
     fn header(&mut self, mean: i16) -> Option<Header> {

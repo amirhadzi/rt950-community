@@ -21,6 +21,26 @@ pub struct Header {
     pub inverted: bool,
 }
 
+impl Header {
+    /// Validate an assembled 41-byte radio header, including the little-endian CRC.
+    /// Used for headers repeated in slow data as well as the initial FEC-protected header.
+    pub fn from_bytes(bytes: &[u8; 41]) -> Option<Self> {
+        if crc(&bytes[..39]) != u16::from_le_bytes([bytes[39], bytes[40]]) {
+            return None;
+        }
+        Some(Self {
+            flags: bytes[0..3].try_into().ok()?,
+            rpt2: bytes[3..11].try_into().ok()?,
+            rpt1: bytes[11..19].try_into().ok()?,
+            destination: bytes[19..27].try_into().ok()?,
+            source: bytes[27..35].try_into().ok()?,
+            suffix: bytes[35..39].try_into().ok()?,
+            corrected_bits: 0,
+            inverted: false,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub syncs: u32,
@@ -229,9 +249,10 @@ fn decode(coded: &[i8; CODED_BITS]) -> Option<Header> {
         let choices = survivor[step / 2] >> ((step & 1) * 4);
         state = (state >> 1) | (usize::from((choices >> state) & 1) << 1);
     }
-    if state != 0 || crc(&bytes[..39]) != u16::from_le_bytes([bytes[39], bytes[40]]) {
+    if state != 0 {
         return None;
     }
+    let mut header = Header::from_bytes(&bytes)?;
     let mut corrected_bits = 0u16;
     let (mut x1, mut x2) = (0u8, 0u8);
     for step in 0..STEPS {
@@ -249,16 +270,8 @@ fn decode(coded: &[i8; CODED_BITS]) -> Option<Header> {
         x2 = x1;
         x1 = bit;
     }
-    Some(Header {
-        flags: bytes[0..3].try_into().ok()?,
-        rpt2: bytes[3..11].try_into().ok()?,
-        rpt1: bytes[11..19].try_into().ok()?,
-        destination: bytes[19..27].try_into().ok()?,
-        source: bytes[27..35].try_into().ok()?,
-        suffix: bytes[35..39].try_into().ok()?,
-        corrected_bits,
-        inverted: false,
-    })
+    header.corrected_bits = corrected_bits;
+    Some(header)
 }
 
 #[cfg(test)]
