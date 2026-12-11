@@ -44,15 +44,22 @@ shown as `?` and cannot add screen rows.
 - Initial radio headers and repeated slow-data headers must pass their CRC.
 - Short messages must contain all four blocks in order. This D-STAR format
   has no message checksum, so undetected character errors remain possible.
-- D-PRS reports must pass their `$$CRC` check, including the terminating
-  carriage return in the checked bytes.
-- Supported NMEA RMC and GGA sentences must pass their checksum and report
-  a valid fix. Invalid or out-of-range coordinates are rejected.
+- D-PRS reports with uncompressed APRS coordinates must pass their `$$CRC`
+  check, including the terminating carriage return in the checked bytes.
+  When the radio header is known, the report's sender must match it.
+- NMEA RMC and GGA sentences with GP or GN talker IDs must pass their
+  checksum and report a valid fix. Invalid or out-of-range coordinates are
+  rejected. A checked no-fix report removes the previous position.
 - Lost frame alignment discards incomplete records. Data from incomplete
   headers, text and GPS sentences is not joined across a reception gap.
 
 GPS formats outside the implemented subset are ignored. No D-STAR DD mode,
 voice decoding, transmitting or network gateway is provided.
+
+Text or GPS received before a valid radio header can appear beside an unknown
+callsign. When a checked header arrives, those unassociated fields are cleared
+and must be received again. Positions are the last accepted report, not a
+continuous tracking feed.
 
 ## Receiver and build
 
