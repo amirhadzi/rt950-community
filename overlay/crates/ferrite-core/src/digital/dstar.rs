@@ -108,8 +108,8 @@ impl Gathered {
     fn block(&mut self, block: Block) -> bool {
         self.line_age = self.line_age.saturating_add(1);
         if self.line_age > 64 { self.line_len = 0; }
-        if !(0x40..=0x43).contains(&block.mini) { self.next_message = 0; }
-        if !(0x51..=0x55).contains(&block.mini) { self.header_len = 0; }
+        if block.mini < 0x40 || block.mini > 0x43 { self.next_message = 0; }
+        if block.mini < 0x51 || block.mini > 0x55 { self.header_len = 0; }
         match block.mini {
             0x40..=0x43 => {
                 let part = block.mini - 0x40;

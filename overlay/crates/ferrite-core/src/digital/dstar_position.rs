@@ -107,7 +107,7 @@ pub(super) fn dprs(line: &[u8], source: Option<&[u8; 8]>) -> Option<(i32, i32)> 
     if crc(body) != expected || !body[..body.len() - 1].iter().all(|b| matches!(b, 0x20..=0x7e)) { return None; }
     let arrow = body.iter().position(|&b| b == b'>')?;
     let sender = &body[..arrow];
-    if !(3..=10).contains(&sender.len()) { return None; }
+    if sender.len() < 3 || sender.len() > 10 { return None; }
     let mut parts = sender.split(|&b| b == b'-');
     let base = parts.next()?;
     if base.len() < 3 || base.len() > 8 || !base.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) { return None; }
