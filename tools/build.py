@@ -95,6 +95,7 @@ def verify_build(args):
     probe = getattr(args, "rx_audio_probe", False)
     speech = getattr(args, "c4fm_speech", False)
     data = getattr(args, "c4fm_data", False)
+    dstar = getattr(args, "dstar_data", False)
     clock_mhz = getattr(args, "clock_mhz", 120)
     firmware_arguments, firmware_name = firmware_target(args.kind, clock_mhz)
     if probe and not args.dv_metadata:
@@ -103,6 +104,8 @@ def verify_build(args):
         raise ValueError("--c4fm-speech requires --dv-metadata")
     if data and (speech or probe or not args.dv_metadata):
         raise ValueError("--c4fm-data requires --dv-metadata and excludes --c4fm-speech and --rx-audio-probe")
+    if dstar and (speech or probe or not args.dv_metadata):
+        raise ValueError("--dstar-data requires --dv-metadata and excludes --c4fm-speech and --rx-audio-probe")
     if "RT950_DOOM_LEVEL" in settings and not args.game:
         raise ValueError("A game_level profile requires --game")
     source = prepare(args.upstream)
@@ -116,6 +119,8 @@ def verify_build(args):
         features += ",c4fm-speech"
     if data:
         features += ",c4fm-data"
+    if dstar:
+        features += ",dstar-data"
     env = build_environment(tree, args.kind, settings, features, clock_mhz)
     env["RT950_SURVEY_LINK_TEST_SOURCE"] = str(source)
     # UI golden fixtures describe the community defaults, not arbitrary operator artwork
@@ -136,6 +141,8 @@ def verify_build(args):
         test_features += ",c4fm-speech"
     if data:
         test_features += ",c4fm-data"
+    if dstar:
+        test_features += ",dstar-data"
     app_features = features + (",bench" if args.kind == "tx-bench" else "")
     variant = args.kind + ("-game" if args.game else "")
     if args.dv_metadata:
@@ -146,6 +153,8 @@ def verify_build(args):
         variant += "-speech"
     if data:
         variant += "-data"
+    if dstar:
+        variant += "-dstar"
     variant += clock_suffix(clock_mhz)
     out = ROOT / "out" / name / variant
     out.mkdir(parents=True, exist_ok=True)
@@ -223,6 +232,12 @@ def verify_build(args):
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "c4fm-data", "--lib", "digital")
                 run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", "c4fm-data", "--lib", "decoders::")
                 run("cargo", "test", "--locked", "-p", "ferrite-radio", "--features", "c4fm-data", "--lib", "digital_gain_tests::")
+            if dstar:
+                run("cargo", "test", "--locked", "-p", "udstar", "--features", "data", "--lib", "--tests")
+                station_features = "dstar-data" + (",c4fm-data" if data else "")
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", station_features, "--lib", "digital")
+                run("cargo", "test", "--locked", "-p", "ferrite-core", "--features", station_features, "--lib", "decoders::")
+                run("cargo", "test", "--locked", "-p", "ferrite-radio", "--features", station_features, "--lib", "digital_gain_tests::")
             run("bash", "tools/mkbtf.sh", *firmware_arguments, image_inputs=True)
             built = source / "target" / (firmware_name + ".ffw")
             backup = ["--backup", settings["RT950_BACKUP"]] if "RT950_BACKUP" in settings else []
@@ -273,6 +288,7 @@ if __name__ == "__main__":
     parser.add_argument("--rx-audio-probe", action="store_true", help="Optional bounded receive/speaker isolation diagnostic; requires --dv-metadata")
     parser.add_argument("--c4fm-speech", action="store_true", help="Experimental native Fusion DN/V/D2 speech; requires --dv-metadata and an ARM C toolchain")
     parser.add_argument("--c4fm-data", action="store_true", help="C4FM callsigns and position in place of the FICH readout; no voice; requires --dv-metadata")
+    parser.add_argument("--dstar-data", action="store_true", help="D-STAR callsigns, text and GPS; receive only; requires --dv-metadata")
     parser.add_argument("--upstream", default=os.environ.get("RT950_UPSTREAM", UPSTREAM))
     if sys.platform != "linux":
         parser.exit(2, "Run this build tool in Ubuntu or Ubuntu under WSL.\n")

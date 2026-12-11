@@ -7,7 +7,8 @@ use bk4829::reg;
 use ferrite_core::audioout::slot_source;
 use ferrite_core::digital::{flat_receive, RxMode};
 
-/// C4FM's receive level: 12 for the FICH alone, 3 where the data channel is read.
+/// Data receive levels leave ADC headroom; the D-STAR setting still needs live validation.
+const DSTAR_GAIN: u16 = if cfg!(feature = "dstar-data") { 0xB1F3 } else { 0xB1FF };
 const C4FM_GAIN: u16 = if cfg!(feature = "c4fm-data") { 0xB1F3 } else { 0xB1FC };
 
 fn route(source: u32, slot: u8, freq: u32, am: bool) -> Option<RxMode> {
@@ -29,7 +30,7 @@ fn receiver(s: &RxSetup) -> Bk4829<RecBus> {
 }
 
 #[test]
-fn gain_changes_only_gain2_for_the_exact_flat_route() {
+fn gain_changes_only_gain_fields_for_the_exact_flat_route() {
     let s = setup(true, false);
     let mut bk = receiver(&s);
     let before = bk.release();
@@ -38,10 +39,10 @@ fn gain_changes_only_gain2_for_the_exact_flat_route() {
     bk = Bk4829::new(before);
     rx_digital_gain(&mut bk, route(slot_source(1, s.freq), 1, s.freq, s.am));
     let after = bk.release();
-    assert_eq!(&after.writes[writes..], &[(reg::AF_GAIN, 0xB1FF)]);
+    assert_eq!(&after.writes[writes..], &[(reg::AF_GAIN, DSTAR_GAIN)]);
     assert_eq!((regs[reg::AF_GAIN as usize] >> 4) & 63, 43);
     assert_eq!((after.regs[reg::AF_GAIN as usize] >> 4) & 63, 31);
-    assert_eq!(after.regs[reg::AF_GAIN as usize] & !0x03F0, regs[reg::AF_GAIN as usize] & !0x03F0);
+    assert_eq!(after.regs[reg::AF_GAIN as usize] & !0x03FF, regs[reg::AF_GAIN as usize] & !0x03FF);
     for (r, (&old, &new)) in regs.iter().zip(&after.regs).enumerate() {
         if r != reg::AF_GAIN as usize { assert_eq!(new, old, "register {r:02x}"); }
     }
@@ -71,7 +72,7 @@ fn gain_selection_does_not_change_the_other_chip() {
     rx_digital_gain(&mut first, route(requested, 0, s.freq, false));
     rx_digital_gain(&mut second, route(requested, 1, s.freq, false));
     assert_eq!(first.read(reg::AF_GAIN), 0xB2BF);
-    assert_eq!(second.read(reg::AF_GAIN), 0xB1FF);
+    assert_eq!(second.read(reg::AF_GAIN), DSTAR_GAIN);
     rx_digital_gain(&mut second, route(0, 1, s.freq, false));
     assert_eq!(first.read(reg::AF_GAIN), 0xB2BF);
     assert_eq!(second.read(reg::AF_GAIN), 0xB2BF);
@@ -88,7 +89,7 @@ fn gain_restores_stock_on_digital_to_aprs_light_retune() {
         assert_eq!(order, RxOrder::Light { mute: !same });
         rx_retune(&mut bk, order, Some(&digital), &aprs, None);
         // Both routes are data=true, so neither the light recipe nor rx_data resets gain.
-        assert_eq!(bk.read(reg::AF_GAIN), 0xB1FF);
+        assert_eq!(bk.read(reg::AF_GAIN), DSTAR_GAIN);
         rx_digital_gain(&mut bk, route(0, 1, aprs.freq, aprs.am));
         assert_eq!(bk.read(reg::AF_GAIN), 0xB2BF);
         assert_eq!(bk.read(reg::AF_FILTERS), 0x0500);
@@ -128,7 +129,7 @@ fn gain_reapplies_after_sleep_and_all_retune_orders() {
     for order in [RxOrder::Full, RxOrder::Changed, RxOrder::Light { mute: false }] {
         rx_retune(&mut bk, order, Some(&s), &s, None);
         rx_digital_gain(&mut bk, route(requested, 1, s.freq, s.am));
-        assert_eq!(bk.read(reg::AF_GAIN), 0xB1FF);
+        assert_eq!(bk.read(reg::AF_GAIN), DSTAR_GAIN);
         assert_eq!(bk.read(reg::AF_FILTERS), 0x0500);
     }
 }
@@ -148,7 +149,7 @@ fn c4fm_attenuates_only_the_af_dac_field_and_same_frequency_mode_changes_restore
         bk = Bk4829::new(before);
         rx_digital_gain(&mut bk, Some(mode));
         let after = bk.release();
-        let expected = if mode == RxMode::C4fm { C4FM_GAIN } else { 0xB1FF };
+        let expected = if mode == RxMode::C4fm { C4FM_GAIN } else { DSTAR_GAIN };
         assert_eq!(&after.writes[writes..], &[(reg::AF_GAIN, expected)]);
         for (r, (&old, &new)) in regs.iter().zip(&after.regs).enumerate() {
             if r == reg::AF_GAIN as usize { assert_eq!(old & !15, new & !15); }
@@ -195,7 +196,7 @@ fn runtime_af_field_is_bounded_and_cannot_change_dstar_or_normal_receive() {
             bk = Bk4829::new(before);
             assert!(rx_digital_gain_at(&mut bk, mode, level));
             let after = bk.release();
-            let expected = match mode { None => 0xB2BF, Some(RxMode::Dstar) => 0xB1FF, Some(RxMode::C4fm) => 0xB1F0 | u16::from(level) };
+            let expected = match mode { None => 0xB2BF, Some(RxMode::Dstar) => DSTAR_GAIN, Some(RxMode::C4fm) => 0xB1F0 | u16::from(level) };
             assert_eq!(&after.writes[writes..], &[(reg::AF_GAIN, expected)]);
             for (r, (&old, &new)) in regs.iter().zip(&after.regs).enumerate() {
                 if r != reg::AF_GAIN as usize { assert_eq!(old, new, "register {r:02x}"); }

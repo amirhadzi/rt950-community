@@ -694,6 +694,56 @@ fn digital_metadata_rejects_background_transmit_modes_and_non_fm() {
     assert_eq!(a.app.slot_digital_config(), None);
 }
 
+#[cfg(feature = "dstar-data")]
+#[test]
+fn dstar_station_shows_callsigns_text_checked_position_and_range() {
+    use ferrite_core::digital::{DstarCall, Metadata};
+    let mut a = S::opened();
+    a.app.set.aprs_mode = false;
+    a.app.set.tracker = false;
+    a.app.set.pocsag_on = false;
+    a.app.set_vfo(0, ferrite_core::freq::mhz(145));
+    a.app.slots[0].cfg.mode = 1;
+    for _ in 0..3 { a.tap(Key::Digit(5)); }
+    a.render();
+    let mut call = DstarCall { source: [0; 8], destination: [0; 8], message: [0; 20], position: None };
+    a.app.slot_decoded_metadata(Metadata::DstarCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"... > ...\"", "text \"Waiting for text\""]);
+    call.source = *b"N0TEST  ";
+    call.destination = *b"CQCQCQ  ";
+    call.message = *b"D-STAR data demo    ";
+    call.position = Some((52_000_000, 0));
+    a.app.slot_decoded_from(Metadata::DstarCall(call), Some(crate::data::Pos { lat: 510_000_000, lon: 0 }));
+    assert_eq!(&a.lines()[1..], ["text \"N0TEST > CQCQCQ\"", "text \"D-STAR data demo\"", "text \"52.000N 0.000E JO02aa\"", "text \"111 km N 0 deg\""]);
+    let mut fb = a.render();
+    call.source = [b'N', 27, b'0', 0, 255, b'\n', b'W', b'W'];
+    call.destination = *b"WWWWWWWW";
+    call.message = *b"WWWWWWWWWWWWWWWWWWWW";
+    call.message[1] = b'\n';
+    call.message[2] = 27;
+    call.position = Some((-89_999_833, -179_999_833));
+    a.app.slot_decoded_from(Metadata::DstarCall(call), Some(crate::data::Pos { lat: 899_000_000, lon: 1_799_000_000 }));
+    assert_eq!(&a.lines()[1..4], ["text \"N?0???WW > WWWWWWWW\"", "text \"W??WWWWWWWWWWWWWWWWW\"", "text \"89.999S 179.999W AA00aa\""]);
+    assert_eq!(a.lines().len(), 5, "exactly four data rows");
+    a.draw(&mut fb);
+    a.app.redraw_all();
+    assert!(fb.px == a.render().px, "incremental redraw clears old data");
+    call.position = Some((i32::MAX, i32::MIN));
+    a.app.slot_decoded_metadata(Metadata::DstarCall(call));
+    assert_eq!(a.lines().len(), 3, "invalid coordinates cannot overflow or reach the display");
+    call = DstarCall { source: *b"N0NEXT  ", destination: *b"CQCQCQ  ", message: [0; 20], position: None };
+    a.app.slot_decoded_metadata(Metadata::DstarCall(call));
+    assert_eq!(&a.lines()[1..], ["text \"N0NEXT > CQCQCQ\"", "text \"Waiting for text\""]);
+    a.app.set_vfo(0, ferrite_core::freq::mhz(146));
+    a.level(50, -105);
+    assert_eq!(a.lines().len(), 1, "retuning clears the station snapshot");
+    a.tap(Key::Digit(5));
+    a.app.slot_decoded_metadata(Metadata::DstarCall(call));
+    assert_eq!(a.lines().len(), 1, "D-STAR cannot update the C4FM page");
+    let commands: Vec<_> = core::iter::from_fn(|| a.app.pop_cmd()).collect();
+    assert!(!commands.iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. })));
+}
+
 #[cfg(feature = "c4fm-data")]
 #[test]
 fn c4fm_station_shows_callsigns_then_path_position_and_range() {

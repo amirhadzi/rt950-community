@@ -26,6 +26,9 @@ jobs:
           - name: c4fm-station-data
             args: --kind tx --dv-metadata --c4fm-data --clock-mhz 144
             variant: tx-digital-data-144
+          - name: dstar-station-data
+            args: --kind tx --dv-metadata --c4fm-data --dstar-data --clock-mhz 144
+            variant: tx-digital-data-dstar-144
     steps:
       - uses: actions/checkout@v4
       - name: Install ARM inspection and simulator dependencies

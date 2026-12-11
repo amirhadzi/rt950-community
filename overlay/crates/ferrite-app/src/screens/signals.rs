@@ -175,13 +175,37 @@ pub fn open(_app: &mut App) -> Screen {
     Screen::Signals(Signals::default())
 }
 
-/// A C4FM callsign field without its padding: "..." until it has been received (zero bytes until then).
-#[cfg(feature = "c4fm-data")]
-fn c4fm_field(field: &[u8; 10]) -> &[u8] {
+/// A received field without its padding: "..." until it has been received (zero bytes until then).
+#[cfg(any(feature = "c4fm-data", feature = "dstar-data"))]
+fn station_field(field: &[u8]) -> &[u8] {
     if field[0] == 0 {
         return b"...";
     }
     &field[..field.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1)]
+}
+
+/// Shared position rows for the receive-only station pages. Positions arrive in millionths of a degree.
+#[cfg(any(feature = "c4fm-data", feature = "dstar-data"))]
+#[inline(never)]
+fn station_position(lat: i32, lon: i32, here: Option<crate::data::Pos>, put: &mut impl FnMut(&[u8])) {
+    if !(-90_000_000..=90_000_000).contains(&lat) || !(-180_000_000..=180_000_000).contains(&lon) { return; }
+    let there = crate::data::Pos { lat: lat * 10, lon: lon * 10 };
+    let mut b = Buf::<48>::new();
+    for (v, positive, negative) in [(lat, 'N', 'S'), (lon, 'E', 'W')] {
+        let thousandths = v.unsigned_abs() / 1000;
+        let f = thousandths % 1000;
+        let _ = uwrite!(b, "{}.{}{}{} ", thousandths / 1000, if f < 10 { "00" } else if f < 100 { "0" } else { "" }, f,
+            if v < 0 { negative } else { positive });
+    }
+    put(b"\n"); put(b.as_bytes()); put(&grid(there));
+    if let Some(here) = here {
+        let (m, bearing) = dist_bearing(here, there);
+        let mut d = Buf::<12>::new();
+        dist_text(m, &mut d);
+        b.clear();
+        let _ = uwrite!(b, "\n{} {} {} deg", Txt(d.as_bytes()), compass_name(bearing), bearing);
+        put(b.as_bytes());
+    }
 }
 
 impl App {
@@ -296,7 +320,7 @@ impl App {
         (0..DIGITAL_ROWS).map(move |row| self.sig().digital_text.row(config, row))
     }
 
-    /// One complete CRC-validated header from the current receive session. The firmware
+    /// One header or assembled station snapshot from the current receive session. The firmware
     /// checks the session and route generation before calling; the app checks the mode again.
     #[cfg(feature = "dv-metadata")]
     pub fn slot_decoded_metadata(&mut self, metadata: ferrite_core::digital::Metadata) {
@@ -318,6 +342,19 @@ impl App {
             }
         };
         match metadata {
+            #[cfg(feature = "dstar-data")]
+            Metadata::DstarCall(call) => {
+                let safe = |b: u8| if b == b'\n' { b'?' } else { b };
+                let from = call.source.map(safe);
+                let to = call.destination.map(safe);
+                let message = call.message.map(safe);
+                put(station_field(&from)); put(b" > "); put(station_field(&to));
+                put(b"\n");
+                put(if call.message == [0; 20] { b"Waiting for text" } else { station_field(&message) });
+                if let Some((lat, lon)) = call.position {
+                    station_position(lat, lon, _here, &mut put);
+                }
+            }
             Metadata::Dstar(header) => {
                 // Fixed-width fields are data, not text controls. Never allow a received
                 // newline or escape to change the layout or the terminal readback.
@@ -343,36 +380,18 @@ impl App {
             Metadata::C4fmCall(call) => {
                 // As for D-STAR: a received newline is data and never changes the layout.
                 let [from, to, via] = [call.source, call.destination, call.downlink].map(|f| f.map(|b| if b == b'\n' { b'?' } else { b }));
-                put(c4fm_field(&from));
+                put(station_field(&from));
                 put(b" > ");
                 // a group call's asterisks, also ahead of the sender's ID in radio ID mode
-                put(if to[0] == b'*' { b"ALL" } else { c4fm_field(&to) });
+                put(if to[0] == b'*' { b"ALL" } else { station_field(&to) });
                 put(b"\n");
                 put([&b"V/D1"[..], b"Data", b"DN", b"VW"][usize::from(call.data_type & 3)]);
-                if via[0] != 0 && !c4fm_field(&via).is_empty() {
+                if via[0] != 0 && !station_field(&via).is_empty() {
                     put(b" via ");
-                    put(c4fm_field(&via));
+                    put(station_field(&via));
                 }
                 if let Some((lat, lon)) = call.position {
-                    let there = crate::data::Pos { lat: lat * 10, lon: lon * 10 };
-                    let mut b = Buf::<48>::new();
-                    for (v, positive, negative) in [(lat, 'N', 'S'), (lon, 'E', 'W')] {
-                        let thousandths = v.unsigned_abs() / 1000;
-                        let f = thousandths % 1000;
-                        let _ = uwrite!(b, "{}.{}{}{} ", thousandths / 1000, if f < 10 { "00" } else if f < 100 { "0" } else { "" }, f,
-                            if v < 0 { negative } else { positive });
-                    }
-                    put(b"\n");
-                    put(b.as_bytes());
-                    put(&grid(there));
-                    if let Some(here) = _here {
-                        let (m, bearing) = dist_bearing(here, there);
-                        let mut d = Buf::<12>::new();
-                        dist_text(m, &mut d);
-                        b.clear();
-                        let _ = uwrite!(b, "\n{} {} {} deg", Txt(d.as_bytes()), compass_name(bearing), bearing);
-                        put(b.as_bytes());
-                    }
+                    station_position(lat, lon, _here, &mut put);
                 }
             }
         }
@@ -584,8 +603,10 @@ impl Signals {
             HfDigital::Rtty if self.reverse => b"2295/2125 Hz",
             HfDigital::Rtty => b"2125/2295 Hz",
             HfDigital::Psk31 => b"1500 Hz",
-            #[cfg(feature = "dv-metadata")]
+            #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
             HfDigital::Dstar => b"D-STAR header",
+            #[cfg(feature = "dstar-data")]
+            HfDigital::Dstar => b"D-STAR data",
             #[cfg(all(feature = "dv-metadata", not(all(feature = "c4fm-data", not(feature = "c4fm-speech")))))]
             HfDigital::C4fm => b"C4FM FICH",
             #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
@@ -593,6 +614,9 @@ impl Signals {
             HfDigital::Off => return,
         };
         let label: &[u8] = if self.digital.metadata() { b"CRC checked" } else if self.digital == HfDigital::Rtty { b"Mark / space" } else { b"Audio tone" };
+        // Short D-STAR text has no checksum. Do not present it as CRC-validated.
+        #[cfg(feature = "dstar-data")]
+        let label: &[u8] = if self.digital == HfDigital::Dstar { b"Receive only" } else { label };
         app.row1(lcd, 0, label, tone, false, false, false);
         if app.slot_digital_config().is_none() {
             app.empty(lcd, b"Receiver unavailable", if self.digital.metadata() { b"FM slot; APRS / KISS off" } else { b"Use an active VHF/UHF FM slot" });
@@ -607,7 +631,12 @@ impl Signals {
                 };
                 #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
                 let hint: &[u8] = if self.digital == HfDigital::C4fm { b"Callsign, position; no voice" } else { hint };
-                app.empty(lcd, b"Waiting for a valid header", hint);
+                #[cfg(feature = "dstar-data")]
+                let hint: &[u8] = if self.digital == HfDigital::Dstar { b"Callsign, text, GPS; no voice" } else { hint };
+                let waiting: &[u8] = b"Waiting for a valid header";
+                #[cfg(feature = "dstar-data")]
+                let waiting: &[u8] = if self.digital == HfDigital::Dstar { b"Waiting for valid data" } else { waiting };
+                app.empty(lcd, waiting, hint);
             } else {
                 app.empty(lcd, b"Waiting for text", b"Listening for tones in FM audio");
             }
