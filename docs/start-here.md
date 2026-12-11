@@ -22,7 +22,8 @@ Bluetooth flashing.
 ## Choose the right download
 
 Use the `.ffw` file from a [community release](https://github.com/amirhadzi/rt950-community/releases)
-and its checksum. The source archive is for building or inspecting code.
+and its checksum. The source archive supplies code, manual recovery tools and
+the matching installation/recovery instructions.
 Public images contain neutral artwork and no personal operator profile.
 
 The [v0.3.0 community-test image](https://github.com/amirhadzi/rt950-community/releases/tag/v0.3.0-experimental)

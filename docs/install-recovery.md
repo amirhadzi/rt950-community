@@ -72,7 +72,8 @@ forcing a different layout or a firmware downgrade.
 ## Update an existing installation
 
 Open the [USB update guide](https://amirhadzi.github.io/rt950-web/#update)
-in desktop Chrome. Use the programming cable for flashing; Bluetooth is for
+in desktop Chrome and choose **Open the firmware updater**. Use the programming
+cable for flashing; Bluetooth is for
 supported control functions, not firmware updates. Keep Console and other
 serial clients closed.
 
@@ -85,7 +86,8 @@ serial clients closed.
    shown by the flasher. The selected backup is read locally in the browser;
    it is not uploaded. Keep your recovery copies safe afterward.
 4. Choose **Check compatibility**. This is a read-only check of the connected
-   radio, package and backup. Start installation only after it passes.
+   radio, package and backup. Choose **Install verified package** only after it
+   passes and you are ready to write the radio.
 
 A neutral release replaces compiled personal artwork and theme choices;
 use your own compatible personal package to retain those.
