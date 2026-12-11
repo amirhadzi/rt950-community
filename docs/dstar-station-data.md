@@ -6,13 +6,14 @@ The speaker stays muted while receiving data. No voice codec is included.
 
 This receiver is experimental. Its checks use synthetic signals and a model
 of the handset's audio path. Reception from a real D-STAR transmitter has not
-yet been validated on this handset.
+yet been validated on this handset. The [build verification record](dstar-station-verification.md)
+includes the checks and remaining memory margins.
 
 ## On the radio
 
 Tune an active VHF or UHF FM slot to the transmitter's output frequency. Open
 **MENU 0 3 9** and press **5** until the digital page reads **D-STAR**. Leave
-APRS, tracker, KISS and the pager off while using this page.
+APRS, tracker, KISS, the pager and Low Power Mode off while using this page.
 
 The page shows up to four rows:
 
@@ -33,11 +34,11 @@ D-STAR data demo
 Not every station sends text or GPS. Fields appear as they arrive. A complete
 header repeated in slow data can identify a transmission joined part way
 through. The display clears on retuning or changing the decoder. **#** clears
-the displayed record. Nothing is saved to the channel list or transmitted.
+the displayed record. The data reader does not save channel entries or transmit.
 
 The last valid snapshot remains visible after a transmission ends. A newly
-identified station starts a fresh record. Received control characters are
-shown as `?` and cannot add screen rows.
+identified station starts a fresh record. Received control characters cannot
+add screen rows; non-printable displayed bytes become `?`.
 
 ## Accepted data
 
@@ -54,7 +55,8 @@ shown as `?` and cannot add screen rows.
   headers, text and GPS sentences is not joined across a reception gap.
 
 GPS formats outside the implemented subset are ignored. No D-STAR DD mode,
-voice decoding, transmitting or network gateway is provided.
+voice decoding, transmitting or network gateway is provided. GPS lines are
+limited to 192 bytes; an oversized or incomplete line is discarded.
 
 Text or GPS received before a valid radio header can appear beside an unknown
 callsign. When a checked header arrives, those unassociated fields are cleared

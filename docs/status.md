@@ -65,7 +65,8 @@ a bounded receiver with compensation for a model of the handset audio path.
 The offline checks cover complete packets, interrupted records, clock drift,
 late entry and reacquisition after noise. It remains receive-only, with no
 voice codec. There is no known live D-STAR test signal yet; model results do
-not establish reception through the handset.
+not establish reception through the handset. The [11 December build record](dstar-station-verification.md)
+covers the verified personal image and its narrow remaining stack margin.
 
 The current update reduces pager interruptions from navigation tones, exposes
 [bounded raw ADC measurements](adc-diagnostics.md) and
