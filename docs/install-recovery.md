@@ -1,4 +1,4 @@
-# Installing an unsigned community build and keeping a recovery path
+# Install, update and recover RT950 Community
 
 RT950 Community images are experimental, unsigned builds for the **Radtel
 RT-950 Pro**. Use the image and SHA-256 from your selected release. The
@@ -12,7 +12,123 @@ The older [v0.1.0 verification](reception-update-verification.md) covers
 and bench commands). Public images contain no privately imported E1M1 assets
 or operator artwork, palette profile or repeater table.
 
-## Before installation
+## Choose your route
+
+| Situation | Use this route |
+| --- | --- |
+| The radio still runs stock Radtel firmware | [First installation on Windows](#first-installation-on-windows). |
+| Compatible Ferrite or RT950 Community is already installed | [Update over USB](#update-an-existing-installation). |
+| An update failed or the radio does not connect | [Recovery and troubleshooting](#recovery-and-troubleshooting). |
+| You need the Python flasher | [Manual flasher prerequisites](#manual-flasher-prerequisites), then the commands below. |
+
+A firmware file (`.ffw`) installs the program and its packaged data. A
+whole-radio backup preserves the original contents needed for recovery.
+A channel/settings export is useful, but does not replace that backup.
+Keep the backup made from this specific handset before its first firmware
+replacement, plus a second copy somewhere safe. You also need the matching
+stock firmware file from the radio maker or dealer for a return to stock;
+the backup does not replace that file. Do not publish these files.
+
+Find the stock firmware on the maker's
+[Radtel download page](https://www.radtels.com/pages/software-download),
+under **RT-950 PRO**, then **Firmware**, or ask your dealer. Match the model
+and the stock version associated with your backup; do not choose a file
+just because it is the newest. The separate RT-950 section and CPS
+programming software are not the stock firmware for this handset.
+
+## First installation on Windows
+
+This route uses the native Ferrite Console app. No Ubuntu, WSL, Rust or
+command-line build is needed for these steps.
+
+1. Check that the handset is a **Radtel RT-950 Pro**. Charge its battery
+   above 50%, connect its programming cable to the PC, and power it on
+   normally. Close other radio programs and browser tabs using that cable.
+2. Download the Windows portable `.exe` from the official
+   [Ferrite Console releases](https://github.com/FerriteFW/console/releases)
+   and open it. Follow that release's instructions and Console's connection
+   prompts.
+3. Open **Install** in Console. Its documented workflow reads the whole
+   radio and requires you to save the backup before installation can
+   continue. Confirm where you saved it and keep a second copy.
+4. Continue with Console's installation of **Ferrite**. Follow the prompts
+   and let the operation finish before disconnecting or turning the radio
+   off. This installs upstream Ferrite. The community update is a separate
+   step below.
+5. After completion and restart, finish Console/Ferrite's first-run setup
+   and check that the radio operates normally. Close Console before opening
+   RT950 Web, so only one program owns the cable. Continue with
+   [Update an existing installation](#update-an-existing-installation).
+
+These steps follow the
+[pinned upstream installation instructions](https://github.com/FerriteFW/ferrite/blob/6dfee849f9b43fed4978e9ded2ab74854a9b57b1/README.md#start-here-use-ferrite-on-your-radio)
+and [Console v0.9.12's installation workflow](https://github.com/FerriteFW/console/blob/v0.9.12/src/lib/components/InstallWizard.svelte).
+Console is maintained separately and its releases can change. The version it
+installs is not automatically a tested starting point for this community
+build. The web client's compatibility check must pass before an update;
+if it refuses, keep the reported versions and ask for help rather than
+forcing a different layout or a firmware downgrade.
+
+## Update an existing installation
+
+Open the [USB update guide](https://amirhadzi.github.io/rt950-web/#update)
+in desktop Chrome and choose **Open the firmware updater**. Use the programming
+cable for flashing; Bluetooth is for
+supported control functions, not firmware updates. Keep Console and other
+serial clients closed.
+
+1. Connect to the radio over USB in RT950 Web.
+2. Select the release's complete `.ffw` package and the original whole-radio
+   backup from this handset. For a raw `.bin` backup, also select its saved
+   `marker.bin` and `icons.bin` companions. A `.fbin` can contain those parts.
+   The source ZIP and a bare `.btf` are not substitutes for the `.ffw` package.
+3. Read the release notes, compare its checksum, and complete the checklist
+   shown by the flasher. The selected backup is read locally in the browser;
+   it is not uploaded. Keep your recovery copies safe afterward.
+4. Choose **Check compatibility**. This is a read-only check of the connected
+   radio, package and backup. Choose **Install verified package** only after it
+   passes and you are ready to write the radio.
+
+A neutral release replaces compiled personal artwork and theme choices;
+use your own compatible personal package to retain those.
+
+Let every write and verification stage finish. After restart, check the
+build ID on About, settings, channels and ordinary FM reception. USB and
+Bluetooth web control have been reported working; a complete physical
+browser flash remains unverified in this project's test record.
+
+## Recovery and troubleshooting
+
+- **No COM port:** check that Windows detects the programming cable in
+  Device Manager. Close other programs using the port. Follow the cable
+  maker's driver instructions if Windows does not recognise it.
+- **Compatibility or package check refused:** keep the exact message,
+  installed build/version and selected release. Use the appropriate
+  first-install or update route; do not bypass the check.
+- **A write failed:** wait until the tool reports the failure, then save the
+  error and last completed stage locally. Do not disconnect during an
+  active write. Follow the [recovery guide](https://amirhadzi.github.io/rt950-web/#recovery)
+  or the [manual recovery notes](#if-the-installation-does-not-complete).
+- **Return to stock:** open **Firmware**, then **Back to stock** in Console.
+  Have the handset's original `.fbin` or `.bin` backup and matching stock
+  `.BTF` ready, and follow the prompts. If the firmware will not run, the
+  page offers **Start from the bootloader**. See the
+  [Console recovery workflow](https://github.com/FerriteFW/console/blob/v0.9.12/src/lib/pages/Restore.svelte).
+  Reinstalling a community `.ffw` is a repair/update, not a factory restoration.
+
+For a web connection or flashing issue, use
+[rt950-web support](https://github.com/amirhadzi/rt950-web/issues/new/choose).
+For firmware behaviour, use
+[rt950-community support](https://github.com/amirhadzi/rt950-community/issues/new/choose).
+Include the model, Windows/browser or Console version, build ID and error.
+Remove received messages, callsigns, positions and other identifying data;
+do not attach radio backups.
+
+The first-install and stock-recovery routes above are documented upstream.
+This project has not physically validated them for the current release.
+The remaining sections cover the manual flasher.
+
+## Manual flasher prerequisites
 
 - Keep a whole-radio backup from **this handset**, made before replacing its
   stock firmware, plus its matching stock firmware. The flasher accepts a

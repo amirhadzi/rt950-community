@@ -1,0 +1,51 @@
+name: Help with firmware or installation
+description: Ask a question or report a problem with your radio, installation or recovery.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us what happened. It is fine to leave technical details blank if you do not know them.
+        For browser connection or web-client problems, you can also use [RT950 Web help](https://github.com/amirhadzi/rt950-web/issues/new/choose).
+        Do not attach radio backups, received messages, callsigns, positions or other personal data. Remove those details from screenshots and logs.
+  - type: dropdown
+    id: help-area
+    attributes:
+      label: What do you need help with?
+      options:
+        - First installation
+        - Updating or recovering the radio
+        - Using the firmware
+        - Something else or not sure
+  - type: input
+    id: radio-model
+    attributes:
+      label: Radio model
+      placeholder: Radtel RT-950 Pro, or not sure
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware release or build, if known
+      description: Use the release name or the build ID on About. Leave blank if the radio will not start.
+      placeholder: v0.3.0-experimental
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What were you trying to do, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What have you tried?
+      description: Include the steps before the problem and any guide you followed. A short description is enough.
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message, if any
+      description: Copy the exact message or attach a screenshot after removing private information.
+  - type: textarea
+    id: connection
+    attributes:
+      label: Computer and connection, for installation or recovery problems
+      description: Include Windows/macOS/Linux version, browser or Console version, and programming cable or Bluetooth if known.
