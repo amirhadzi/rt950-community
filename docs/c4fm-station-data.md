@@ -104,6 +104,6 @@ estimate).
 ## Limits
 
 - No transmit, no WIRES-X, no text messages, no group monitor beacons.
-- No D-STAR data yet.
+- D-STAR station data is a separate optional feature; see the [D-STAR guide](dstar-station-data.md).
 - Decoded callsigns and positions belong to the stations heard. Keep them out
   of public issues and reports; use counts and synthetic examples.

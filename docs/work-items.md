@@ -191,4 +191,18 @@ Publication does not close the remaining issue-specific acceptance. Issue #2's
 remaining synthetic-override and source/privacy reconciliation, independent
 live-decoding checks, sustained performance, physical browser flashing and
 battery measurements remain open. Only the two verified neutral variants are
-published firmware artifacts.
+published firmware artifacts for v0.1.0.
+
+## D-STAR station data community release
+
+Owner: @amirhadzi. [Issue #16](https://github.com/amirhadzi/rt950-community/issues/16),
+related to #14 and #10, tracks the neutral `v0.3.0-experimental` release and
+community reception reports. The selected TX build combines D-STAR callsigns,
+short text and GPS with C4FM station data at the experimental 144 MHz clock.
+It has no digital speech codec.
+
+The [neutral verification record](dstar-community-release.md) records the exact
+hash, complete offline checks and resource limits. The [community guide](dstar-community-testing.md)
+covers known fields, late entry, supported GPS, clearing and ordinary FM.
+Publication does not close the live-reception, runtime-stack, timing,
+stability or battery checks. No local D-STAR test signal is available yet.

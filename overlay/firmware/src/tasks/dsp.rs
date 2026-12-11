@@ -38,7 +38,7 @@ pub(crate) use pagerbench::{pager_diagnostics, request_pager_replay};
 #[cfg(feature = "hacker")]
 pub(super) static HF_TEXT: Channel<M, (u16, u8), 32> = Channel::new();
 
-/// Whole checked headers only. A full queue discards one complete event, never a prefix.
+/// Whole headers or station snapshots. A full queue discards a complete event, never a prefix.
 #[cfg(feature = "dv-metadata")]
 pub(super) static DIGITAL_HEADERS: Channel<M, ferrite_core::digital::Event, 2> = Channel::new();
 #[cfg(feature = "dv-metadata")]
@@ -493,8 +493,26 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         #[cfg(feature = "dv-metadata")]
         Found::Digital(run, metadata) => {
             let generation = super::hf_digital::source().1;
-            if DIGITAL_HEADERS.try_send(ferrite_core::digital::Event { run, generation, metadata }).is_err() {
-                DIGITAL_DROPPED.fetch_add(1, Relaxed);
+            let event = ferrite_core::digital::Event { run, generation, metadata };
+            if DIGITAL_HEADERS.try_send(event).is_err() {
+                #[cfg(feature = "dstar-data")]
+                let snapshot = matches!(metadata, ferrite_core::digital::Metadata::DstarCall(_));
+                #[cfg(not(feature = "dstar-data"))]
+                let snapshot = false;
+                if snapshot {
+                    // This is a complete station snapshot, not a fragment. Preserve the
+                    // final text/GPS update if the UI falls behind. This task is the only
+                    // producer; no await separates eviction and retry. Session checks
+                    // still apply when the UI receives the replacement.
+                    if DIGITAL_HEADERS.try_receive().is_ok() {
+                        DIGITAL_DROPPED.fetch_add(1, Relaxed);
+                    }
+                    if DIGITAL_HEADERS.try_send(event).is_err() {
+                        DIGITAL_DROPPED.fetch_add(1, Relaxed);
+                    }
+                } else {
+                    DIGITAL_DROPPED.fetch_add(1, Relaxed);
+                }
             }
         }
     }, sstv_found);

@@ -19,7 +19,9 @@ decoder implementation or received recording is included.
 ## What a result means
 
 D-STAR reports source, destination and repeater fields only after the complete
-radio header passes its CRC. Slow data and speech are not decoded.
+radio header passes its CRC. The optional [D-STAR station data build](dstar-station-data.md)
+also reads slow-data callsigns, text and GPS. The plain metadata build does not
+decode slow data. Neither build decodes speech.
 
 C4FM reports the CRC-checked Frame Information Channel, including frame type,
 data mode and frame numbering. Callsigns are carried in a separate channel and
@@ -48,7 +50,8 @@ normal receive filters.
 
 "Waiting for a valid header" means no complete CRC-valid header has arrived.
 It does not establish that the channel is silent. D-STAR needs the beginning of
-a transmission; tuning into speech already in progress can miss its header.
+a transmission in the plain metadata build; the optional data receiver can
+also identify a station from a complete repeated slow-data header.
 "Receiver unavailable" means the selected slot or another active tool prevents
 this receive path from running.
 

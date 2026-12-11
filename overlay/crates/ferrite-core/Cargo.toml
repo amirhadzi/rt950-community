@@ -14,6 +14,7 @@ bench = []
 # HF text reception for the personal build.
 hf-digital = []
 dv-metadata = ["hf-digital", "dep:udstar", "dep:uc4fm"]
+dstar-data = ["dv-metadata", "udstar/data"]
 rx-audio-probe = ["dv-metadata"]
 c4fm-speech = ["dv-metadata", "uc4fm/adaptive", "dep:umvoice", "umvoice/codec"]
 # C4FM callsigns and position on the adaptive receiver, without the voice codec. A build with c4fm-speech keeps

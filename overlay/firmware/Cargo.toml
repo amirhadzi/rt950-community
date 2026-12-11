@@ -62,6 +62,7 @@ rx-audio-probe = ["dv-metadata", "ferrite-app/rx-audio-probe", "ferrite-core/rx-
 c4fm-speech = ["dv-metadata", "ferrite-app/c4fm-speech", "ferrite-core/c4fm-speech"]
 # C4FM callsigns and position in place of the FICH readout; no voice.
 c4fm-data = ["dv-metadata", "ferrite-app/c4fm-data", "ferrite-core/c4fm-data"]
+dstar-data = ["dv-metadata", "ferrite-app/dstar-data", "ferrite-core/dstar-data", "ferrite-radio/dstar-data"]
 
 [dependencies]
 ferrite-core.workspace = true

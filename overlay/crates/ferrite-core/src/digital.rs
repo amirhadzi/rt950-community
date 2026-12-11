@@ -1,5 +1,6 @@
-//! Receive-only D-STAR headers and C4FM FICH. No voice decoder or transmit path.
+//! Receive-only D-STAR and C4FM metadata. No transmit path.
 //! With `c4fm-data`, C4FM's callsigns and position in place of its FICH (`c4data`).
+//! With `dstar-data`, D-STAR callsigns, message and checked GPS/D-PRS position (`dstar`).
 
 use crate::audioout::{slot_source, text_block, TextBlock};
 use crate::decoders::HfDigital;
@@ -14,10 +15,16 @@ pub use c4data::C4fmCall;
 
 pub use uc4fm::Header as C4fmHeader;
 pub use udstar::Header as DstarHeader;
+#[cfg(feature = "dstar-data")]
+pub mod dstar;
+#[cfg(feature = "dstar-data")]
+pub use dstar::DstarCall;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Metadata {
     Dstar(DstarHeader),
+    #[cfg(feature = "dstar-data")]
+    DstarCall(DstarCall),
     C4fm(C4fmHeader),
     #[cfg(feature = "c4fm-data")]
     C4fmCall(C4fmCall),
@@ -27,6 +34,8 @@ impl Metadata {
     pub const fn mode(self) -> HfDigital {
         match self {
             Self::Dstar(_) => HfDigital::Dstar,
+            #[cfg(feature = "dstar-data")]
+            Self::DstarCall(_) => HfDigital::Dstar,
             Self::C4fm(_) => HfDigital::C4fm,
             #[cfg(feature = "c4fm-data")]
             Self::C4fmCall(_) => HfDigital::C4fm,
@@ -39,6 +48,14 @@ impl Metadata {
 /// so the build that reads the payload with it (`c4fm-data`) uses 3. The FICH-only build keeps the 12 it was
 /// tried at; a speech build with the probe has its own setting (`af`).
 pub const C4FM_AF_LEVEL: u16 = if cfg!(feature = "c4fm-data") { 3 } else { 12 };
+
+/// Initial D-STAR flat RX level. Three avoided clipping in C4FM tests on this board;
+/// D-STAR sensitivity and optimum gain still need a known live signal.
+pub const DSTAR_AF_LEVEL: u16 = if cfg!(feature = "dstar-data") { 3 } else { 15 };
+const _: () = assert!(DSTAR_AF_LEVEL <= 15);
+
+// The firmware channel stores two Events. Keep snapshots within the existing 64-byte budget.
+const _: () = assert!(core::mem::size_of::<Event>() <= 64);
 
 /// Never transfer a partial header between the DSP and UI tasks.
 #[derive(Clone, Copy)]

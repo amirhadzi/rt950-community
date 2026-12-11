@@ -178,15 +178,15 @@ pub fn rx_data<B: Bus>(bk: &mut Bk4829<B>, on: bool) {
 /// Digital receive gain comparison: Gain2 43 -> 31, nominally 6 dB below stock.
 /// Only the exact `flat_receive` route selects it. Reapply after every retune so
 /// leaving digital receive restores stock even on a DV-to-APRS light retune.
-/// C4FM additionally trials AF DAC level 12 instead of 15 (REG48 bits 3:0).
-/// D-STAR keeps its existing level. Filters, route and bandwidth are unchanged;
-/// attenuation and any effect on Raw9 must be measured on the radio.
+/// Data builds lower the AF DAC field (REG48 bits 3:0) to leave ADC headroom.
+/// The D-STAR level is a starting point awaiting live validation. Filters, route
+/// and bandwidth are unchanged; analogue levels must be measured on the radio.
 #[cfg(feature = "dv-metadata")]
 pub fn rx_digital_gain<B: Bus>(bk: &mut Bk4829<B>, mode: Option<ferrite_core::digital::RxMode>) {
     use ferrite_core::digital::RxMode;
     let gain = match mode {
         Some(RxMode::C4fm) => 0xB1F0 | ferrite_core::digital::C4FM_AF_LEVEL,
-        Some(RxMode::Dstar) => 0xB1FF,
+        Some(RxMode::Dstar) => 0xB1F0 | ferrite_core::digital::DSTAR_AF_LEVEL,
         None => bk4829::AF_GAIN_RX,
     };
     bk.write(bk4829::reg::AF_GAIN, gain);

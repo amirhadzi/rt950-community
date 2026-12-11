@@ -1,47 +1,41 @@
 # udstar
 
-An experimental D-STAR radio-header receiver. It accepts demodulated mono PCM at 24 kHz and emits routing and callsign fields only after the radio header passes its CRC. It does not decode speech or slow-data messages, transmit, or handle wideband D-STAR DD.
+An experimental receive-only D-STAR header and slow-data modem. It accepts demodulated mono PCM at 24 kHz. Initial radio headers are emitted only after convolutional decoding and CRC validation. The optional `data` feature supplies the aligned six-byte blocks used by callsign, message and GPS assemblers. It does not decode speech, transmit, or handle wideband DD.
 
 ```rust
-use udstar::Receiver;
+use udstar::{AudioPath, Receiver};
 
-// Prefer constant/static initialization in embedded code. Constructing this value as a local
-// temporary needs several KiB of stack. reset() operates in place after a source change.
-const INITIAL: Receiver = Receiver::new();
+// Use constant/static initialization on the handset; this object needs several KiB.
+const INITIAL: Receiver = Receiver::with_audio_path(AudioPath::Radtel);
 let mut receiver = INITIAL;
 receiver.push(&[0i16; 192], |header| {
-    // Space-padded byte arrays: flags, rpt2, rpt1, destination, source and suffix.
-    // Sanitize non-printable bytes before displaying any received field.
-    let _ = header.source;
+    let _ = header.source; // Sanitize received bytes before displaying them.
 });
-assert_eq!(receiver.stats().headers, 0);
 ```
 
-`Receiver::new()` is const. `reset()` discards unfinished reception and resets counters without a large temporary. Call it on a retune, receiver-source change or audio gap. `push()` accepts arbitrary chunk sizes. The callback receives a `Copy` header. `Stats::headers` counts callback events; `syncs` and `crc_fail` count candidates across the five timing phases. `corrected_bits` is the number of hard-bit disagreements with the selected convolutional-code path, not a measured bit-error rate.
+`Receiver::new()` selects `AudioPath::Discriminator`, a five-sample moving average for an approximately flat discriminator source. `AudioPath::Radtel` adds a bounded integer decision-feedback equalizer for the provisional handset audio-path model. Selecting the wrong path can prevent decoding. The Radtel idle state is zero-initialized for BSS; its nonzero coefficients are shared constants. `reset()` works in place and must be called after retuning, a source/rate change, or missing samples.
 
-`BitReceiver::push_soft()` exposes the independent framing/FEC stage at 4,800 samples/s, one soft bit per symbol. Positive values mean one, negative values mean zero, and zero is an erasure. Confidence clips at 127. Either polarity is accepted. Two fixed candidate buffers permit an early false sync followed closely by the real sync. Valid CRC cancels the other candidates and phases before they repeat successful FEC work. Invalid candidates leave other candidates running.
+With `data`, use `push_events()` for `Header`, `Block`, `Gap` and `End`. Blocks are held until the following sync or aligned last-frame marker validates their placement, adding up to 420 ms of latency. Late acquisition requires two correctly spaced syncs. All blocks, including padding and reserved types, are delivered so assemblers can detect intervening data. A first missing sync emits `Gap` immediately; two misses end reception. `Gap` and `End` must clear partial assemblies and station association. A completed display snapshot may remain visible. A last marker found inside voice bits is ignored, and an unconfirmed late acquisition cannot release data at termination.
 
-## Scope and validation
+Slow-data blocks have no general error protection. Callers must validate repeated headers, NMEA checksums and D-PRS CRCs and reject incomplete sequences; plain message text has no CRC. `Header::from_bytes()` checks a reassembled 41-byte radio header. `BitReceiver::push_soft()` exposes the independent 4,800-symbol/s framing/FEC stage. Positive samples mean one, negative mean zero, and zero is an erasure. `corrected_bits` counts disagreements with the selected code path, not a measured BER.
 
-The audio front end is intentionally small: five fixed symbol phases and a five-sample moving average. It needs reasonably flat discriminator audio. The radio's normal listening audio may be high-pass filtered, de-emphasized, compressed or clipped. No test here establishes that the handset's analog path is suitable for D-STAR. There is no carrier-frequency estimator, adaptive equalizer or long-term symbol-clock tracking.
+## Model and limits
 
-Tests independently construct headers, then exercise inversion, every individual coded-bit error, weak soft decisions, erasures, incorrect CRC, truncation, overlapping sync candidates, reset/reacquisition and repeated transmissions. Synthetic Gaussian-shaped PCM tests cover timing offsets, chunk boundaries, gain/DC/noise combinations and +/-200 ppm sample-rate offsets. Noise/DC and a deliberately wrong sample rate must not emit headers. These are deterministic synthetic tests, not receiver sensitivity measurements or evidence of on-air interoperability. A recording of a known D-STAR transmission remains necessary before enabling a hardware claim.
+The handset compensation starts from three feed-forward and 24 feedback taps derived from generated random bits. Its model contains Gaussian BT=0.5 modulation, 110/110/975 Hz high-pass sections, a 1450 Hz low-pass section, ADC quantization and the project's 48-to-24 kHz decimator. These are provisional audio-path estimates, not a verified D-STAR transfer function. The firmware uses a streaming envelope estimate, bounded decision-directed adaptation and phase-quality tracking. Learning begins only after a preamble/sync candidate or slow-data sync; returning to idle restores the seed taps, preventing noise between calls from training the next reception. It cannot reconstruct clipped audio.
 
-All production storage is fixed; there are no dependencies, allocations, floating-point operations or unsafe blocks. The receiver has a compile-time 8 KiB size ceiling, within the firmware's existing 13 KiB shared decoder slot. The packed Viterbi survivor buffer is 165 bytes. Firmware integration still needs its normal stack and code-size checks, plus worst-case processing measurement on the MCU. A constant idle receiver is zero-initialized so it can reside in BSS. Do not call `Default::default()` or construct a large local `Receiver` in a small embedded task stack.
+`tools/train_equalizer.py` reproduces the Q12 seed coefficients with Python, NumPy and SciPy. It reads no recordings and does not import receiver code. Test fixtures independently construct headers, scrambling, slow data and a floating-point channel model in Rust, with different bits and noise from training.
 
-Run `cargo test -p udstar` after adding the crate to a prepared firmware workspace. It can also be copied into a separate temporary Cargo workspace with no other crates. `cargo run --release -p udstar --example profile` measures 192-sample pushes on the host, including candidate-completing calls. Host timings are not Cortex-M4 deadlines.
+The tests check complete CRC-valid headers and all 50 slow-data blocks through 11 modeled cases: both polarities, five starting phases, clock offsets up to +/-200 ppm, 125/500/1000 ADC-count peak-to-peak levels, noise including eight counts RMS at the lowest level, and selected filter-corner changes of -20%/+25%. Other tests cover CRC rejection, truncation, all single coded-bit errors, late entry, lost sync, reset, marker alignment, arbitrary chunking, full-scale input, silence and a minute of noise. Persistent-receiver tests alternate calls at different levels and polarities after four seconds of noise up to full-scale PCM, without resetting the receiver. Passing these deterministic cases does not establish sensitivity, performance on every channel variation, or live handset interoperability. An independent D-STAR RF test is still required.
 
-An isolated build on 2026-12-03 measured 6,840 bytes for `Receiver`, 1,360 for `BitReceiver`, and 42 for `Header` on the host. The Cortex-M4 build with `opt-level=z` contained 1,749 bytes of library text plus 304 bytes for an instantiated audio callback probe. These are unlinked objects, not an integrated firmware size. Emitted stack frames were 320 bytes for `push_soft` and 104 for the probe's instantiated audio `push`; caller/runtime stack still matters. Runtime `Default` construction used a large stack frame and must not be used in a small firmware task.
+All production storage is fixed. There are no dependencies, allocations, floating-point operations or unsafe blocks. The receiver has an 8 KiB compile-time size ceiling within the firmware's 13 KiB shared decoder slot. Viterbi's packed survivor buffer is 165 bytes. The integrated firmware still needs stack, flash and MCU timing checks. Host timings do not establish the 8 ms handset processing deadline.
 
-The host timing probe's deliberately overlapping invalid candidates exercised ten FEC passes in one 192-sample call. This is the finite worst-case candidate count: ten buffers exist and a buffer cannot complete another 660-bit header within the same 38.4-symbol block. It means up to 13,200 four-state trellis updates per block, plus traceback and audio work. A valid first candidate cancels the others. Host median/p99 for the ten-pass case were 50.9/67.8 microseconds, with an observed 103.8-microsecond maximum over 2,000 such calls. This does not establish the handset's 8 ms processing deadline; measure MCU execution before enabling it there.
+Run `cargo test -p udstar --features data --lib --tests` in a prepared firmware workspace, or copy this crate into an isolated Cargo workspace. The header-only API remains available without `data`.
 
 ## Protocol and provenance
 
-The implementation was written from JARL's public specifications:
+Written from the JARL specifications:
 
-- [D-STAR System](https://www.jarl.com/d-star/shogen.pdf), sections 2.1.1 and 2.1.2 for fields and framing, AP1 for scrambling, AP2 for convolutional coding, and AP3 for interleaving.
-- [Digitalization Technology Standard for Amateur Radio, English](https://www.jarl.org/English/7_dstar/STD6_0_E.pdf), section 4.1 and appendices for wire order and header checks.
+- [D-STAR System](https://www.jarl.com/d-star/shogen.pdf): framing, scrambling, convolutional coding and interleaving.
+- [Digitalization Technology Standard for Amateur Radio, English](https://www.aprs-is.net/downloads/dstar/STD6_0_E.pdf): section 4.1.2, chapter 6 and appendices for DV slow data, mini-headers, last-frame placement, wire order and checks.
 
-The decoder uses an independently written four-state Viterbi algorithm and CRC routine. The test encoder uses polynomial parity masks, a literal register array and row/column traversal instead of the decoder's state transitions, packed scrambler and index formula. Short expected bit sequences were obtained by manually stepping the published diagrams; they are not manufacturer conformance vectors. A shared misunderstanding of the specification remains possible until independent reception is checked.
-
-No third-party decoder, vocoder, generated implementation table, recording, firmware dump or GPL source was copied. The crate uses this repository's PolyForm Noncommercial license. The public tests contain only generated demonstration data.
+No third-party decoder, vocoder, captured traffic, firmware dump or GPL implementation was copied. The code uses this repository's PolyForm Noncommercial license. Test messages and callsigns are generated demonstration data, not received traffic.

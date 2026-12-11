@@ -18,6 +18,16 @@ mod sstv_slot;
 #[cfg(feature = "dv-metadata")]
 pub use sstv_slot::SstvSlot;
 
+#[path = "morse_slot.rs"]
+mod morse_slot;
+pub use morse_slot::MorseSlot;
+
+#[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
+#[path = "dstar_header_slot.rs"]
+mod dstar_header_slot;
+#[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
+pub use dstar_header_slot::DstarHeaderSlot;
+
 #[path = "pager_flex_calibration.rs"]
 mod pager_flex_calibration;
 
@@ -83,13 +93,15 @@ pub enum Decoder {
     /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
     Acars(crate::acarsrx::Demod),
     /// Morse in FM audio, while a personal build's reader is up (`hacker`).
-    Morse(crate::morse::Morse),
+    Morse(MorseSlot),
     #[cfg(feature = "hf-digital")]
     Rtty(crate::rtty::Rtty, u16, bool),
     #[cfg(feature = "hf-digital")]
     Psk31(crate::psk31::Rx, u16),
-    #[cfg(feature = "dv-metadata")]
-    Dstar(udstar::Receiver, u16),
+    #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
+    Dstar(DstarHeaderSlot, u16),
+    #[cfg(feature = "dstar-data")]
+    DstarData(crate::digital::dstar::Receiver, u16),
     #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
     C4fm(uc4fm::Receiver, u16),
     /// C4FM's callsigns and position on the adaptive receiver, where the build has no speech.
@@ -183,7 +195,8 @@ pub enum Found<'a> {
     Over(&'a crate::morse::Over),
     /// One character from the HF decoder and the tuning session it belongs to.
     HfByte(u16, u8),
-    /// A whole CRC-validated metadata record. Queue overflow drops the whole record.
+    /// A complete metadata snapshot. Protected fields passed their checksums; D-STAR
+    /// message text has no over-air checksum. Queue overflow never splits a record.
     #[cfg(feature = "dv-metadata")]
     Digital(u16, crate::digital::Metadata),
 }
@@ -220,7 +233,10 @@ impl Decoder {
     #[cfg(feature = "dv-metadata")]
     pub fn reset_metadata(&mut self) -> bool {
         match self {
-            Self::Dstar(d, _) => d.reset(),
+            #[cfg(not(feature = "dstar-data"))]
+            Self::Dstar(d, _) => d.get_mut().reset(),
+            #[cfg(feature = "dstar-data")]
+            Self::DstarData(d, _) => d.reset(),
             #[cfg(not(any(feature = "c4fm-speech", feature = "c4fm-data")))]
             Self::C4fm(d, _) => d.reset(),
             #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
@@ -261,8 +277,10 @@ impl Decoder {
             Decoder::Rtty(_, run, reverse) => Claim::Rtty { run: *run, reverse: *reverse },
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(_, run) => Claim::Psk31(*run),
-            #[cfg(feature = "dv-metadata")]
+            #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
             Decoder::Dstar(_, run) => Claim::Dstar(*run),
+            #[cfg(feature = "dstar-data")]
+            Decoder::DstarData(_, run) => Claim::Dstar(*run),
             #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
             Decoder::C4fm(_, run) => Claim::C4fm(*run),
             #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
@@ -373,13 +391,15 @@ impl Decoder {
             Decoder::Dsc(d) => push_dsc(d, block, found),
             Decoder::Flex(..) | Decoder::Pocsag(..) => self.push_pager(block, found),
             Decoder::Acars(d) => push_acars(d, block, found),
-            Decoder::Morse(d) => push_morse(d, block, found),
+            Decoder::Morse(d) => push_morse(d.get_mut(), block, found),
             #[cfg(feature = "hf-digital")]
             Decoder::Rtty(d, run, _) => push_rtty(d, *run, block, found),
             #[cfg(feature = "hf-digital")]
             Decoder::Psk31(d, run) => push_psk31(d, *run, block, found),
-            #[cfg(feature = "dv-metadata")]
-            Decoder::Dstar(d, run) => push_dstar(d, *run, block, found),
+            #[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
+            Decoder::Dstar(d, run) => push_dstar(d.get_mut(), *run, block, found),
+            #[cfg(feature = "dstar-data")]
+            Decoder::DstarData(d, run) => push_dstar_data(d, *run, block, found),
             #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
             Decoder::C4fm(d, run) => d.push(block, |header| found(Found::Digital(*run, crate::digital::Metadata::C4fm(header)))),
             #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
@@ -427,10 +447,16 @@ impl Decoder {
 
 /// The digital voice receivers each in a frame of their own, as the other decoders are (ferrite#73): inline,
 /// their locals sat in the caller's frame on every block, under SSTV's decoder too.
-#[cfg(feature = "dv-metadata")]
+#[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
 #[inline(never)]
 fn push_dstar<F: FnMut(Found)>(d: &mut udstar::Receiver, run: u16, block: &[i16], found: &mut F) {
     d.push(block, |header| found(Found::Digital(run, crate::digital::Metadata::Dstar(header))));
+}
+
+#[cfg(feature = "dstar-data")]
+#[inline(never)]
+fn push_dstar_data<F: FnMut(Found)>(d: &mut crate::digital::dstar::Receiver, run: u16, block: &[i16], found: &mut F) {
+    d.push(block, |call| found(Found::Digital(run, crate::digital::Metadata::DstarCall(call))));
 }
 
 #[cfg(all(feature = "c4fm-data", not(feature = "c4fm-speech")))]
@@ -445,10 +471,18 @@ fn push_c4fm_voice<F: FnMut(Found)>(d: &mut crate::c4voice::Voice, run: u16, blo
     d.push(block, |header| found(Found::Digital(run, crate::digital::Metadata::C4fm(header))));
 }
 
-#[cfg(feature = "dv-metadata")]
+#[cfg(all(feature = "dv-metadata", not(feature = "dstar-data")))]
 #[inline(never)]
 fn set_dstar(slot: &mut Decoder, run: u16) {
-    *slot = Decoder::Dstar(const { udstar::Receiver::new() }, run);
+    // A nonzero discriminator-path field plus a dynamic run made a whole-slot temporary.
+    *slot = Decoder::Dstar(DstarHeaderSlot::new(), run);
+    if let Decoder::Dstar(receiver, _) = slot { let _ = receiver.get_mut(); }
+}
+
+#[cfg(feature = "dstar-data")]
+#[inline(never)]
+fn set_dstar(slot: &mut Decoder, run: u16) {
+    *slot = Decoder::DstarData(const { crate::digital::dstar::Receiver::new() }, run);
 }
 
 #[cfg(all(feature = "dv-metadata", not(any(feature = "c4fm-speech", feature = "c4fm-data"))))]
@@ -596,9 +630,9 @@ fn set_acars(d: &mut Decoder) {
 
 #[inline(never)]
 fn set_morse(d: &mut Decoder) {
-    // Keep Morse's construction temporary off the shared setup frame: that frame also
-    // remains live while the larger ACARS/FLEX setup helper runs on the interrupt stack.
-    *d = Decoder::Morse(crate::morse::Morse::new());
+    // Only the typed Morse payload is copied, with no whole-enum stack or flash template.
+    *d = Decoder::Morse(MorseSlot::new());
+    if let Decoder::Morse(slot) = d { let _ = slot.get_mut(); }
 }
 
 #[inline(never)]
