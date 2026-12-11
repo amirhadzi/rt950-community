@@ -13,14 +13,15 @@ route that matches the firmware already on your radio:
 
 | Your radio | Next step |
 | --- | --- |
-| Still running the original Radtel firmware | [First installation on Windows](docs/install-recovery.md#first-installation-on-windows): use Ferrite Console to save the whole-radio backup and install Ferrite first. |
+| Still running the original Radtel firmware | [First installation in the browser](docs/install-recovery.md#first-installation-in-the-browser): install the reader, save and reopen the original backup, then install community firmware. Physical stock-radio validation is pending. |
 | Already running compatible Ferrite or RT950 Community | [USB update guide](https://amirhadzi.github.io/rt950-web/#update): the web client checks compatibility before offering a community update. |
 | An update failed, or you want to return to stock | [Recovery guide](https://amirhadzi.github.io/rt950-web/#recovery). Keep the error and your own radio's backup. |
 | You want to build or change the firmware | [Developer instructions](#for-developers). |
 
-RT950 Web does not perform the first stock-firmware installation or create
-its required whole-radio backup. See [installation and recovery](docs/install-recovery.md)
-for the difference between a firmware update and a return to stock.
+RT950 Web has a separate experimental first-install route. Its backup reader
+replaces the stock MCU program before reading the original data; keep the matching
+stock `.BTF` for recovery. See [installation and recovery](docs/install-recovery.md)
+for the backup checks and the difference between an update and a return to stock.
 
 ## Choose a release
 
@@ -43,9 +44,9 @@ its source archive, manifest, checksums and required notices. Public images
 contain no personal callsign, boot picture or repeater directory.
 
 Read the release notes and keep the original backup from your handset before
-installing. The web flasher updates an already compatible installation over USB;
-first installation from stock uses the native Console backup-first workflow in
-the [first-install guide](docs/install-recovery.md#first-installation-on-windows).
+installing community firmware. The ordinary web updater requires an already
+compatible installation; original stock radios use the separate
+[first-install route](docs/install-recovery.md#first-installation-in-the-browser).
 Use your own compatible personal package to retain compiled artwork and game
 assets. USB and Bluetooth web control have been reported working; a complete
 physical browser flash remains unverified. The browser client and its user guides

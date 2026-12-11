@@ -16,7 +16,7 @@ or operator artwork, palette profile or repeater table.
 
 | Situation | Use this route |
 | --- | --- |
-| The radio still runs stock Radtel firmware | [First installation on Windows](#first-installation-on-windows). |
+| The radio still runs stock Radtel firmware | [First installation in the browser](#first-installation-in-the-browser), or the [Console alternative on Windows](#first-installation-on-windows). |
 | Compatible Ferrite or RT950 Community is already installed | [Update over USB](#update-an-existing-installation). |
 | An update failed or the radio does not connect | [Recovery and troubleshooting](#recovery-and-troubleshooting). |
 | You need the Python flasher | [Manual flasher prerequisites](#manual-flasher-prerequisites), then the commands below. |
@@ -24,8 +24,8 @@ or operator artwork, palette profile or repeater table.
 A firmware file (`.ffw`) installs the program and its packaged data. A
 whole-radio backup preserves the original contents needed for recovery.
 A channel/settings export is useful, but does not replace that backup.
-Keep the backup made from this specific handset before its first firmware
-replacement, plus a second copy somewhere safe. You also need the matching
+Keep the backup made from this specific handset while its original stock data
+is intact, plus a second copy somewhere safe. You also need the matching
 stock firmware file from the radio maker or dealer for a return to stock;
 the backup does not replace that file. Do not publish these files.
 
@@ -36,10 +36,60 @@ and the stock version associated with your backup; do not choose a file
 just because it is the newest. The separate RT-950 section and CPS
 programming software are not the stock firmware for this handset.
 
+## First installation in the browser
+
+Open [RT950 Web First install](https://amirhadzi.github.io/rt950-web/#first-install)
+in desktop Chrome and follow its [current step-by-step guide](https://github.com/amirhadzi/rt950-web/blob/main/docs/start-here.md#first-installation-from-stock).
+This separate route creates an original backup and installs community firmware
+without Console. **It has simulated protocol and failure-test coverage, but
+physical stock-radio first-install validation is pending.**
+
+The selected stock `.BTF` can also supply the optional patch required for
+USB/LSB/CW reception. A supported patch is transferred locally and verified;
+it is not uploaded or included in public downloads. If the patch is absent or
+unrecognised, select another matching stock BTF or use Console, or explicitly
+acknowledge that USB/LSB/CW will be unavailable before continuing.
+
+1. Confirm the RT-950 Pro model, charge above 50%, keep the computer awake and
+   close other programs using the programming cable. Select the matching stock
+   `.BTF` for recovery and the complete community `.ffw` you intend to install.
+   The browser checks the BTF structure; you must establish its correct model
+   and stock version with the maker or dealer.
+2. Click **Choose programming cable** and select its port. Read the
+   confirmations before choosing **Install backup reader**. This writes a
+   verified reader to persistent MCU application flash before the
+   backup is read. It replaces the stock program, not just RAM. The reader
+   leaves original SPI data, calibration, marker and menu icons intact. If you
+   stop here, it remains installed and the matching stock BTF is needed to
+   restore the stock program. See [reader provenance](https://github.com/amirhadzi/rt950-web/blob/main/docs/reader-provenance.md).
+3. Choose **Read original backup**, then **Save original backup (.fbin)**.
+   Reopen that saved file in the next field. Installation stays locked until
+   the entire archive matches the capture. Keep a second private copy. The
+   `.fbin` contains SPI storage, radio identity, marker and menu icons; it does
+   not contain the original full MCU program or replace the stock BTF.
+4. Complete the acknowledgements and choose **Check this radio and backup**.
+   The check compares the handset identity, capacity, marker, icons and complete
+   SPI CRC. Installation requires 4 or 8 MiB storage; a 2 MiB backup can be saved
+   but cannot pass this install check.
+5. Choose **Install community firmware** only after the check passes. Keep this
+   radio and cable connected until the final completion message. The installer
+   checks the running build, initialized storage and package assets. Finish the
+   handset's first-run setup, check reception and enter your settings/channels.
+   Stock channels and recordings remain in the recovery backup; they are not
+   imported automatically into community storage.
+
+If the read fails before community writing, reconnect to the installed reader
+and repeat the capture while original SPI data is intact. Reloading the page
+requires a new full capture and saved-file check. If community writing has
+started, keep the original backup and use [Recovery](#recovery-and-troubleshooting).
+Do not try to recreate an original backup from a partly installed image. Full
+stock restoration still uses Console/native recovery with the original backup
+and matching stock BTF; a BTF alone does not restore initialized SPI storage.
+
 ## First installation on Windows
 
-This route uses the native Ferrite Console app. No Ubuntu, WSL, Rust or
-command-line build is needed for these steps.
+This is the native Ferrite Console alternative to the browser route above.
+No Ubuntu, WSL, Rust or command-line build is needed for these steps.
 
 1. Check that the handset is a **Radtel RT-950 Pro**. Charge its battery
    above 50%, connect its programming cable to the PC, and power it on
@@ -48,9 +98,10 @@ command-line build is needed for these steps.
    [Ferrite Console releases](https://github.com/FerriteFW/console/releases)
    and open it. Follow that release's instructions and Console's connection
    prompts.
-3. Open **Install** in Console. Its documented workflow reads the whole
-   radio and requires you to save the backup before installation can
-   continue. Confirm where you saved it and keep a second copy.
+3. Open **Install** in Console. Its workflow uses a reader that replaces the
+   stock MCU program before reading the backup. Save the original backup before
+   continuing with the main Ferrite installation, and keep a second copy plus
+   the matching stock BTF.
 4. Continue with Console's installation of **Ferrite**. Follow the prompts
    and let the operation finish before disconnecting or turning the radio
    off. This installs upstream Ferrite. The community update is a separate
@@ -124,14 +175,15 @@ Include the model, Windows/browser or Console version, build ID and error.
 Remove received messages, callsigns, positions and other identifying data;
 do not attach radio backups.
 
-The first-install and stock-recovery routes above are documented upstream.
-This project has not physically validated them for the current release.
-The remaining sections cover the manual flasher.
+The Console installation and stock-recovery routes are documented upstream.
+The browser first-install route has simulated coverage. This project has not
+physically validated these routes for the current release. The remaining
+sections cover the manual flasher.
 
 ## Manual flasher prerequisites
 
-- Keep a whole-radio backup from **this handset**, made before replacing its
-  stock firmware, plus its matching stock firmware. The flasher accepts a
+- Keep a whole-radio backup from **this handset**, made while its original
+  stock data was intact, plus its matching stock firmware. The flasher accepts a
   Ferrite `.fbin` backup or a whole-SPI `.bin` of 2, 4 or 8 MiB. A settings export
   or calibration-only dump is not a whole-radio backup.
 - Preserve the original MCU marker and menu icons with that backup. A `.fbin`
@@ -139,10 +191,11 @@ The remaining sections cover the manual flasher.
   files. The marker is the original 16 bytes at MCU address `0x080F0000`, not
   something to recreate from a different radio. The larger community image
   reaches this area.
-- The pinned upstream [installation instructions](https://github.com/FerriteFW/ferrite/blob/6dfee849f9b43fed4978e9ded2ab74854a9b57b1/README.md#start-here-use-ferrite-on-your-radio)
-  describe Ferrite Console's backup-first installation workflow. This overlay
-  does not provide a separate initial-backup tool. If the original backup is
-  missing, establish that recovery path before following the flash command below.
+- Original stock radios can use the separate [browser first-install route](#first-installation-in-the-browser)
+  to create and verify their backup, or the upstream [Console installation workflow](https://github.com/FerriteFW/ferrite/blob/6dfee849f9b43fed4978e9ded2ab74854a9b57b1/README.md#start-here-use-ferrite-on-your-radio).
+  Neither route can recreate original data from an already modified radio. If
+  the original backup is missing, establish the recovery path before using the
+  flash command below.
 - Use the programming cable and a stable power supply or charged battery. Close
   other serial clients, including pager loggers, survey capture and Console,
   before opening the port with the flasher.
