@@ -72,6 +72,8 @@ impl Default for State {
 
 /// What the screen knows, kept while it is closed (until the frequency changes).
 pub struct State {
+    #[cfg(all(feature = "hacker", not(all(target_os = "none", any(feature = "bench", feature = "radio-game")))))]
+    pub(crate) air_run: Option<super::repeaters::airports::Run>,
     survey: survey::Session,
     /// The screen is up (the watch paused).
     open: bool,
@@ -107,6 +109,8 @@ pub struct State {
 impl State {
     pub const fn new() -> Self {
         State {
+            #[cfg(all(feature = "hacker", not(all(target_os = "none", any(feature = "bench", feature = "radio-game")))))]
+            air_run: None,
             survey: survey::Session::new(),
             open: false,
             on: (0, 0),

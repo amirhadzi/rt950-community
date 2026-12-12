@@ -84,7 +84,7 @@ pub enum Decoder {
     Dsc(Dsc),
     /// Software paging from the tuned chip's demodulated FM audio.
     Flex(FlexRx, crate::pagerrx::Coupling),
-    Pocsag(upocsag::Receiver<80>, crate::pagerrx::Coupling),
+    Pocsag(upocsag::Receiver<POCSAG_BYTES>, crate::pagerrx::Coupling),
     /// SSTV pictures (chapter 27a), while the SSTV screen is open.
     #[cfg(not(feature = "dv-metadata"))]
     Sstv(usstv::Decoder),
@@ -114,7 +114,7 @@ pub enum Decoder {
 /// The original transition-tracking modem and the board-calibrated 1600/2 modem
 /// see the same ADC input. Both deliver into the normal pager channel.
 pub struct FlexRx {
-    primary: uflex::Demodulator<1, PAGE_TEXT, true>,
+    primary: uflex::Demodulator<1, FLEX_TEXT, true>,
     calibrated: uflex::stream::Receiver,
     resampler: crate::rawaudio::Resamp,
     seen: FlexReports,
@@ -599,7 +599,7 @@ impl FlexRx {
             found.send(Found::FlexStage(FlexStage::CalibratedFrame));
             self.seen.frame(frame.cycle, frame.number, found);
             let mut passed = 0u8;
-            let summary = frame.pages(&mut [0; PAGE_TEXT], |p| {
+            let summary = frame.pages(&mut [0; FLEX_TEXT], |p| {
                 passed += 1;
                 self.seen.page(p, found);
             });
@@ -611,7 +611,7 @@ impl FlexRx {
 }
 
 #[inline(never)]
-fn push_pocsag(d: &mut upocsag::Receiver<80>, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
+fn push_pocsag(d: &mut upocsag::Receiver<POCSAG_BYTES>, eq: &mut crate::pagerrx::Coupling, block: &[i16], mut found: PagerSink<'_>) {
     for &x in block {
         d.push(eq.sample(x), |m| {
             // Noise can resemble a sync followed by a correctable word. Require two independently
@@ -719,12 +719,16 @@ const _: () = assert!(core::mem::size_of::<Decoder>() <= BUDGET);
 #[cfg(all(feature = "c4fm-speech", target_pointer_width = "32"))]
 const _: () = assert!(core::mem::size_of::<Decoder>() <= 6944);
 
-/// A pager message's characters kept: the event log's text field holds 64.
-pub const PAGE_TEXT: usize = 64;
+/// Three native event bodies. The journal geometry stays the same.
+pub const PAGE_TEXT: usize = if cfg!(all(target_os = "none", feature = "bench")) { 64 } else { 192 };
+pub(crate) const POCSAG_BYTES: usize = if PAGE_TEXT == 64 { 80 } else { 172 };
+// FLEX packs three characters per word. Allow the decoder to remove up to
+// two ETX/NUL fill characters before deciding whether the text fits.
+const FLEX_TEXT: usize = PAGE_TEXT + 2;
 /// The largest capcode: POCSAG addresses are 21 bits.
 pub const CAPCODE_MAX: u32 = (1 << 21) - 1;
 
-/// A decoded page, small enough to cross from the DSP task to the UI task (DEC-4, DEC-7): 72 bytes.
+/// A decoded page, small enough to cross from the DSP task to the UI task (DEC-4, DEC-7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page {
     /// The 21-bit address (capcode).
@@ -736,6 +740,7 @@ pub struct Page {
     pub numeric: bool,
     pub len: u8,
     pub text: [u8; PAGE_TEXT],
+    pub truncated: bool,
 }
 
 impl Page {
@@ -754,7 +759,8 @@ impl Page {
             _ => return None,
         };
         let capcode = m.address.capcode()?.try_into().ok()?;
-        let mut page = Page { capcode, baud: crate::pagerrx::FLEX, function: 0, numeric, len: 0, text: [0; PAGE_TEXT] };
+        let truncated = m.truncated || m.text.len() > PAGE_TEXT;
+        let mut page = Page { capcode, baud: crate::pagerrx::FLEX, function: 0, numeric, len: 0, truncated, text: [0; PAGE_TEXT] };
         for (&ch, dest) in m.text.iter().zip(page.text.iter_mut()) {
             *dest = if (0x20..0x7f).contains(&ch) { ch } else { b' ' };
             page.len += 1;
@@ -768,7 +774,7 @@ impl Page {
     /// networks send text on function 0 too (fire and CAD pages, the sigid test pages), and going by the function
     /// bits alone showed those as digits and U, [ and ]. A tone-only page has no text.
     pub fn from(m: &upocsag::Message) -> Page {
-        let mut p = Page { capcode: m.address, baud: m.baud, function: m.function, numeric: false, len: 0, text: [0; PAGE_TEXT] };
+        let mut p = Page { capcode: m.address, baud: m.baud, function: m.function, numeric: false, len: 0, truncated: m.truncated, text: [0; PAGE_TEXT] };
         let (mut n, mut ok, mut pad) = (0usize, 0usize, 0usize);
         for c in m.alpha() {
             n += 1;
@@ -783,6 +789,8 @@ impl Page {
             if (p.len as usize) < PAGE_TEXT {
                 p.text[p.len as usize] = c;
                 p.len += 1;
+            } else if PAGE_TEXT > 64 && c != b' ' {
+                p.truncated = true;
             }
         };
         // function 0 is numeric by convention: text only when the digits aren't clean; the others text first
@@ -918,6 +926,45 @@ mod tests {
     }
 
     #[test]
+    fn flex_fill_does_not_truncate_an_exact_fit() {
+        use uflex::encode::{frame, phase, Content, Msg};
+        let address = uflex::Address::from_capcode(12345).unwrap();
+        let text = [b'X'; PAGE_TEXT + 3];
+        for len in PAGE_TEXT - 2..=PAGE_TEXT + 3 {
+            let words = phase(&[Msg { address, content: Content::alpha(&text[..len]) }]).unwrap();
+            for calibrated in [false, true] {
+                let mut slot = Decoder::Off;
+                slot.set(Claim::None, crate::msg::DecoderKind::Pager(crate::pagerrx::FLEX));
+                slot.set_pager_coupled(false);
+                let mut got = None;
+                let mut take = |event: Found<'_>| {
+                    if let Found::Page(p) = event { assert!(got.replace(p).is_none()); }
+                };
+                if calibrated {
+                    let Decoder::Flex(rx, _) = &mut slot else { unreachable!() };
+                    let mut taps = [0; 33];
+                    taps[16] = 64;
+                    rx.calibrated.arm(&uflex::stream::Calibration { taps_q7: taps, bias: 0, samples_per_symbol_q16: 10 << 16 });
+                    let mut sink = PagerSink::new(&mut take);
+                    for _ in 0..361 { rx.calibrated_sample(0, &mut sink); }
+                    frame(uflex::Mode::S1600L2, 4, 12, &[words], |level| {
+                        for _ in 0..10 { rx.calibrated_sample(if level != 0 { 20_000 } else { -20_000 }, &mut sink); }
+                    });
+                    for _ in 0..80 { rx.calibrated_sample(0, &mut sink); }
+                } else {
+                    frame(uflex::Mode::S1600L2, 4, 12, &[words], |level| {
+                        slot.push(&[if level >= 2 { 8000 } else { -8000 }; 15], &mut take);
+                    });
+                    slot.push(&[0; 192], take);
+                }
+                let page = got.expect("synthetic FLEX page");
+                assert_eq!(page.text(), &text[..len.min(PAGE_TEXT)]);
+                assert_eq!(page.truncated, len > PAGE_TEXT, "len {len}, calibrated {calibrated}");
+            }
+        }
+    }
+
+    #[test]
     fn flex_pager_checks_the_entire_message_before_truncating_for_display() {
         use uflex::encode::{frame, phase, Content, Msg};
         let message = [b'A'; PAGE_TEXT + 24];
@@ -956,6 +1003,7 @@ mod tests {
             assert_eq!(got.is_some(), valid);
             if let Some(page) = got {
                 assert_eq!(page.capcode, 12345);
+                assert!(page.truncated);
                 assert_eq!(page.text(), &message[..PAGE_TEXT]);
             }
         }
@@ -1088,7 +1136,7 @@ mod tests {
     fn long_page_cut_to_the_field() {
         extern crate std;
         use std::vec::Vec;
-        let text: Vec<u8> = (0..90u8).map(|i| b'A' + i % 26).collect();
+        let text: Vec<u8> = (0..(PAGE_TEXT + 18) as u8).map(|i| b'A' + i % 26).collect();
         let mut words = Vec::new();
         upocsag::encode::encode(42, 3, upocsag::encode::Content::Alpha(&text), |w| words.push(w));
         let mut d: upocsag::decode::Decoder = upocsag::decode::Decoder::new();
@@ -1104,6 +1152,7 @@ mod tests {
         d.end(|m| got = got.or(Some(Page::from(m))));
         let p = got.expect("decoded");
         assert!(!p.numeric);
+        assert!(p.truncated);
         assert_eq!(p.text(), &text[..PAGE_TEXT]);
     }
 }

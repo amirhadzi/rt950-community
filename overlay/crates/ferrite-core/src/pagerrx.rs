@@ -78,7 +78,7 @@ pub struct Health {
 
 /// One batch's words in, codewords to the decoder, pages out.
 pub struct PagerRx {
-    dec: Decoder<80>,
+    dec: Decoder<{ crate::decoders::POCSAG_BYTES }>,
     half: Option<u16>,
     /// Only the first batch needs buffering: the chip stripped its sync, so its polarity is unknown.
     batch: [u32; 16],
@@ -265,6 +265,22 @@ mod tests {
     fn fifo_word(rx: &mut PagerRx, cw: u32, pages: &mut Vec<Page>) {
         rx.word(((cw >> 16) as u16).swap_bytes(), |p| pages.push(p));
         rx.word((cw as u16).swap_bytes(), |p| pages.push(p));
+    }
+
+    #[test]
+    fn long_pages_keep_exact_prefix_and_only_mark_real_overflow() {
+        let msg: [u8; 216] = core::array::from_fn(|n| b'A' + (n % 26) as u8);
+        for length in [63, 64, 65, 91, 92, 128, 129, 191, 192, 193, 216] {
+            let wire = page(800, 3, upocsag::encode::Content::Alpha(&msg[..length]));
+            for baud in BAUDS {
+                for neg in [false, true] {
+                    let result = run(&wire, neg, baud);
+                    assert_eq!(result.len(), 1);
+                    assert_eq!(result[0].text(), &msg[..length.min(192)]);
+                    assert_eq!(result[0].truncated, length > 192);
+                }
+            }
+        }
     }
 
     #[test]

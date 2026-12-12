@@ -421,7 +421,17 @@ impl Screen {
     }
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
-        each!(self, s => s.render(app, lcd, cx))
+        #[cfg(all(target_os = "none", feature = "bench"))]
+        each!(self, s => s.render(app, lcd, cx));
+        // Isolate per-screen temporaries so one screen's scratch buffers
+        // are not charged to every other screen's deepest render path.
+        #[cfg(not(all(target_os = "none", feature = "bench")))]
+        #[inline(never)]
+        fn render_view<V: View>(s: V, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+            s.render(app, lcd, cx)
+        }
+        #[cfg(not(all(target_os = "none", feature = "bench")))]
+        each!(self, s => render_view(s, app, lcd, cx))
     }
 
     pub(crate) fn hints(self, app: &App) -> Hints {

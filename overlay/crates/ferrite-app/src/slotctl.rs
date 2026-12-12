@@ -216,6 +216,50 @@ impl App {
         Ok(())
     }
 
+    #[cfg(feature = "hacker")]
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    pub(crate) fn air_idle(&self) -> bool {
+        self.signals.is_some() && self.check_slot_edit(self.active).is_ok() && !self.radio.data_keyed
+            && !self.slot_off(self.active) && !self.low_power() && self.scan_mask==0
+            && self.radio.mode==crate::screens::activity::Mode::Off && !self.aprs_c()
+            && self.slot(self.active).clar==0 && !self.tuned_cfg(self.active).reverse
+    }
+
+    #[cfg(feature = "hacker")]
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    pub(crate) fn air_rx(&mut self, designator: Freq10, scan: bool) -> Result<(), &'static str> {
+        let s = self.active;
+        self.check_slot_edit(s)?;
+        if self.radio.data_keyed || self.slot_off(s) { return Err("Receiver unavailable"); }
+        let f = ferrite_core::freq::channel_freq(designator).ok_or("Invalid channel")?;
+        if let Some(reason) = entry::refuse(f) { return Err(reason); }
+        if scan {
+            use ferrite_core::msg::{RadioCmd,Param};
+            if !self.air_idle() { return Err("Stop other RX tools first"); }
+            self.out.push(RadioCmd::Activity);
+            self.out.push(RadioCmd::Watch(1 << s));
+            let narrow = !designator.is_multiple_of(2500);
+            for (param,value) in [(Param::RxOnly,1),(Param::RxTone,0),(Param::Mode,if narrow {7} else {2}),
+                                  (Param::Bandwidth,narrow as i32)] {
+                self.out.push(RadioCmd::SlotParam { slot:s, param, value });
+            }
+            self.out.push(RadioCmd::TuneSlot {slot:s, freq:f});
+            return Ok(());
+        }
+        entry::tune_vfo(self,s,f);
+        let cfg = &mut self.slots[s as usize].cfg;
+        cfg.narrow = !designator.is_multiple_of(2500);
+        cfg.mode = if cfg.narrow { crate::slot::NAM } else { 2 };
+        cfg.step = if cfg.narrow { crate::slot::STEP_833 } else { 11 }; // 25 kHz
+        cfg.offset = 0;
+        cfg.split = false;
+        cfg.reverse = false;
+        cfg.tx_tone = 0;
+        cfg.rx_tone = 0;
+        self.sync_now(s);
+        Ok(())
+    }
+
     /// Load a directory entry into the active slot's VFO without changing a saved channel.
     #[cfg(feature = "hacker")]
     pub(crate) fn apply_repeater(&mut self, rx: Freq10, tx: Freq10, tx_tone: u16) -> Result<(), &'static str> {

@@ -15,6 +15,10 @@ use ufmt::uwrite;
 
 #[path = "repeater_table.rs"]
 mod repeater_table;
+// Omit the directory on the two flash-constrained ARM profiles, but keep host tests.
+#[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+#[path="airports.rs"]
+pub(crate) mod airports;
 use repeater_table::Table;
 #[cfg(test)]
 #[path = "../../repeaterpack.rs"]
@@ -29,6 +33,8 @@ fn table() -> Table<'static> { Table::trusted(&TABLE) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Repeaters {
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    air: airports::Air,
     origin: Pos,
     selected: u8,
     count: u8,
@@ -38,7 +44,11 @@ const NO_POSITION: Pos = Pos { lat: i32::MIN, lon: 0 };
 
 impl Default for Repeaters {
     fn default() -> Self {
-        Self { origin: NO_POSITION, selected: 0, count: 0 }
+        Self {
+            origin: NO_POSITION, selected: 0, count: 0,
+            #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+            air: airports::Air::default(),
+        }
     }
 }
 
@@ -116,15 +126,37 @@ fn no_results(s: Repeaters) -> (&'static [u8], &'static [u8]) {
 }
 
 impl View for Repeaters {
+    #[cfg(all(target_os = "none", any(feature = "bench", feature = "radio-game")))]
+    fn name(self) -> &'static str { "Repeater finder" }
+
+    #[cfg(all(target_os = "none", any(feature = "bench", feature = "radio-game")))]
+    fn title(self, _: &App, b: &mut Buf<10>) { b.set(b"Repeater"); }
+
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
     fn name(self) -> &'static str {
-        "Repeater finder"
+        if self.air.page!=0 { "Airports" } else { "Repeater finder" }
     }
 
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Repeater");
+        b.set(if self.air.page!=0 { b"Airports" } else { b"Repeater" });
+    }
+
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    fn ptt(self, app: &mut App, down: bool) {
+        if down && self.air.page==0 { super::nav::transmit(app); }
+    }
+
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    fn tick(self, app: &mut App, live: &ferrite_core::msg::LiveAll) {
+        self.air_tick(app, live);
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
+        #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+        if self.air.page!=0 || (e.key==Key::Star && e.press==Press::Short) {
+            return self.air_key(app,e,store);
+        }
         match (e.key, e.press) {
             (Key::Exit, Press::Short) => app.back(),
             (Key::Up, Press::Short | Press::Repeat) => self.knob(app, -1, store),
@@ -148,6 +180,8 @@ impl View for Repeaters {
     }
 
     fn knob(self, app: &mut App, d: i32, _: &impl ChannelStore) {
+        #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+        if self.air.page!=0 { return self.air_move(app,d); }
         if self.count != 0 {
             let selected = (self.selected as i32 + d.rem_euclid(self.count as i32)).rem_euclid(self.count as i32) as u8;
             app.screen = Screen::Repeaters(Self { selected, ..self });
@@ -155,6 +189,8 @@ impl View for Repeaters {
     }
 
     fn render(mut self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+        #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+        if self.air.page!=0 { return self.air_draw(app,lcd,cx); }
         let mut new_position = false;
         if self.origin == NO_POSITION && !table().is_empty() {
             if let Some(fix) = cx.store.data().fix() {
@@ -200,6 +236,7 @@ impl View for Repeaters {
         app.rows_end(lcd, self.count as usize, ROWS2, ROW2_H);
     }
 
+    #[cfg(all(target_os = "none", any(feature = "bench", feature = "radio-game")))]
     fn hints(self, _: &App) -> Hints {
         if self.count > 0 {
             Hints::new(&[("BACK", "Back"), ("#", "Refresh"), ("OK", "Tune")])
@@ -207,9 +244,27 @@ impl View for Repeaters {
             Hints::new(&[("BACK", "Back"), ("#", "Refresh")])
         }
     }
+
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    fn hints(self, app: &App) -> Hints {
+        if self.air.page!=0 {
+            return if self.air_list() {
+                Hints::new(&[("BACK","Back"),("#",if self.air.page==2 {"A-Z"} else {"Near"}),("OK","Open")])
+            } else {
+                Hints::new(&[("BACK","Back"),("#",if app.air_run().is_none() {"Scan"} else {"Stop"}),("OK","Tune")])
+            };
+        }
+        if self.count > 0 {
+            Hints::new(&[("*", "Air"), ("#", "Refresh"), ("OK", "Tune")])
+        } else {
+            Hints::new(&[("*", "Air"), ("#", "Refresh")])
+        }
+    }
 }
 
 pub(crate) fn lines(s: Repeaters, mut line: impl FnMut(&[u8])) {
+    #[cfg(not(all(target_os = "none", any(feature = "bench", feature = "radio-game"))))]
+    if s.air.page!=0 { line(b"GB airports RX"); return; }
     if s.count == 0 {
         let (head, _) = no_results(s);
         line(head);
@@ -261,7 +316,7 @@ mod tests {
         raw[..4].copy_from_slice(b"RPD1");
         raw[4..6].copy_from_slice(&16u16.to_le_bytes());
         raw.extend_from_slice(&rows);
-        let snapshot = Repeaters { origin, selected: 1, count: 4 };
+        let snapshot = Repeaters { origin, selected: 1, count: 4, ..Default::default() };
         let before = nearest(checked(&packed).unwrap(), snapshot.origin);
         assert_eq!(before, nearest(checked(&raw).unwrap(), origin));
         assert_eq!(before[..4].iter().map(|h| h.row).collect::<std::vec::Vec<_>>(), [0, 4, 8, 12]);

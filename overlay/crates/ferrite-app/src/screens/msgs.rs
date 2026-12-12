@@ -401,7 +401,8 @@ impl View for Msgs {
                 let (mut time, mut cap) = (Buf::<12>::new(), Buf::<10>::new());
                 clock_text(cx.dev.clock_min, e.ago_s, &mut time);
                 let _ = uwrite!(cap, "{}", e.id);
-                let r2 = Row2 { tag: if e.is_flex_page() { b"FLEX" } else { b"Page" }, title: cap.as_bytes(), big: true, right: time.as_bytes(), sub: e.text.as_bytes(), dot: e.unread, selected: i == self.cur.sel, ..Row2::default() };
+                let mut part = [0; 4];
+                let r2 = Row2 { tag: if crate::pager::part_label(&e, &mut part) { &part } else if e.is_flex_page() { b"FLEX" } else { b"Page" }, title: cap.as_bytes(), big: true, right: time.as_bytes(), sub: e.text.as_bytes(), dot: e.unread, selected: i == self.cur.sel, ..Row2::default() };
                 return app.row2(lcd, r, &r2);
             }
             if let Some(m) = match at {

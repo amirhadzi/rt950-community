@@ -208,6 +208,8 @@ fn title(e: &Event, b: &mut Buf<24>, row: bool) {
     match e.src {
         Src::Aprs | Src::Ais | Src::Gps => b.push(e.name.as_bytes()),
         Src::Pocsag => {
+            let mut part = [0; 4];
+            if crate::pager::part_label(e, &mut part) { b.push(&part); b.push(b" "); }
             let _ = if row || e.is_flex_page() { uwrite!(b, "{}", e.id) } else { uwrite!(b, "Capcode {}", e.id) };
         }
         Src::Same => b.push(same(e.text.as_bytes()).event.as_bytes()),

@@ -780,7 +780,7 @@ fn aprs_card_pager() {
     a.tick();
     let k = a.app.aprs_card(&a.s).expect("Pager holds C");
     assert_eq!((k.holder, k.right.as_bytes(), k.line.as_bytes()), (Holder::Pager, &b"No pages yet"[..], &b"Listening for pages"[..]));
-    let mut p = ferrite_core::decoders::Page { capcode: 1_234_570, baud: 512, function: 0, numeric: true, len: 7, text: [0; ferrite_core::decoders::PAGE_TEXT] };
+    let mut p = ferrite_core::decoders::Page { capcode: 1_234_570, baud: 512, function: 0, numeric: true, truncated: false, len: 7, text: [0; ferrite_core::decoders::PAGE_TEXT] };
     p.text[..7].copy_from_slice(b"5551234");
     a.app.pager_hit(&p, &ferrite_core::msg::LiveAll::default());
     let k = a.app.aprs_card_as(&a.s, false).unwrap();
@@ -804,7 +804,7 @@ fn dec_20_1_pager_card_counts_hidden_pages() {
     a.tick();
     let live = ferrite_core::msg::LiveAll::default();
     let page = |cap: u32, text: &[u8]| {
-        let mut p = ferrite_core::decoders::Page { capcode: cap, baud: 1200, function: 3, numeric: false, len: text.len() as u8, text: [0; ferrite_core::decoders::PAGE_TEXT] };
+        let mut p = ferrite_core::decoders::Page { capcode: cap, baud: 1200, function: 3, numeric: false, truncated: false, len: text.len() as u8, text: [0; ferrite_core::decoders::PAGE_TEXT] };
         p.text[..text.len()].copy_from_slice(text);
         p
     };

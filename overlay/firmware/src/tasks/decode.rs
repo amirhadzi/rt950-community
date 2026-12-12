@@ -58,7 +58,11 @@ impl Decode {
         }
         while let Ok((freq, p)) = PAGES.try_receive().or_else(|_| AUDIO_PAGES.try_receive()) {
             if let Some(e) = app.pager_received(freq, &p, live) {
+                // Diagnostic firmware retains the original single-entry log.
+                #[cfg(all(target_os = "none", feature = "bench"))]
                 store.log(&e);
+                #[cfg(not(all(target_os = "none", feature = "bench")))]
+                ferrite_app::pager::log_parts(&p, &mut { e }, store.log_room(), |part| store.log(part));
             }
         }
     }
