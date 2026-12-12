@@ -67,7 +67,10 @@ impl Radio {
                     self.select_rx(freq, Cause::ActiveSlot).await; // the active slot may move the relay
                 }
                 self.retune(slot);
-                self.save.activity(now_ms());
+                // A retune can be the first command during Battery Save. Publish its wake
+                // now, since the following Activity sees an already awake receiver.
+                let a = self.save.activity(now_ms());
+                self.apply(a).await;
             }
             RadioCmd::SlotParam { slot, param, value } => self.param(slot, param, value),
             RadioCmd::Active(a) => {

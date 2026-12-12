@@ -38,6 +38,44 @@ pub fn page_empty(p: &Page) -> bool {
     !p.text().iter().any(|c| c.is_ascii_alphanumeric())
 }
 
+/// LP1 lives in the otherwise empty pager name. Write the prefix last so
+/// newest-first log readers see the original order. The hash binds parts of
+/// this one delivery. It is not an RF integrity claim.
+#[inline(never)]
+pub fn log_parts(p: &Page, e: &mut Event, room: usize, mut write: impl FnMut(&Event) -> bool) {
+    let data = p.text();
+    if data.len() < 64 && !p.truncated {
+        write(e);
+        return;
+    }
+    let n = data.len().div_ceil(64).max(1);
+    let mut tag = *b"LP1:00000000:11.";
+    let mut hash = data.iter().fold(0x811c9dc5u32, |v, &c| (v ^ c as u32).wrapping_mul(0x01000193));
+    for i in (4..12).rev() {
+        tag[i] = b"0123456789ABCDEF"[(hash & 15) as usize];
+        hash >>= 4;
+    }
+    tag[14] = b'0' + n as u8;
+    if p.truncated { tag[15] = b'+'; }
+    for index in (0..if n <= room { n } else { 1 }).rev() {
+        tag[13] = b'1' + index as u8;
+        e.name = Buf::from(&tag);
+        e.text = Buf::from(&data[index * 64..]);
+        e.unread = index == 0;
+        if !write(e) { break; }
+    }
+}
+
+pub fn part_label(e: &Event, dst: &mut [u8; 4]) -> bool {
+    if cfg!(all(target_os = "none", feature = "bench")) { return false; }
+    let tag = e.name.as_bytes();
+    if tag.len() != 16 || !tag.starts_with(b"LP1:") || (tag[14] == b'1' && tag[15] == b'.') {
+        return false;
+    }
+    *dst = [tag[13], b'/', tag[14], if tag[15] == b'+' { b'+' } else { b' ' }];
+    true
+}
+
 /// Include the tuned frequency and protocol: independent networks can use identical pages.
 fn page_hash(p: &Page, freq: ferrite_core::freq::Freq10) -> u32 {
     let mut h = 0x811c_9dc5u32;
@@ -128,8 +166,38 @@ mod tests {
         app: App,
     }
 
+    #[test]
+    fn lp1_log_order_checksum_single_unread_and_pressure() {
+        let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        app.set_pager(true);
+        let data: [u8; 192] = core::array::from_fn(|i| if i == 63 || i == 64 { b' ' } else { b'A' + (i % 26) as u8 });
+        let mut p = page(800, &data);
+        let mut e = app.pager_hit(&p, &LiveAll::default()).unwrap();
+        let mut count = 0;
+        super::log_parts(&p, &mut e, 3, |v| {
+            let i = 2 - count;
+            let mut expected = *b"LP1:130EE760:13.";
+            expected[13] += i as u8;
+            assert_eq!(v.name.as_bytes(), &expected);
+            assert_eq!(v.text.as_bytes(), &data[i * 64..(i + 1) * 64]);
+            assert_eq!(v.unread, i == 0);
+            count += 1;
+            true
+        });
+        assert_eq!(count, 3);
+        p.truncated = true;
+        super::log_parts(&p, &mut e, 2, |v| {
+            assert_eq!(v.name.as_bytes(), b"LP1:130EE760:13+");
+            assert_eq!(v.text.as_bytes(), &data[..64]);
+            count += 1;
+            true
+        });
+        assert_eq!(count, 4);
+        assert_eq!(app.pages_unread, 1);
+    }
+
     fn page(capcode: u32, text: &[u8]) -> Page {
-        let mut p = Page { capcode, baud: 1200, function: 3, numeric: false, len: text.len() as u8, text: [0; PAGE_TEXT] };
+        let mut p = Page { capcode, baud: 1200, function: 3, numeric: false, truncated: false, len: text.len() as u8, text: [0; PAGE_TEXT] };
         p.text[..text.len()].copy_from_slice(text);
         p
     }

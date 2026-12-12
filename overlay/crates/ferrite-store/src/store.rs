@@ -868,6 +868,9 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         j
     }
 
+    /// Number of free write slots for an explicitly segmented event.
+    pub fn log_room(&self) -> usize { QUEUE - self.queued.get() as usize }
+
     /// Writes are waiting.
     pub fn has_jobs(&self) -> bool {
         self.queued.get() > 0

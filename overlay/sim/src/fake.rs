@@ -557,7 +557,7 @@ impl FakeRadio {
         } else {
             PAGES[(self.now / 20.0) as usize % PAGES.len()]
         };
-        let mut p = Page { capcode, baud, function, numeric: function == 0, len: text.len() as u8, text: [0; PAGE_TEXT] };
+        let mut p = Page { capcode, baud, function, numeric: function == 0, truncated: false, len: text.len() as u8, text: [0; PAGE_TEXT] };
         p.text[..text.len()].copy_from_slice(text);
         Some(p)
     }

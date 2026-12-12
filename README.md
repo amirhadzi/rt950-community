@@ -25,6 +25,13 @@ for the backup checks and the difference between an update and a return to stock
 
 ## Choose a release
 
+The [receiver update](docs/receiver-update.md) adds longer pager records, a
+UK airband directory and changes to ACARS timing and survey wake-up. Look for
+`v0.4.0-experimental` on the [releases page](https://github.com/amirhadzi/rt950-community/releases).
+The neutral image uses the experimental 144 MHz clock, supports normal
+analogue transmission and receives D-STAR and C4FM station data. Personal
+boot pictures and palettes require a separate operator build.
+
 The `v0.3.0-experimental` community-test release adds D-STAR callsigns, short
 text and supported GPS reports alongside C4FM station data. It contains a
 neutral, transmit-capable image with receive-only digital data and the existing
