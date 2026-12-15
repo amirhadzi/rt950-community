@@ -11,6 +11,9 @@
 extern crate std;
 
 pub mod acars;
+// The ARM diagnostics build reserves space for modem and display commands.
+// Keep its existing receiver. Host tests and user builds use the new reader.
+#[cfg_attr(not(all(target_os = "none", feature = "bench")), path = "acars_recovery.rs")]
 pub mod acarsrx;
 pub mod acc;
 pub mod adcquality;

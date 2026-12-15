@@ -49,12 +49,36 @@ The directory contains 263 sites and 516 channel entries derived from the
 It is a static snapshot for hobby reception. Never rely on it for navigation
 or operational decisions.
 
+## ACARS reception
+
+Open a message and read the **Check** line. **CRC ok** means the receiver
+matched the transmitted checksum. **Recovered** means at least one block
+needed a correction to match that checksum. **CRC bad** means the check
+failed. Treat the registration and other fields on a failed record as
+unverified.
+
+The receiver tries one correction per reader on eligible aircraft downlinks.
+It leaves the header, message number, flight, end marker and checksum alone.
+For each payload character with bad parity it selects a single weak bit.
+It rejects ambiguous choices, groups with more than 16 affected characters
+and candidates that fail the original checksum. A direct match takes
+priority. Conflicting repairs are discarded. A checksum match can still
+occur by chance.
+
+For a numbered downlink longer than 440 bytes, the log starts a new row
+at a whole block boundary. **Blocks missing+** means that row ends on a
+continuation marker. **CRC ok, no A** means the row starts after block A.
+Keep partial rows separate until all the matching blocks are available.
+The radio log is finite. A later row can outlive the earlier blocks.
+
+The [synthetic replay](acars-recovery.md) gives the comparison and a
+command to reproduce it. The ARM diagnostics image keeps its previous
+demodulator to fit flash.
+
 ## Other changes and checks
 
-The receiver applies a pending Battery Save wake when retuning. ACARS uses a
-smoother phase reference and a shorter initial clock adjustment. Existing
-integrity checks still apply. The firmware retains digital station data
-reception without digital speech playback.
+The receiver applies a pending Battery Save wake when retuning. It retains
+digital station data reception without digital speech playback.
 
 For a field report, include the build ID, mode, listening duration, and
 aggregate counts of complete, partial or missed records. Test with a known,
