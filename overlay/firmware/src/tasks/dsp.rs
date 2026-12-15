@@ -101,6 +101,7 @@ pub static SSTV_FRAME: AtomicU32 = AtomicU32::new(0);
 #[derive(Clone, Copy)]
 pub struct AcarsFrame {
     pub len: u8,
+    pub recovered: bool,
     pub b: [u8; ferrite_core::acarsrx::FRAME_MAX],
 }
 
@@ -481,7 +482,7 @@ fn feed(slot: &mut Decoder, x: &[i16], level: u16, heard: &mut bool, since_cap: 
         Found::Miss(m) => miss_found(m, level),
         Found::Call(_) => {} // DSC: roadmap 6c
         Found::SstvStart(_) | Found::SstvLine(..) | Found::SstvEnd(_) => unreachable!("separate SSTV callback"),
-        Found::Acars(b) => acars_found(b),
+        Found::Acars(b, recovered) => acars_found(b, recovered),
         #[cfg(feature = "hacker")]
         Found::Over(o) => drop(MORSE_RX.try_send(*o)), // a full queue loses it
         #[cfg(not(feature = "hacker"))]
@@ -564,9 +565,9 @@ fn miss_found(m: &uafsk::Miss, level: u16) {
 }
 
 #[inline(never)]
-fn acars_found(b: &[u8]) {
+fn acars_found(b: &[u8], recovered: bool) {
     FRAMES.fetch_add(1, Relaxed);
-    let mut fr = AcarsFrame { len: b.len().min(ferrite_core::acarsrx::FRAME_MAX) as u8, b: [0; ferrite_core::acarsrx::FRAME_MAX] };
+    let mut fr = AcarsFrame { recovered, len: b.len().min(ferrite_core::acarsrx::FRAME_MAX) as u8, b: [0; ferrite_core::acarsrx::FRAME_MAX] };
     fr.b[..fr.len as usize].copy_from_slice(&b[..fr.len as usize]);
     if ACARS_RX.try_send(fr).is_err() {
         DROPPED.fetch_add(1, Relaxed);

@@ -190,7 +190,7 @@ pub enum Found<'a> {
     SstvLine(u16, &'a [u16; usstv::mode::WIDTH]),
     SstvEnd(bool),
     /// ACARS-11: a frame's bytes after SOH, up to its CRC.
-    Acars(&'a [u8]),
+    Acars(&'a [u8], bool),
     /// An over of Morse as read.
     Over(&'a crate::morse::Over),
     /// One character from the HF decoder and the tuning session it belongs to.
@@ -689,7 +689,10 @@ fn push_sstv<F: FnMut(Found)>(d: &mut usstv::Decoder, block: &[i16], found: &mut
 
 #[inline(never)]
 fn push_acars<F: FnMut(Found)>(d: &mut crate::acarsrx::Demod, block: &[i16], found: &mut F) {
-    d.feed(block, |f| found(Found::Acars(f)));
+    #[cfg(all(target_os = "none", feature = "bench"))]
+    d.feed(block, |f| found(Found::Acars(f, false)));
+    #[cfg(not(all(target_os = "none", feature = "bench")))]
+    d.feed_marked(block, |f, recovered| found(Found::Acars(f, recovered)));
 }
 
 #[inline(never)]
